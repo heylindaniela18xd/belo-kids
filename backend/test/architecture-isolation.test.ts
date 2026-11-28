@@ -2,16 +2,21 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import type {
-  BeloAdapter,
-  BeloMcpBridge,
-  HolderTransferPreviewQuote,
+import {
+  parseDecimalToMinorUnitsBigInt,
+  type BeloAdapter,
+  type BeloMcpBridge,
+  type HolderTransferPreviewQuote,
 } from "../src/belo/ports.ts";
+import { resolveRepoRootFromModuleDir } from "../src/config/env.ts";
+import { ContractRegistry } from "../src/contracts/registry.ts";
 import type {
   Aprobacion,
   Decision,
   SolicitudEjecucion,
 } from "../src/contracts/types.ts";
+import { seedDemoDatabase } from "../src/db/demo-reset.ts";
+import { openSqliteDatabase } from "../src/db/sqlite.ts";
 import {
   ExecutionGuardError,
   HolderMcpOrchestratorGateway,
@@ -19,10 +24,7 @@ import {
 } from "../src/orchestrator/ports.ts";
 import { buildServer } from "../src/server.ts";
 
-const REPO_ROOT =
-  path.basename(path.resolve(import.meta.dirname, "..")) === "dist"
-    ? path.resolve(import.meta.dirname, "..", "..", "..")
-    : path.resolve(import.meta.dirname, "..", "..");
+const REPO_ROOT = resolveRepoRootFromModuleDir(import.meta.dirname);
 
 function collectTsFiles(dirPath: string): string[] {
   const entries = readdirSync(dirPath, { withFileTypes: true });
@@ -38,34 +40,191 @@ function collectTsFiles(dirPath: string): string[] {
   return files;
 }
 
-test("Aislamiento estático: ningún módulo en backend/src/pombo importa belo, db ni config ni alcanza BeloMcpBridge", () => {
-  const pomboDir = path.join(REPO_ROOT, "backend", "src", "pombo");
-  const pomboFiles = collectTsFiles(pomboDir);
-  assert.ok(pomboFiles.length >= 1);
+/**
+ * Extrae todos los especificadores de módulos importados o reexportados en un archivo TypeScript:
+ * - `import ... from "..."` y `import "..."`
+ * - `export ... from "..."`
+ * - `import("...")` dinámicos
+ */
+export function extractModuleSpecifiers(sourceCode: string): string[] {
+  const specifiers: string[] = [];
+  const staticImportExportRegex =
+    /\b(?:import|export)\s+(?:type\s+)?(?:[^"']*?\s+from\s+)?["']([^"']+)["']/g;
+  const dynamicImportRegex = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
 
-  for (const file of pomboFiles) {
-    const source = readFileSync(file, "utf8");
-    assert.equal(
-      /from\s+["'][^"']*\/belo\//.test(source),
-      false,
-      `El archivo ${file} no puede importar módulos de belo/`
-    );
-    assert.equal(
-      /BeloMcpBridge|BeloAdapter/.test(source),
-      false,
-      `El archivo ${file} no puede referenciar BeloMcpBridge ni BeloAdapter`
-    );
-    assert.equal(
-      /from\s+["'][^"']*\/db\//.test(source),
-      false,
-      `El archivo ${file} no puede importar módulos de db/`
-    );
-    assert.equal(
-      /from\s+["'][^"']*\/config\//.test(source),
-      false,
-      `El archivo ${file} no puede importar módulos de config/`
-    );
+  for (const match of sourceCode.matchAll(staticImportExportRegex)) {
+    if (match[1]) specifiers.push(match[1]);
   }
+  for (const match of sourceCode.matchAll(dynamicImportRegex)) {
+    if (match[1]) specifiers.push(match[1]);
+  }
+  return specifiers;
+}
+
+function toPosixRelative(baseDir: string, targetFile: string): string {
+  return path.relative(baseDir, targetFile).split(path.sep).join("/");
+}
+
+export function buildSourceDependencyGraph(
+  srcRoot: string,
+  virtualOverrides?: Map<string, string>
+): Map<string, Set<string>> {
+  const allFiles = collectTsFiles(srcRoot);
+  const knownNodes = new Set(allFiles.map((f) => toPosixRelative(srcRoot, f)));
+  if (virtualOverrides) {
+    for (const key of virtualOverrides.keys()) {
+      knownNodes.add(key);
+    }
+  }
+
+  const graph = new Map<string, Set<string>>();
+
+  for (const relNode of knownNodes) {
+    const absFile = path.join(srcRoot, ...relNode.split("/"));
+    const source =
+      virtualOverrides?.get(relNode) ?? readFileSync(absFile, "utf8");
+    const edges = new Set<string>();
+
+    for (const spec of extractModuleSpecifiers(source)) {
+      if (spec.startsWith(".")) {
+        const resolvedAbs = path.resolve(path.dirname(absFile), spec);
+        const candidates = [
+          resolvedAbs,
+          `${resolvedAbs}.ts`,
+          resolvedAbs.replace(/\.js$/, ".ts"),
+          path.join(resolvedAbs, "index.ts"),
+        ];
+        for (const candidate of candidates) {
+          const relCandidate = toPosixRelative(srcRoot, candidate);
+          if (knownNodes.has(relCandidate)) {
+            edges.add(relCandidate);
+            break;
+          }
+        }
+      }
+    }
+
+    graph.set(relNode, edges);
+  }
+
+  return graph;
+}
+
+export function getReachableNodes(
+  graph: Map<string, Set<string>>,
+  startNodes: Iterable<string>
+): Set<string> {
+  const visited = new Set<string>();
+  const queue = [...startNodes];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+
+    const neighbors = graph.get(current);
+    if (neighbors) {
+      for (const next of neighbors) {
+        if (!visited.has(next)) {
+          queue.push(next);
+        }
+      }
+    }
+  }
+
+  return visited;
+}
+
+export function validateArchitecturalGraphInvariants(
+  graph: Map<string, Set<string>>
+): { ok: boolean; violations: string[] } {
+  const violations: string[] = [];
+  const pomboNodes = [...graph.keys()].filter((node) => node.startsWith("pombo/"));
+  const reachableFromPombo = getReachableNodes(graph, pomboNodes);
+
+  for (const target of reachableFromPombo) {
+    if (
+      target.startsWith("belo/") ||
+      target.startsWith("orchestrator/") ||
+      target.startsWith("db/") ||
+      target.startsWith("config/")
+    ) {
+      violations.push(
+        `Aislamiento violado: desde pombo/ es alcanzable '${target}' en el grafo de dependencias.`
+      );
+    }
+  }
+
+  for (const [importer, targets] of graph.entries()) {
+    for (const target of targets) {
+      if (target.startsWith("belo/")) {
+        const isAllowedBeloImporter =
+          importer.startsWith("orchestrator/") || importer.startsWith("belo/");
+        if (!isAllowedBeloImporter) {
+          violations.push(
+            `Frontera Belo violada: '${importer}' importa '${target}', pero fuera de belo/ solo orchestrator/ puede importar módulos de belo/.`
+          );
+        }
+      }
+      if (target.startsWith("orchestrator/")) {
+        const isAllowedOrchestratorImporter =
+          importer.startsWith("orchestrator/") ||
+          importer === "server.ts" ||
+          importer === "main.ts" ||
+          importer.startsWith("api/");
+        if (!isAllowedOrchestratorImporter) {
+          violations.push(
+            `Frontera Orquestador violada: '${importer}' importa '${target}'.`
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+  };
+}
+
+test("Grafo de dependencias de backend/src (estático, dinámico y re-exports): nada alcanzable desde pombo/ llega a belo/ ni a orchestrator/, y fuera de belo/ solo orchestrator/ importa belo/ports.ts", () => {
+  const srcRoot = path.join(REPO_ROOT, "backend", "src");
+  const realGraph = buildSourceDependencyGraph(srcRoot);
+  const checkReal = validateArchitecturalGraphInvariants(realGraph);
+  assert.deepEqual(checkReal.violations, []);
+  assert.equal(checkReal.ok, true);
+
+  // Verificación de que el analizador del grafo atrapa saltos transitivos, import() dinámico, export...from e imports fuera de orchestrator/
+  const transitiveViolationGraph = buildSourceDependencyGraph(
+    srcRoot,
+    new Map([["pombo/ports.ts", `import "../orchestrator/ports.ts";`]])
+  );
+  const transitiveResult = validateArchitecturalGraphInvariants(transitiveViolationGraph);
+  assert.equal(transitiveResult.ok, false);
+  assert.ok(
+    transitiveResult.violations.some((v) => v.includes("orchestrator/ports.ts")) &&
+      transitiveResult.violations.some((v) => v.includes("belo/ports.ts"))
+  );
+
+  const dynamicViolationGraph = buildSourceDependencyGraph(
+    srcRoot,
+    new Map([["pombo/ports.ts", `export async function hack() { return import("../belo/ports.ts"); }`]])
+  );
+  assert.equal(validateArchitecturalGraphInvariants(dynamicViolationGraph).ok, false);
+
+  const reexportViolationGraph = buildSourceDependencyGraph(
+    srcRoot,
+    new Map([["pombo/ports.ts", `export * from "../belo/ports.ts";`]])
+  );
+  assert.equal(validateArchitecturalGraphInvariants(reexportViolationGraph).ok, false);
+
+  const nonOrchestratorBeloImportGraph = buildSourceDependencyGraph(
+    srcRoot,
+    new Map([["server.ts", `import "./belo/ports.ts";`]])
+  );
+  const nonOrchResult = validateArchitecturalGraphInvariants(nonOrchestratorBeloImportGraph);
+  assert.equal(nonOrchResult.ok, false);
+  assert.ok(nonOrchResult.violations.some((v) => v.includes("Frontera Belo violada")));
 });
 
 test("Guarda del orquestador (recorrido infantil): solo permite invocar BeloAdapter tras PERMITIR o aprobación vigente con reevaluación PERMITIR", async () => {
@@ -188,171 +347,297 @@ test("Guarda del orquestador (recorrido infantil): solo permite invocar BeloAdap
   assert.equal(adapterCallCount, 2);
 });
 
-test("Pasarela BeloMcpBridge: lectura de saldo autorizada, confirm exige aprobación de cotización exacta y resultado incierto se concilia sin otra preview", async () => {
-  let previewCalls = 0;
-  let confirmCalls = 0;
-  let reconcileCalls = 0;
-  let nextConfirmUncertain = false;
+test("Pasarela BeloMcpBridge: lista y tope desde config, persistencia SQLite tras reinicio, bloqueo de re-confirm en incierto, consumo de cotización y titular_id atado", async () => {
+  const contracts = new ContractRegistry(REPO_ROOT);
+  const db = openSqliteDatabase(":memory:");
+  try {
+    seedDemoDatabase(db, contracts);
 
-  const fakeBridge: BeloMcpBridge = {
-    async consultarSaldoTitular(titularId) {
-      return {
-        titular_id: titularId,
-        saldos: [{ unidades_menores: 25000000, exponente: 2, moneda: "ARS" }],
-        consultado_en: "2026-11-28T15:00:00.000Z",
-      };
-    },
-    async cotizarTransferenciaTitular(input): Promise<HolderTransferPreviewQuote> {
-      previewCalls += 1;
-      return {
-        referencia_proveedor: `belo_tx_preview_${previewCalls}`,
-        belotag_destino: input.belotag_destino,
-        monto: input.monto,
-        comision: { unidades_menores: 0, exponente: 2, moneda: "ARS" },
-        expira_en: "2026-11-28T15:05:00.000Z",
-        recibido_en: "2026-11-28T15:00:00.000Z",
-      };
-    },
-    async confirmarTransferenciaTitular(referenciaProveedor) {
-      confirmCalls += 1;
-      if (nextConfirmUncertain) {
+    // Añadimos un segundo titular en la base para probar que un titular no puede confirmar la cotización de otro
+    db.prepare(
+      `INSERT INTO usuarios (usuario_id, familia_id, rol, nombre, edad, plantilla_edad, permisos_json, creado_en)
+       VALUES ('usr_otro_padre', 'fam_demo_01', 'padre', 'Pedro', 42, NULL, '["*"]', '2026-11-27T12:00:00.000Z')`
+    ).run();
+
+    let previewCalls = 0;
+    let confirmCalls = 0;
+    let reconcileCalls = 0;
+    let nextConfirmUncertain = false;
+
+    const fakeBridge: BeloMcpBridge = {
+      async consultarSaldoTitular(titularId) {
+        return {
+          titular_id: titularId,
+          saldos: [
+            {
+              currency: "ARGt",
+              amount_decimal: "250000.00",
+              decimals: 2,
+              unidades_menores: parseDecimalToMinorUnitsBigInt("250000.00", 2),
+            },
+            {
+              currency: "BTC",
+              amount_decimal: "0.00125000",
+              decimals: 8,
+              unidades_menores: parseDecimalToMinorUnitsBigInt("0.00125000", 8),
+            },
+          ],
+          consultado_en: "2026-11-28T15:00:00.000Z",
+        };
+      },
+      async cotizarTransferenciaTitular(input): Promise<HolderTransferPreviewQuote> {
+        previewCalls += 1;
+        return {
+          referencia_proveedor: `belo_tx_preview_${previewCalls}`,
+          belotag_destino: input.belotag_destino,
+          monto: input.monto,
+          comision: { unidades_menores: 0, exponente: 2, moneda: "ARS" },
+          expira_en: "2026-11-28T15:05:00.000Z",
+          recibido_en: "2026-11-28T15:00:00.000Z",
+        };
+      },
+      async confirmarTransferenciaTitular(referenciaProveedor) {
+        confirmCalls += 1;
+        if (nextConfirmUncertain) {
+          return {
+            referencia_proveedor: referenciaProveedor,
+            estado: "incierto",
+            comision: null,
+            causa_pendiente: null,
+            expira_en: null,
+            motivo_rechazo: null,
+            causa_incertidumbre: "timeout",
+            recibido_en: "2026-11-28T15:01:00.000Z",
+          };
+        }
         return {
           referencia_proveedor: referenciaProveedor,
-          estado: "incierto",
-          comision: null,
+          estado: "confirmado",
+          comision: { unidades_menores: 0, exponente: 2, moneda: "ARS" },
           causa_pendiente: null,
           expira_en: null,
           motivo_rechazo: null,
-          causa_incertidumbre: "timeout",
+          causa_incertidumbre: null,
           recibido_en: "2026-11-28T15:01:00.000Z",
         };
-      }
-      return {
-        referencia_proveedor: referenciaProveedor,
-        estado: "confirmado",
-        comision: { unidades_menores: 0, exponente: 2, moneda: "ARS" },
-        causa_pendiente: null,
-        expira_en: null,
-        motivo_rechazo: null,
-        causa_incertidumbre: null,
-        recibido_en: "2026-11-28T15:01:00.000Z",
-      };
-    },
-    async conciliarTransferenciaTitular(referenciaProveedor) {
-      reconcileCalls += 1;
-      return {
-        referencia_proveedor: referenciaProveedor,
-        hallazgo: "encontrada_confirmada",
-        monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
-        comision: { unidades_menores: 0, exponente: 2, moneda: "ARS" },
-        expira_en: null,
-        motivo_rechazo: null,
-        consultado_en: "2026-11-28T15:02:00.000Z",
-      };
-    },
-  };
+      },
+      async conciliarTransferenciaTitular(referenciaProveedor) {
+        reconcileCalls += 1;
+        return {
+          referencia_proveedor: referenciaProveedor,
+          hallazgo: "encontrada_confirmada",
+          monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+          comision: { unidades_menores: 0, exponente: 2, moneda: "ARS" },
+          expira_en: null,
+          motivo_rechazo: null,
+          consultado_en: "2026-11-28T15:02:00.000Z",
+        };
+      },
+    };
 
-  const gateway = new HolderMcpOrchestratorGateway(fakeBridge);
+    const gateway = new HolderMcpOrchestratorGateway({
+      bridge: fakeBridge,
+      db,
+      contracts,
+      allowedBelotags: ["@abuela.demo"],
+      maxTransferMinorUnits: 500000,
+    });
 
-  // 1. Pombo o un hijo nunca pueden consultar saldo del titular ni operar en BeloMcpBridge
-  await assert.rejects(
-    () =>
-      gateway.leerSaldoTitular({
-        actorTipo: "pombo",
-        titularId: "usr_mama_demo",
-        permisosOAuth: ["Consultar"],
-        belotagsPermitidos: ["@abuela.demo"],
-      }),
-    (err: unknown) =>
-      err instanceof ExecutionGuardError && err.code === "HOLDER_BALANCE_FORBIDDEN_ACTOR"
-  );
+    // 1. Pombo nunca puede consultar saldo del titular
+    await assert.rejects(
+      () =>
+        gateway.leerSaldoTitular({
+          actorTipo: "pombo",
+          titularId: "usr_mama_demo",
+          permisosOAuth: ["Consultar"],
+        }),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_BALANCE_FORBIDDEN_ACTOR"
+    );
 
-  const saldoTitular = await gateway.leerSaldoTitular({
-    actorTipo: "padre",
-    titularId: "usr_mama_demo",
-    permisosOAuth: ["Consultar"],
-    belotagsPermitidos: ["@abuela.demo"],
-  });
-  assert.equal(saldoTitular.titular_id, "usr_mama_demo");
+    const saldoTitular = await gateway.leerSaldoTitular({
+      actorTipo: "padre",
+      titularId: "usr_mama_demo",
+      permisosOAuth: ["Consultar"],
+    });
+    assert.equal(saldoTitular.saldos[0]?.unidades_menores, 25000000n);
+    assert.equal(saldoTitular.saldos[1]?.unidades_menores, 125000n);
 
-  // 2. Cotizar exige permiso Operar y belotag permitido
-  const holderSession = {
-    actorTipo: "padre" as const,
-    titularId: "usr_mama_demo",
-    permisosOAuth: ["Consultar", "Operar"] as const,
-    belotagsPermitidos: ["@abuela.demo"],
-  };
+    const holderSession = {
+      actorTipo: "padre" as const,
+      titularId: "usr_mama_demo",
+      permisosOAuth: ["Consultar", "Operar"] as const,
+    };
 
-  const quote = await gateway.cotizarTransferenciaTitular(holderSession, {
-    titular_id: "usr_mama_demo",
-    belotag_destino: "@abuela.demo",
-    monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
-    solicitada_en: "2026-11-28T15:00:00.000Z",
-  });
-  assert.equal(previewCalls, 1);
-
-  // 3. Nunca confirma si cambian los términos (monto, comisión o destino) o si venció la cotización
-  await assert.rejects(
-    () =>
-      gateway.confirmarTransferenciaTitular(
-        holderSession,
-        {
+    // 2. Belotag fuera de configuración o monto sobre el tope de configuración se rechazan antes de cotizar
+    await assert.rejects(
+      () =>
+        gateway.cotizarTransferenciaTitular(holderSession, {
           titular_id: "usr_mama_demo",
-          referencia_proveedor: quote.referencia_proveedor,
+          belotag_destino: "@desconocido.demo",
+          monto: { unidades_menores: 100000, exponente: 2, moneda: "ARS" },
+          solicitada_en: "2026-11-28T15:00:00.000Z",
+        }),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_TRANSFER_DISALLOWED_BELOTAG"
+    );
+
+    await assert.rejects(
+      () =>
+        gateway.cotizarTransferenciaTitular(holderSession, {
+          titular_id: "usr_mama_demo",
           belotag_destino: "@abuela.demo",
-          monto: { unidades_menores: 900000, exponente: 2, moneda: "ARS" },
-          comision: quote.comision,
-          aprobada_en: "2026-11-28T15:00:30.000Z",
-        },
-        "2026-11-28T15:00:30.000Z"
-      ),
-    (err: unknown) =>
-      err instanceof ExecutionGuardError && err.code === "HOLDER_CONFIRM_QUOTE_TERMS_MISMATCH"
-  );
-  assert.equal(confirmCalls, 0);
+          monto: { unidades_menores: 500001, exponente: 2, moneda: "ARS" },
+          solicitada_en: "2026-11-28T15:00:00.000Z",
+        }),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_TRANSFER_AMOUNT_EXCEEDS_LIMIT"
+    );
+    assert.equal(previewCalls, 0);
 
-  // 4. Cuando la confirmación da resultado incierto, bloquea crear otra preview hasta conciliar por transactionId
-  nextConfirmUncertain = true;
-  const confirmResult = await gateway.confirmarTransferenciaTitular(
-    holderSession,
-    {
+    // 3. Cotización válida se persiste en SQLite junto con su evento de auditoría
+    const quote = await gateway.cotizarTransferenciaTitular(holderSession, {
       titular_id: "usr_mama_demo",
-      referencia_proveedor: quote.referencia_proveedor,
-      belotag_destino: quote.belotag_destino,
-      monto: quote.monto,
-      comision: quote.comision,
-      aprobada_en: "2026-11-28T15:00:30.000Z",
-    },
-    "2026-11-28T15:00:30.000Z"
-  );
-  assert.equal(confirmResult.estado, "incierto");
-  assert.equal(confirmCalls, 1);
+      belotag_destino: "@abuela.demo",
+      monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+      solicitada_en: "2026-11-28T15:00:00.000Z",
+    });
+    assert.equal(previewCalls, 1);
 
-  await assert.rejects(
-    () =>
-      gateway.cotizarTransferenciaTitular(holderSession, {
+    // 4. Otro titular no puede confirmar la cotización de usr_mama_demo
+    await assert.rejects(
+      () =>
+        gateway.confirmarTransferenciaTitular(
+          {
+            actorTipo: "padre",
+            titularId: "usr_otro_padre",
+            permisosOAuth: ["Consultar", "Operar"],
+          },
+          {
+            titular_id: "usr_otro_padre",
+            referencia_proveedor: quote.referencia_proveedor,
+            belotag_destino: quote.belotag_destino,
+            monto: quote.monto,
+            comision: quote.comision,
+            aprobada_en: "2026-11-28T15:00:30.000Z",
+          },
+          "2026-11-28T15:00:30.000Z"
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_CONFIRM_TITULAR_MISMATCH"
+    );
+
+    // 5. Nunca confirma si cambian los términos
+    await assert.rejects(
+      () =>
+        gateway.confirmarTransferenciaTitular(
+          holderSession,
+          {
+            titular_id: "usr_mama_demo",
+            referencia_proveedor: quote.referencia_proveedor,
+            belotag_destino: "@abuela.demo",
+            monto: { unidades_menores: 400000, exponente: 2, moneda: "ARS" },
+            comision: quote.comision,
+            aprobada_en: "2026-11-28T15:00:30.000Z",
+          },
+          "2026-11-28T15:00:30.000Z"
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_CONFIRM_QUOTE_TERMS_MISMATCH"
+    );
+    assert.equal(confirmCalls, 0);
+
+    // 6. Confirmar con resultado incierto persiste el estado 'incierta' en SQLite
+    nextConfirmUncertain = true;
+    const confirmResult = await gateway.confirmarTransferenciaTitular(
+      holderSession,
+      {
         titular_id: "usr_mama_demo",
-        belotag_destino: "@abuela.demo",
-        monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
-        solicitada_en: "2026-11-28T15:01:10.000Z",
-      }),
-    (err: unknown) =>
-      err instanceof ExecutionGuardError &&
-      err.code === "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION"
-  );
-  assert.equal(previewCalls, 1);
+        referencia_proveedor: quote.referencia_proveedor,
+        belotag_destino: quote.belotag_destino,
+        monto: quote.monto,
+        comision: quote.comision,
+        aprobada_en: "2026-11-28T15:00:30.000Z",
+      },
+      "2026-11-28T15:00:30.000Z"
+    );
+    assert.equal(confirmResult.estado, "incierto");
+    assert.equal(confirmCalls, 1);
 
-  // Conciliar por el transactionId guardado resuelve la incertidumbre sin pedir otra preview
-  const reconciliacion = await gateway.conciliarTransferenciaIncierto(
-    holderSession,
-    quote.referencia_proveedor
-  );
-  assert.equal(reconciliacion.hallazgo, "encontrada_confirmada");
-  assert.equal(reconcileCalls, 1);
-  assert.equal(previewCalls, 1);
+    // 7. Simulamos un reinicio del servicio creando una nueva instancia del gateway sobre la misma base SQLite:
+    // tanto cotizar como volver a confirmar están bloqueados hasta conciliar por transactionId
+    const restartedGateway = new HolderMcpOrchestratorGateway({
+      bridge: fakeBridge,
+      db,
+      contracts,
+      allowedBelotags: ["@abuela.demo"],
+      maxTransferMinorUnits: 500000,
+    });
+
+    await assert.rejects(
+      () =>
+        restartedGateway.cotizarTransferenciaTitular(holderSession, {
+          titular_id: "usr_mama_demo",
+          belotag_destino: "@abuela.demo",
+          monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+          solicitada_en: "2026-11-28T15:01:10.000Z",
+        }),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError &&
+        err.code === "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION"
+    );
+
+    await assert.rejects(
+      () =>
+        restartedGateway.confirmarTransferenciaTitular(
+          holderSession,
+          {
+            titular_id: "usr_mama_demo",
+            referencia_proveedor: quote.referencia_proveedor,
+            belotag_destino: quote.belotag_destino,
+            monto: quote.monto,
+            comision: quote.comision,
+            aprobada_en: "2026-11-28T15:00:30.000Z",
+          },
+          "2026-11-28T15:01:15.000Z"
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError &&
+        err.code === "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION"
+    );
+    assert.equal(confirmCalls, 1);
+
+    // 8. Conciliar por el transactionId guardado resuelve la incertidumbre y la cotización queda consumida
+    const reconciliacion = await restartedGateway.conciliarTransferenciaIncierto(
+      holderSession,
+      quote.referencia_proveedor
+    );
+    assert.equal(reconciliacion.hallazgo, "encontrada_confirmada");
+    assert.equal(reconcileCalls, 1);
+
+    await assert.rejects(
+      () =>
+        restartedGateway.confirmarTransferenciaTitular(
+          holderSession,
+          {
+            titular_id: "usr_mama_demo",
+            referencia_proveedor: quote.referencia_proveedor,
+            belotag_destino: quote.belotag_destino,
+            monto: quote.monto,
+            comision: quote.comision,
+            aprobada_en: "2026-11-28T15:00:30.000Z",
+          },
+          "2026-11-28T15:02:10.000Z"
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_CONFIRM_QUOTE_ALREADY_USED"
+    );
+  } finally {
+    db.close();
+  }
 });
 
-test("Servidor Fastify arranca en memoria y responde GET /health con los 9 esquemas de contracts/v1/ cargados", async () => {
+test("Servidor Fastify arranca en memoria y responde GET /health con los 9 esquemas sin exponer banderas internas", async () => {
   const runtime = buildServer({
     rawEnv: {
       APP_ENV: "test",
@@ -370,14 +655,12 @@ test("Servidor Fastify arranca en memoria y responde GET /health con los 9 esque
       url: "/health",
     });
     assert.equal(response.statusCode, 200);
-    const body = response.json() as {
-      status: string;
-      belo_real_enabled: boolean;
-      contracts_loaded: string[];
-    };
+    const body = response.json() as Record<string, unknown>;
     assert.equal(body.status, "ok");
-    assert.equal(body.belo_real_enabled, false);
-    assert.equal(body.contracts_loaded.length, 9);
+    assert.equal(Array.isArray(body.contracts_loaded), true);
+    assert.equal((body.contracts_loaded as string[]).length, 9);
+    assert.equal("belo_real_enabled" in body, false);
+    assert.equal("pombo_provider" in body, false);
   } finally {
     await runtime.close();
   }

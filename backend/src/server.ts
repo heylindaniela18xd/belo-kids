@@ -1,6 +1,10 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
-import { loadEnvConfig, type BackendEnvConfig } from "./config/env.ts";
+import {
+  loadEnvConfig,
+  resolveRepoRootFromModuleDir,
+  type BackendEnvConfig,
+} from "./config/env.ts";
 import { ContractRegistry } from "./contracts/registry.ts";
 import { openSqliteDatabase } from "./db/sqlite.ts";
 
@@ -19,7 +23,7 @@ export interface BackendRuntime {
 }
 
 export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
-  const repoRoot = options.repoRoot ?? process.cwd();
+  const repoRoot = options.repoRoot ?? resolveRepoRootFromModuleDir(import.meta.dirname);
   const config = loadEnvConfig(options.rawEnv ?? process.env, repoRoot);
   const contracts = new ContractRegistry(repoRoot);
   const dbPath = options.sqlitePathOverride ?? config.demoDbPath;
@@ -32,11 +36,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   app.get("/health", async () => {
     return {
       status: "ok",
-      app_env: config.appEnv,
-      belo_provider: config.beloProvider,
-      belo_real_enabled: config.beloRealEnabled,
-      pombo_provider: config.pomboProvider,
-      pombo_force_mock: config.pomboForceMock,
       contracts_loaded: contracts.getLoadedSchemaNames(),
     };
   });

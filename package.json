@@ -8,9 +8,9 @@
     "node": ">=24.15.0"
   },
   "scripts": {
-    "build": "tsc -p backend/tsconfig.json",
+    "build": "node -e \"import('node:fs').then(fs => fs.rmSync('backend/dist', { recursive: true, force: true }))\" && tsc -p backend/tsconfig.json",
     "typecheck": "tsc -p backend/tsconfig.json --noEmit",
-    "test": "node --test backend/dist/test/architecture-isolation.test.js backend/dist/test/config.test.js backend/dist/test/contracts.test.js backend/dist/test/sqlite-atomicity.test.js",
+    "test": "node --test \"backend/dist/test/**/*.test.js\"",
     "verify:contracts": "node contracts/scripts/validar-contratos.mjs contracts/v1",
     "verify:prompts": "node prompts/pombo/v1/verificar.mjs --contratos contracts/v1",
     "verify:kids": "node prototypes/kids/check.cjs",
@@ -18,7 +18,7 @@
     "verify:padre:tyc": "node prototypes/padre/check-tyc.cjs",
     "verify": "npm run build && npm test && npm run verify:contracts && npm run verify:prompts && npm run verify:kids && npm run verify:padre && npm run verify:padre:tyc",
     "demo:reset": "npm run build && node backend/dist/src/db/demo-reset-cli.js",
-    "start": "npm run build && node backend/dist/src/main.js"
+    "start": "npm run build && node --env-file-if-exists=backend/.env backend/dist/src/main.js"
   },
   "dependencies": {
     "ajv": "^8.17.1",

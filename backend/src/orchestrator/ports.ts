@@ -1,3 +1,5 @@
+import type { DatabaseSync } from "node:sqlite";
+import { appendAuditEventInTx } from "../audit/writer.ts";
 import type {
   BeloAdapter,
   BeloMcpBridge,
@@ -8,14 +10,17 @@ import type {
   HolderTransferPreviewQuote,
   HolderTransferReconcileResult,
 } from "../belo/ports.ts";
-import { canonicalJson } from "../contracts/registry.ts";
+import { canonicalJson, type ContractRegistry } from "../contracts/registry.ts";
 import type {
+  AccionAuditoria,
   Aprobacion,
   CotizacionEjecucion,
   Decision,
+  Monto,
   ResultadoEjecucion,
   SolicitudEjecucion,
 } from "../contracts/types.ts";
+import { withImmediateTransaction } from "../db/sqlite.ts";
 
 export class ExecutionGuardError extends Error {
   public readonly code: string;
@@ -87,17 +92,83 @@ export async function executeThroughOrchestratorGuard(
 export interface HolderSessionAuth {
   readonly actorTipo: "padre" | "cotutor" | "hijo" | "pombo";
   readonly titularId: string;
+  readonly familiaId?: string;
+  readonly billeteraReferenciaId?: string;
   readonly permisosOAuth: ReadonlyArray<"Consultar" | "Operar">;
-  readonly belotagsPermitidos: ReadonlyArray<string>;
+}
+
+export interface HolderMcpOrchestratorGatewayOptions {
+  readonly bridge: BeloMcpBridge;
+  readonly db: DatabaseSync;
+  readonly contracts: ContractRegistry;
+  readonly allowedBelotags: ReadonlyArray<string>;
+  readonly maxTransferMinorUnits: number;
+  readonly defaultFamiliaId?: string;
+  readonly defaultBilleteraId?: string;
+}
+
+interface StoredHolderTransferRow {
+  referencia_proveedor: string;
+  familia_id: string;
+  billetera_id: string;
+  titular_id: string;
+  belotag_destino: string;
+  monto_json: string;
+  comision_json: string | null;
+  expira_en: string;
+  estado: "cotizada" | "confirmada" | "pendiente_proveedor" | "rechazada" | "incierta";
+  creada_en: string;
+  actualizada_en: string;
 }
 
 export class HolderMcpOrchestratorGateway {
   private readonly bridge: BeloMcpBridge;
-  private readonly quotes = new Map<string, HolderTransferPreviewQuote>();
-  private readonly uncertainReferences = new Set<string>();
+  private readonly db: DatabaseSync;
+  private readonly contracts: ContractRegistry;
+  private readonly allowedBelotags: ReadonlySet<string>;
+  private readonly maxTransferMinorUnits: number;
+  private readonly defaultFamiliaId: string;
+  private readonly defaultBilleteraId: string;
+  private auditSeqCounter = 0;
 
-  constructor(bridge: BeloMcpBridge) {
-    this.bridge = bridge;
+  constructor(options: HolderMcpOrchestratorGatewayOptions) {
+    if (!Number.isInteger(options.maxTransferMinorUnits) || options.maxTransferMinorUnits <= 0) {
+      throw new ExecutionGuardError(
+        "HOLDER_GATEWAY_INVALID_MAX_AMOUNT",
+        "HolderMcpOrchestratorGateway exige un tope positivo maxTransferMinorUnits desde la configuración."
+      );
+    }
+    if (!options.allowedBelotags || options.allowedBelotags.length === 0) {
+      throw new ExecutionGuardError(
+        "HOLDER_GATEWAY_EMPTY_ALLOWED_BELOTAGS",
+        "HolderMcpOrchestratorGateway exige al menos un belotag permitido desde la configuración."
+      );
+    }
+    this.bridge = options.bridge;
+    this.db = options.db;
+    this.contracts = options.contracts;
+    this.allowedBelotags = new Set(options.allowedBelotags);
+    this.maxTransferMinorUnits = options.maxTransferMinorUnits;
+    this.defaultFamiliaId = options.defaultFamiliaId ?? "fam_demo_01";
+    this.defaultBilleteraId = options.defaultBilleteraId ?? "kid_santi";
+  }
+
+  private nextAuditEventId(prefix: string): string {
+    this.auditSeqCounter += 1;
+    const timestampTag = Date.now().toString(36);
+    return `aud_${prefix}_${timestampTag}_${this.auditSeqCounter}`;
+  }
+
+  private hasUncertainTransferInDb(): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT referencia_proveedor
+         FROM transferencias_titular_belo
+         WHERE estado = 'incierta'
+         LIMIT 1`
+      )
+      .get() as { referencia_proveedor: string } | undefined;
+    return Boolean(row);
   }
 
   public async leerSaldoTitular(session: HolderSessionAuth): Promise<HolderBalanceSnapshot> {
@@ -132,21 +203,77 @@ export class HolderMcpOrchestratorGateway {
         "Falta el permiso OAuth 'Operar' para cotizar transferencia del titular."
       );
     }
-    if (!session.belotagsPermitidos.includes(input.belotag_destino)) {
+    if (!this.allowedBelotags.has(input.belotag_destino)) {
       throw new ExecutionGuardError(
         "HOLDER_TRANSFER_DISALLOWED_BELOTAG",
-        `El belotag '${input.belotag_destino}' no está en la lista permitida para la demo.`
+        `El belotag '${input.belotag_destino}' no está en la lista permitida de configuración.`
       );
     }
-    if (this.uncertainReferences.size > 0) {
+    if (
+      !Number.isInteger(input.monto.unidades_menores) ||
+      input.monto.unidades_menores <= 0 ||
+      input.monto.unidades_menores > this.maxTransferMinorUnits
+    ) {
+      throw new ExecutionGuardError(
+        "HOLDER_TRANSFER_AMOUNT_EXCEEDS_LIMIT",
+        `El monto ${input.monto.unidades_menores} excede el tope configurado (${this.maxTransferMinorUnits}) o no es válido.`
+      );
+    }
+    if (this.hasUncertainTransferInDb()) {
       throw new ExecutionGuardError(
         "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION",
-        "Existe una transferencia con resultado incierto; debe conciliarse por transactionId sin pedir otra preview."
+        "Existe una transferencia con resultado incierto persistida en SQLite; debe conciliarse por transactionId sin pedir otra preview."
       );
     }
 
     const quote = await this.bridge.cotizarTransferenciaTitular(input);
-    this.quotes.set(quote.referencia_proveedor, quote);
+    const familiaId = session.familiaId ?? this.defaultFamiliaId;
+    const billeteraId = session.billeteraReferenciaId ?? this.defaultBilleteraId;
+
+    withImmediateTransaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO transferencias_titular_belo (
+            referencia_proveedor, familia_id, billetera_id, titular_id, belotag_destino,
+            monto_json, comision_json, expira_en, estado, creada_en, actualizada_en
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'cotizada', ?, ?)`
+        )
+        .run(
+          quote.referencia_proveedor,
+          familiaId,
+          billeteraId,
+          input.titular_id,
+          quote.belotag_destino,
+          JSON.stringify(quote.monto),
+          quote.comision ? JSON.stringify(quote.comision) : null,
+          quote.expira_en,
+          quote.recibido_en,
+          quote.recibido_en
+        );
+
+      appendAuditEventInTx(this.db, this.contracts, {
+        evento_id: this.nextAuditEventId("cot"),
+        ts: quote.recibido_en,
+        familia_id: familiaId,
+        billetera_id: billeteraId,
+        propuesta_id: null,
+        correlacion_id: `corr_holder_${quote.referencia_proveedor}`,
+        actor: { tipo: "padre", id: input.titular_id },
+        accion: "cotizacion_recibida",
+        de_estado: null,
+        a_estado: null,
+        motivos: [],
+        comision: quote.comision,
+        payload: {
+          operacion_titular_directa: true,
+          referencia_proveedor: quote.referencia_proveedor,
+          belotag_destino: quote.belotag_destino,
+          expira_en: quote.expira_en,
+        },
+        explicacion: null,
+      });
+    });
+
     return quote;
   }
 
@@ -168,25 +295,56 @@ export class HolderMcpOrchestratorGateway {
       );
     }
 
-    const storedQuote = this.quotes.get(aprobacionCotizacion.referencia_proveedor);
-    if (!storedQuote) {
+    const row = this.db
+      .prepare(
+        `SELECT *
+         FROM transferencias_titular_belo
+         WHERE referencia_proveedor = ?`
+      )
+      .get(aprobacionCotizacion.referencia_proveedor) as StoredHolderTransferRow | undefined;
+
+    if (!row) {
       throw new ExecutionGuardError(
         "HOLDER_CONFIRM_UNKNOWN_QUOTE",
         "No existe una cotización previa registrada para el transactionId indicado."
       );
     }
 
-    if (Date.parse(storedQuote.expira_en) <= Date.parse(nowIso)) {
+    if (row.titular_id !== session.titularId) {
+      throw new ExecutionGuardError(
+        "HOLDER_CONFIRM_TITULAR_MISMATCH",
+        "El titular que intenta confirmar no coincide con el titular que solicitó la cotización."
+      );
+    }
+
+    if (row.estado === "incierta" || this.hasUncertainTransferInDb()) {
+      throw new ExecutionGuardError(
+        "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION",
+        "La transferencia se encuentra en estado incierto; debe conciliarse por transactionId sin re-confirmar ni pedir otra preview."
+      );
+    }
+
+    if (row.estado !== "cotizada") {
+      throw new ExecutionGuardError(
+        "HOLDER_CONFIRM_QUOTE_ALREADY_USED",
+        `La cotización '${row.referencia_proveedor}' ya fue consumida (estado actual: ${row.estado}).`
+      );
+    }
+
+    if (Date.parse(row.expira_en) <= Date.parse(nowIso)) {
       throw new ExecutionGuardError(
         "HOLDER_CONFIRM_QUOTE_EXPIRED",
         "La cotización aprobada ya venció; no se puede confirmar y requiere una nueva cotización."
       );
     }
 
+    const storedMonto = JSON.parse(row.monto_json) as Monto;
+    const storedComision = row.comision_json ? (JSON.parse(row.comision_json) as Monto) : null;
+
     const exactTermsMatch =
-      storedQuote.belotag_destino === aprobacionCotizacion.belotag_destino &&
-      canonicalJson(storedQuote.monto) === canonicalJson(aprobacionCotizacion.monto) &&
-      canonicalJson(storedQuote.comision) === canonicalJson(aprobacionCotizacion.comision);
+      row.belotag_destino === aprobacionCotizacion.belotag_destino &&
+      canonicalJson(storedMonto) === canonicalJson(aprobacionCotizacion.monto) &&
+      canonicalJson(storedComision) === canonicalJson(aprobacionCotizacion.comision);
 
     if (!exactTermsMatch) {
       throw new ExecutionGuardError(
@@ -195,12 +353,64 @@ export class HolderMcpOrchestratorGateway {
       );
     }
 
-    const result = await this.bridge.confirmarTransferenciaTitular(
-      storedQuote.referencia_proveedor
-    );
-    if (result.estado === "incierto") {
-      this.uncertainReferences.add(storedQuote.referencia_proveedor);
-    }
+    const result = await this.bridge.confirmarTransferenciaTitular(row.referencia_proveedor);
+
+    const nextDbState: StoredHolderTransferRow["estado"] =
+      result.estado === "confirmado"
+        ? "confirmada"
+        : result.estado === "pendiente_proveedor"
+          ? "pendiente_proveedor"
+          : result.estado === "rechazado"
+            ? "rechazada"
+            : "incierta";
+
+    const auditAction: AccionAuditoria =
+      result.estado === "confirmado"
+        ? "ejecucion_confirmada"
+        : result.estado === "pendiente_proveedor"
+          ? "ejecucion_pendiente"
+          : result.estado === "rechazado"
+            ? "ejecucion_rechazada"
+            : "ejecucion_incierta";
+
+    withImmediateTransaction(this.db, () => {
+      const updateRes = this.db
+        .prepare(
+          `UPDATE transferencias_titular_belo
+           SET estado = ?, actualizada_en = ?
+           WHERE referencia_proveedor = ? AND estado = 'cotizada'`
+        )
+        .run(nextDbState, result.recibido_en, row.referencia_proveedor);
+
+      if (updateRes.changes !== 1) {
+        throw new ExecutionGuardError(
+          "HOLDER_CONFIRM_QUOTE_ALREADY_USED",
+          `La cotización '${row.referencia_proveedor}' ya fue consumida concurrentemente.`
+        );
+      }
+
+      appendAuditEventInTx(this.db, this.contracts, {
+        evento_id: this.nextAuditEventId("cnf"),
+        ts: result.recibido_en,
+        familia_id: row.familia_id,
+        billetera_id: row.billetera_id,
+        propuesta_id: null,
+        correlacion_id: `corr_holder_${row.referencia_proveedor}`,
+        actor: { tipo: "proveedor", id: "belo_mcp_real" },
+        accion: auditAction,
+        de_estado: null,
+        a_estado: null,
+        motivos: [],
+        comision: result.comision,
+        payload: {
+          operacion_titular_directa: true,
+          referencia_proveedor: row.referencia_proveedor,
+          estado: result.estado,
+        },
+        explicacion: null,
+      });
+    });
+
     return result;
   }
 
@@ -214,14 +424,70 @@ export class HolderMcpOrchestratorGateway {
         "Solo el orquestador con sesión del titular puede conciliar una transferencia en BeloMcpBridge."
       );
     }
+
+    const row = this.db
+      .prepare(
+        `SELECT *
+         FROM transferencias_titular_belo
+         WHERE referencia_proveedor = ?`
+      )
+      .get(referenciaProveedor) as StoredHolderTransferRow | undefined;
+
+    if (!row) {
+      throw new ExecutionGuardError(
+        "HOLDER_RECONCILE_UNKNOWN_REFERENCE",
+        `No existe registro para el transactionId '${referenciaProveedor}'.`
+      );
+    }
+
     const consulta = await this.bridge.conciliarTransferenciaTitular(referenciaProveedor);
-    if (
-      consulta.hallazgo === "encontrada_confirmada" ||
+
+    let resolvedState: StoredHolderTransferRow["estado"] | null = null;
+    if (consulta.hallazgo === "encontrada_confirmada") {
+      resolvedState = "confirmada";
+    } else if (
       consulta.hallazgo === "encontrada_rechazada" ||
       consulta.hallazgo === "no_encontrada"
     ) {
-      this.uncertainReferences.delete(referenciaProveedor);
+      resolvedState = "rechazada";
+    } else if (consulta.hallazgo === "encontrada_pendiente") {
+      resolvedState = "pendiente_proveedor";
     }
+
+    if (resolvedState !== null) {
+      withImmediateTransaction(this.db, () => {
+        this.db
+          .prepare(
+            `UPDATE transferencias_titular_belo
+             SET estado = ?, actualizada_en = ?
+             WHERE referencia_proveedor = ?`
+          )
+          .run(resolvedState, consulta.consultado_en, referenciaProveedor);
+
+        appendAuditEventInTx(this.db, this.contracts, {
+          evento_id: this.nextAuditEventId("rec"),
+          ts: consulta.consultado_en,
+          familia_id: row.familia_id,
+          billetera_id: row.billetera_id,
+          propuesta_id: null,
+          correlacion_id: `corr_holder_${row.referencia_proveedor}`,
+          actor: { tipo: "sistema", id: "orquestador" },
+          accion: "conciliacion_resuelta",
+          de_estado: null,
+          a_estado: null,
+          motivos: [],
+          comision: consulta.comision,
+          payload: {
+            operacion_titular_directa: true,
+            referencia_proveedor: referenciaProveedor,
+            hallazgo: consulta.hallazgo,
+            estado_final: resolvedState,
+          },
+          explicacion: null,
+        });
+      });
+    }
+
     return consulta;
   }
 }

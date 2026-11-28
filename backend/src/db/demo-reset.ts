@@ -2,6 +2,11 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { appendAuditEventInTx } from "../audit/writer.ts";
+import {
+  normalizePathForPlatformComparison,
+  resolveCanonicalPathWithSymlinks,
+  resolveRepoRootFromModuleDir,
+} from "../config/env.ts";
 import { ContractRegistry } from "../contracts/registry.ts";
 import type { Politica, Saldo } from "../contracts/types.ts";
 import { openSqliteDatabase, withImmediateTransaction } from "./sqlite.ts";
@@ -17,17 +22,32 @@ export interface DemoSeedSummary {
   ahorradoEnMetasUnidadesMenores: number;
   limiteSemanalUnidadesMenores: number;
   historialMovimientos: number;
+  eventosAuditoriaSembrados: number;
 }
 
-export function assertSafeDemoResetPath(sqlitePath: string, repoRoot: string = process.cwd()): void {
+export function assertSafeDemoResetPath(
+  sqlitePath: string,
+  repoRoot: string = resolveRepoRootFromModuleDir(import.meta.dirname),
+  platform: NodeJS.Platform = process.platform
+): void {
   if (sqlitePath === ":memory:") {
     return;
   }
-  const resolvedTarget = path.resolve(repoRoot, sqlitePath);
-  const expectedDemoPath = path.resolve(repoRoot, "backend", "data", "demo.sqlite");
-  if (resolvedTarget !== expectedDemoPath) {
+  const candidateAbs = path.resolve(repoRoot, sqlitePath);
+  const expectedAbs = path.resolve(repoRoot, "backend", "data", "demo.sqlite");
+
+  const canonicalCandidate = normalizePathForPlatformComparison(
+    resolveCanonicalPathWithSymlinks(candidateAbs),
+    platform
+  );
+  const canonicalExpected = normalizePathForPlatformComparison(
+    resolveCanonicalPathWithSymlinks(expectedAbs),
+    platform
+  );
+
+  if (canonicalCandidate !== canonicalExpected) {
     throw new Error(
-      `demo:reset rechazado: solo se permite reemplazar la base de demo conocida (${expectedDemoPath}), recibido '${resolvedTarget}'.`
+      `demo:reset rechazado: solo se permite reemplazar la base de demo conocida (${expectedAbs}), recibido '${candidateAbs}'.`
     );
   }
 }
@@ -145,16 +165,30 @@ export function seedDemoDatabase(db: DatabaseSync, contracts: ContractRegistry):
     {
       movimiento_id: "mov_seed_mesada_01",
       tipo: "mesada",
-      etiqueta: "Mesada semanal inicial",
-      unidades_menores: 8000000,
-      ts: "2026-11-20T15:05:00.000Z",
+      etiqueta: "Mesada acumulada previa",
+      unidades_menores: 10500000,
+      ts: "2026-11-10T14:00:00.000Z",
     },
     {
       movimiento_id: "mov_seed_ahorro_bici_01",
       tipo: "ahorro_meta",
-      etiqueta: "Ahorro acumulado meta Bicicleta",
+      etiqueta: "Ahorro acumulado meta Bicicleta (6 semanas)",
       unidades_menores: 6000000,
-      ts: "2026-11-20T15:06:00.000Z",
+      ts: "2026-11-10T14:01:00.000Z",
+    },
+    {
+      movimiento_id: "mov_seed_compra_utiles_01",
+      tipo: "compra",
+      etiqueta: "Libreria Escolar - Cuadernos y utiles",
+      unidades_menores: 1500000,
+      ts: "2026-11-15T16:20:00.000Z",
+    },
+    {
+      movimiento_id: "mov_seed_compra_merienda_01",
+      tipo: "compra",
+      etiqueta: "Kiosco del Club - Merienda",
+      unidades_menores: 1000000,
+      ts: "2026-11-18T17:45:00.000Z",
     },
   ] as const;
 
@@ -162,6 +196,7 @@ export function seedDemoDatabase(db: DatabaseSync, contracts: ContractRegistry):
     db.exec(`
       DELETE FROM claves_idempotencia;
       DELETE FROM eventos_auditoria;
+      DELETE FROM transferencias_titular_belo;
       DELETE FROM movimientos_historial;
       DELETE FROM politicas;
       DELETE FROM metas_ahorro;
@@ -272,7 +307,7 @@ export function seedDemoDatabase(db: DatabaseSync, contracts: ContractRegistry):
 
     appendAuditEventInTx(db, contracts, {
       evento_id: "aud_seed_000001",
-      ts: nowIso,
+      ts: "2026-11-20T15:00:00.000Z",
       familia_id: familiaId,
       billetera_id: billeteraId,
       propuesta_id: null,
@@ -284,6 +319,24 @@ export function seedDemoDatabase(db: DatabaseSync, contracts: ContractRegistry):
       motivos: ["cumple_reglas"],
       payload: {
         version_reglas: politicaSanti.version,
+        plantilla_edad: politicaSanti.plantilla_edad,
+      },
+      explicacion: null,
+    });
+
+    appendAuditEventInTx(db, contracts, {
+      evento_id: "aud_seed_000002",
+      ts: nowIso,
+      familia_id: familiaId,
+      billetera_id: billeteraId,
+      propuesta_id: null,
+      correlacion_id: "corr_seed_santi_02",
+      actor: { tipo: "sistema", id: "orquestador" },
+      accion: "ejecucion_confirmada",
+      de_estado: "ejecutando",
+      a_estado: "ejecutada",
+      motivos: ["cumple_reglas"],
+      payload: {
         saldo_version: saldoSanti.version,
         disponible_unidades_menores: saldoSanti.disponible,
         ahorrado_en_metas_unidades_menores: saldoSanti.ahorrado_en_metas,
@@ -303,12 +356,13 @@ export function seedDemoDatabase(db: DatabaseSync, contracts: ContractRegistry):
     ahorradoEnMetasUnidadesMenores: saldoSanti.ahorrado_en_metas,
     limiteSemanalUnidadesMenores: 10000000,
     historialMovimientos: historialPactado.length,
+    eventosAuditoriaSembrados: 2,
   };
 }
 
 export function resetDemoDatabaseFile(
   sqlitePath: string,
-  repoRoot: string = process.cwd()
+  repoRoot: string = resolveRepoRootFromModuleDir(import.meta.dirname)
 ): DemoSeedSummary {
   assertSafeDemoResetPath(sqlitePath, repoRoot);
   if (sqlitePath !== ":memory:") {

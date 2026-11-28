@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { resolveRepoRootFromModuleDir } from "../src/config/env.ts";
 import {
   ContractRegistry,
   ContractValidationError,
@@ -10,10 +11,7 @@ import {
 } from "../src/contracts/registry.ts";
 import type { Propuesta } from "../src/contracts/types.ts";
 
-const REPO_ROOT =
-  path.basename(path.resolve(import.meta.dirname, "..")) === "dist"
-    ? path.resolve(import.meta.dirname, "..", "..", "..")
-    : path.resolve(import.meta.dirname, "..", "..");
+const REPO_ROOT = resolveRepoRootFromModuleDir(import.meta.dirname);
 
 function mapExampleToSchema(fileName: string): ContractSchemaName {
   if (fileName.startsWith("propuesta-")) return "propuesta";

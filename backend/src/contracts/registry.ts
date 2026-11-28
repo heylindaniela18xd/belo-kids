@@ -4,6 +4,7 @@ import path from "node:path";
 import type { ErrorObject, Options as AjvOptions, ValidateFunction } from "ajv";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
+import { resolveRepoRootFromModuleDir } from "../config/env.ts";
 import type { Propuesta } from "./types.ts";
 
 interface Ajv2020Instance {
@@ -106,7 +107,7 @@ export class ContractRegistry {
   private readonly validators = new Map<ContractSchemaName, ValidateFunction>();
   private readonly schemaIds = new Map<ContractSchemaName, string>();
 
-  constructor(repoRoot: string = process.cwd()) {
+  constructor(repoRoot: string = resolveRepoRootFromModuleDir(import.meta.dirname)) {
     const contractsDir = path.resolve(repoRoot, "contracts", "v1");
     const pomboPromptSchemaPath = path.resolve(
       repoRoot,

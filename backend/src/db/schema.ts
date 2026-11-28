@@ -79,6 +79,20 @@ CREATE TABLE IF NOT EXISTS movimientos_historial (
   ts TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS transferencias_titular_belo (
+  referencia_proveedor TEXT PRIMARY KEY,
+  familia_id TEXT NOT NULL REFERENCES familias(familia_id) ON DELETE CASCADE,
+  billetera_id TEXT NOT NULL,
+  titular_id TEXT NOT NULL REFERENCES usuarios(usuario_id),
+  belotag_destino TEXT NOT NULL,
+  monto_json TEXT NOT NULL,
+  comision_json TEXT,
+  expira_en TEXT NOT NULL,
+  estado TEXT NOT NULL CHECK (estado IN ('cotizada', 'confirmada', 'pendiente_proveedor', 'rechazada', 'incierta')),
+  creada_en TEXT NOT NULL,
+  actualizada_en TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS eventos_auditoria (
   evento_id TEXT PRIMARY KEY,
   familia_id TEXT NOT NULL REFERENCES familias(familia_id) ON DELETE CASCADE,

@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { canonicalJson, sha256Hex } from "../contracts/registry.ts";
 import { BACKEND_SQLITE_DDL } from "./schema.ts";
 
-const activeTransactions = new WeakSet<DatabaseSync>();
+const activeImmediateTransactions = new WeakSet<DatabaseSync>();
 
 export class IdempotencyConflictError extends Error {
   public readonly scope: string;
@@ -34,29 +34,54 @@ export function openSqliteDatabase(sqlitePath: string): DatabaseSync {
   return db;
 }
 
+/**
+ * Comprueba tanto el estado real de SQLite (`db.isTransaction`) como que la transacción
+ * haya sido abierta mediante `withImmediateTransaction` (`BEGIN IMMEDIATE`).
+ * Un `db.exec("BEGIN")` manual o un `COMMIT` prematuro dentro del callback hacen que devuelva `false`.
+ */
 export function isInImmediateTransaction(db: DatabaseSync): boolean {
-  return activeTransactions.has(db);
+  return Boolean(db.isTransaction) && activeImmediateTransactions.has(db);
 }
 
 export function withImmediateTransaction<T>(db: DatabaseSync, fn: () => T): T {
-  if (activeTransactions.has(db)) {
-    return fn();
+  if (isInImmediateTransaction(db)) {
+    const nestedResult = fn();
+    if (!db.isTransaction) {
+      throw new Error(
+        "La transacción BEGIN IMMEDIATE fue cerrada prematuramente dentro del callback anidado."
+      );
+    }
+    return nestedResult;
   }
+
+  if (db.isTransaction) {
+    throw new Error(
+      "Se detectó una transacción abierta manualmente sin withImmediateTransaction (BEGIN IMMEDIATE)."
+    );
+  }
+
   db.exec("BEGIN IMMEDIATE;");
-  activeTransactions.add(db);
+  activeImmediateTransactions.add(db);
   try {
     const result = fn();
+    if (!db.isTransaction) {
+      throw new Error(
+        "La transacción BEGIN IMMEDIATE fue cerrada manualmente dentro del callback antes del COMMIT."
+      );
+    }
     db.exec("COMMIT;");
     return result;
   } catch (error) {
-    try {
-      db.exec("ROLLBACK;");
-    } catch {
-      // ignore secondary rollback errors if SQLite already rolled back
+    if (db.isTransaction) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // ignore secondary rollback errors if SQLite already rolled back
+      }
     }
     throw error;
   } finally {
-    activeTransactions.delete(db);
+    activeImmediateTransactions.delete(db);
   }
 }
 

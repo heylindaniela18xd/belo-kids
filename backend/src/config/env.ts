@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 export type AppEnv = "local" | "development" | "test" | "production";
@@ -16,6 +16,8 @@ export interface BackendEnvConfig {
   beloOauthRedirectUri: string | null;
   beloOauthClientId: string | null;
   beloTokenPath: string | null;
+  beloAllowedBelotags: ReadonlyArray<string>;
+  beloMaxTransferMinorUnits: number | null;
   pomboProvider: PomboProviderMode;
   pomboModel: string | null;
   pomboTimeoutMs: number;
@@ -33,18 +35,112 @@ export class ConfigValidationError extends Error {
 }
 
 export interface LoadEnvOptions {
+  /** Solo para pruebas unitarias de permisos POSIX cuando se ejecutan en plataformas como Windows. */
   platform?: NodeJS.Platform;
+  /**
+   * Solo para pruebas unitarias de permisos de archivo (p. ej. simular 0o644 vs 0o600).
+   * Nunca debe pasarse en código de producción.
+   */
   tokenFileModeOverride?: number;
+  /** Solo para pruebas unitarias en sistemas Windows sin privilegios de creación de symlinks. */
+  realpathResolver?: (targetPath: string) => string;
 }
 
 const VALID_APP_ENVS = new Set<AppEnv>(["local", "development", "test", "production"]);
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
+const ALLOWED_BELO_MCP_HOSTS = new Set(["mcp.belo.app"]);
+const BELOTAG_PATTERN = /^@?[A-Za-z0-9_.-]{3,64}$/;
 
-function isPathInsideRepo(targetPath: string, repoRoot: string): boolean {
-  const resolvedTarget = path.resolve(targetPath);
-  const resolvedRoot = path.resolve(repoRoot);
-  const relative = path.relative(resolvedRoot, resolvedTarget);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+/**
+ * Deriva la raíz del repositorio a partir de `import.meta.dirname` (independiente de `process.cwd()`),
+ * funcionando tanto desde `backend/src/...` como desde `backend/dist/src/...`.
+ */
+export function resolveRepoRootFromModuleDir(moduleDir: string = import.meta.dirname): string {
+  let current = path.resolve(moduleDir);
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (
+      existsSync(path.join(current, "contracts", "v1")) &&
+      existsSync(path.join(current, "prompts", "pombo", "v1"))
+    ) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return path.resolve(moduleDir, "..", "..", "..");
+}
+
+/**
+ * Resuelve enlaces simbólicos (`realpathSync`) sobre el ancestro existente más cercano de `targetPath`,
+ * reconstruyendo los segmentos finales aún no creados. Así detecta cualquier symlink intermedio que
+ * apunte hacia dentro o fuera del árbol del repositorio.
+ */
+export function resolveCanonicalPathWithSymlinks(
+  targetPath: string,
+  realpathFn: (p: string) => string = realpathSync.native ?? realpathSync
+): string {
+  const absoluteTarget = path.resolve(targetPath);
+  const trailingSegments: string[] = [];
+  let cursor = absoluteTarget;
+
+  while (!existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      break;
+    }
+    trailingSegments.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+
+  let canonicalBase = cursor;
+  try {
+    canonicalBase = realpathFn(cursor);
+  } catch {
+    canonicalBase = path.resolve(cursor);
+  }
+
+  return trailingSegments.length > 0
+    ? path.join(canonicalBase, ...trailingSegments)
+    : canonicalBase;
+}
+
+export function normalizePathForPlatformComparison(
+  resolvedPath: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const normalized = path.normalize(resolvedPath).replace(/[\\/]+$/, "");
+  if (platform === "win32" || platform === "darwin") {
+    return normalized.toLowerCase();
+  }
+  return normalized;
+}
+
+export function isPathInsideRepo(
+  targetPath: string,
+  repoRoot: string,
+  platform: NodeJS.Platform = process.platform,
+  realpathFn?: (p: string) => string
+): boolean {
+  const canonicalTarget = normalizePathForPlatformComparison(
+    resolveCanonicalPathWithSymlinks(targetPath, realpathFn),
+    platform
+  );
+  const canonicalRoot = normalizePathForPlatformComparison(
+    resolveCanonicalPathWithSymlinks(repoRoot, realpathFn),
+    platform
+  );
+
+  if (canonicalTarget === canonicalRoot) {
+    return true;
+  }
+
+  const rootWithSep = canonicalRoot.endsWith(path.sep)
+    ? canonicalRoot
+    : canonicalRoot + path.sep;
+  return canonicalTarget.startsWith(rootWithSep);
 }
 
 function isValidUrlWithProtocol(raw: string, allowedProtocols: string[]): URL | null {
@@ -69,9 +165,10 @@ function resolveExistingFileMode(targetPath: string): number | null {
 
 export function loadEnvConfig(
   rawEnv: Record<string, string | undefined> = process.env,
-  repoRoot: string = process.cwd(),
+  repoRoot: string = resolveRepoRootFromModuleDir(import.meta.dirname),
   options: LoadEnvOptions = {}
 ): BackendEnvConfig {
+  const platform = options.platform ?? process.platform;
   const appEnvRaw = (rawEnv.APP_ENV ?? "development").trim() as AppEnv;
   if (!VALID_APP_ENVS.has(appEnvRaw)) {
     throw new ConfigValidationError(
@@ -119,6 +216,33 @@ export function loadEnvConfig(
   const beloOauthClientId = (rawEnv.BELO_OAUTH_CLIENT_ID ?? "").trim() || null;
   const beloTokenPath = (rawEnv.BELO_TOKEN_PATH ?? "").trim() || null;
 
+  const rawBelotags = (rawEnv.BELO_ALLOWED_BELOTAGS ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+
+  for (const tag of rawBelotags) {
+    if (!BELOTAG_PATTERN.test(tag)) {
+      throw new ConfigValidationError(
+        "BELO_REAL_INVALID_BELOTAG",
+        `Belotag permitido inválido en BELO_ALLOWED_BELOTAGS: '${tag}'.`
+      );
+    }
+  }
+
+  const maxTransferRaw = (rawEnv.BELO_MAX_TRANSFER_MINOR_UNITS ?? "").trim();
+  let beloMaxTransferMinorUnits: number | null = null;
+  if (maxTransferRaw.length > 0) {
+    const parsedMax = Number.parseInt(maxTransferRaw, 10);
+    if (!Number.isInteger(parsedMax) || parsedMax <= 0 || String(parsedMax) !== maxTransferRaw) {
+      throw new ConfigValidationError(
+        "BELO_REAL_INVALID_MAX_TRANSFER",
+        `BELO_MAX_TRANSFER_MINOR_UNITS inválido (${maxTransferRaw}). Debe ser un entero positivo en unidades menores.`
+      );
+    }
+    beloMaxTransferMinorUnits = parsedMax;
+  }
+
   if (beloRealEnabled) {
     if (appEnvRaw !== "local") {
       throw new ConfigValidationError(
@@ -142,6 +266,13 @@ export function loadEnvConfig(
       );
     }
 
+    if (!ALLOWED_BELO_MCP_HOSTS.has(parsedMcpUrl.hostname.toLowerCase())) {
+      throw new ConfigValidationError(
+        "BELO_REAL_UNTRUSTED_MCP_HOST",
+        `BELO_REAL_ENABLED=true solo admite hosts MCP autorizados (${[...ALLOWED_BELO_MCP_HOSTS].join(", ")}), recibido '${parsedMcpUrl.hostname}'.`
+      );
+    }
+
     const parsedRedirect = beloOauthRedirectUri
       ? isValidUrlWithProtocol(beloOauthRedirectUri, ["http:", "https:"])
       : null;
@@ -159,14 +290,13 @@ export function loadEnvConfig(
       );
     }
 
-    if (isPathInsideRepo(beloTokenPath, repoRoot)) {
+    if (isPathInsideRepo(beloTokenPath, repoRoot, platform, options.realpathResolver)) {
       throw new ConfigValidationError(
         "BELO_REAL_TOKEN_PATH_INSIDE_REPO",
-        "BELO_REAL_ENABLED=true prohíbe ubicar BELO_TOKEN_PATH dentro del árbol del repositorio."
+        "BELO_REAL_ENABLED=true prohíbe ubicar BELO_TOKEN_PATH dentro del árbol del repositorio (incluyendo enlaces simbólicos o variaciones de mayúsculas)."
       );
     }
 
-    const platform = options.platform ?? process.platform;
     const fileMode =
       options.tokenFileModeOverride !== undefined
         ? options.tokenFileModeOverride
@@ -178,6 +308,20 @@ export function loadEnvConfig(
       throw new ConfigValidationError(
         "BELO_REAL_TOKEN_PATH_INSECURE_PERMISSIONS",
         "BELO_REAL_ENABLED=true exige permisos privados (0600/0700) en BELO_TOKEN_PATH."
+      );
+    }
+
+    if (rawBelotags.length === 0) {
+      throw new ConfigValidationError(
+        "BELO_REAL_MISSING_ALLOWED_BELOTAGS",
+        "BELO_REAL_ENABLED=true exige configurar al menos un destinatario en BELO_ALLOWED_BELOTAGS."
+      );
+    }
+
+    if (beloMaxTransferMinorUnits === null || beloMaxTransferMinorUnits <= 0) {
+      throw new ConfigValidationError(
+        "BELO_REAL_MISSING_MAX_TRANSFER",
+        "BELO_REAL_ENABLED=true exige configurar un tope positivo en BELO_MAX_TRANSFER_MINOR_UNITS."
       );
     }
   }
@@ -227,6 +371,8 @@ export function loadEnvConfig(
     beloOauthRedirectUri,
     beloOauthClientId,
     beloTokenPath,
+    beloAllowedBelotags: Object.freeze([...rawBelotags]),
+    beloMaxTransferMinorUnits,
     pomboProvider: pomboProviderRaw,
     pomboModel,
     pomboTimeoutMs,

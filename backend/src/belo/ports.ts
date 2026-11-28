@@ -21,9 +21,45 @@ export interface BeloAdapter {
   gestionarTarjeta(solicitud: SolicitudTarjeta): Promise<ResultadoTarjeta>;
 }
 
+/**
+ * Saldo real de una moneda en la cuenta del adulto titular devuelto por `belo_get_balances` (BK-42).
+ * Belo entrega importes como cadenas decimales con hasta 18 decimales (superior al tope exponente <= 4
+ * de los contratos de la billetera infantil), por lo que se representan sin coma flotante con `bigint`.
+ */
+export interface HolderRealCurrencyBalance {
+  readonly currency: string;
+  readonly amount_decimal: string;
+  readonly decimals: number;
+  readonly unidades_menores: bigint;
+}
+
+/**
+ * Convierte una cadena decimal del proveedor real (p. ej. "1500.00" o "0.00001234") a unidades menores
+ * enteras (`bigint`) según `decimals` (0..18) usando aritmética de texto pura, sin pasar por `Number` ni `parseFloat` (D10).
+ */
+export function parseDecimalToMinorUnitsBigInt(decimalText: string, decimals: number): bigint {
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+    throw new Error(`decimals fuera de rango soportado (0..18): ${decimals}`);
+  }
+  const trimmed = decimalText.trim();
+  const match = /^([0-9]+)(?:\.([0-9]+))?$/.exec(trimmed);
+  if (!match) {
+    throw new Error(`Importe decimal inválido del proveedor: '${decimalText}'`);
+  }
+  const integerPart = match[1];
+  const fractionPart = match[2] ?? "";
+  if (fractionPart.length > decimals) {
+    throw new Error(
+      `El importe '${decimalText}' tiene más decimales (${fractionPart.length}) que el exponente permitido (${decimals}).`
+    );
+  }
+  const paddedFraction = fractionPart.padEnd(decimals, "0");
+  return BigInt(integerPart + paddedFraction);
+}
+
 export interface HolderBalanceSnapshot {
   readonly titular_id: string;
-  readonly saldos: Monto[];
+  readonly saldos: HolderRealCurrencyBalance[];
   readonly consultado_en: string;
 }
 
