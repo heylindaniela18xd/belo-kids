@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://belo.app/schemas/kids/v1/aceptacion-tyc.schema.json",
+  "title": "RegistroAceptacionTyC",
+  "description": "Esquema formal de auditoría y persistencia de aceptación de Términos y Condiciones por país para Belo Kids (Ticket BK-24 / BK-9 / BK-6).",
+  "type": "object",
+  "required": [
+    "id",
+    "titular_user_id",
+    "hijo_id",
+    "pais",
+    "version_documento",
+    "hash_documento_sha256",
+    "bloques_requeridos",
+    "bloques_aceptados",
+    "fecha_hora_utc",
+    "dispositivo",
+    "metodo_aceptacion",
+    "estado"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identificador único universal (UUID v4) del registro de aceptación."
+    },
+    "titular_user_id": {
+      "type": "string",
+      "description": "Identificador único del titular adulto verificado en Belo que otorga la aceptación."
+    },
+    "hijo_id": {
+      "type": "string",
+      "description": "Identificador único del menor o identificador temporal previo a la creación de la billetera."
+    },
+    "pais": {
+      "type": "string",
+      "enum": ["AR", "BR", "MX", "CO"],
+      "description": "Código de país ISO 3166-1 alpha-2 correspondiente a la residencia fiscal del titular según su KYC."
+    },
+    "version_documento": {
+      "type": "string",
+      "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+-(AR|BR|MX|CO)$",
+      "description": "Versión semántica del documento legal específico presentado al usuario (ej. v1.0.0-AR)."
+    },
+    "hash_documento_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Hash criptográfico SHA-256 del texto legal exacto mostrado al usuario en la interfaz."
+    },
+    "bloques_requeridos": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 5,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "description": "Lista de identificadores de bloques obligatorios para la jurisdicción fiscal del titular."
+    },
+    "bloques_aceptados": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "bloque_id",
+          "aceptado",
+          "timestamp_utc"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "bloque_id": {
+            "type": "string",
+            "description": "Identificador técnico de la casilla de verificación."
+          },
+          "aceptado": {
+            "type": "boolean",
+            "const": true,
+            "description": "Debe ser afirmativo (true). Casillas en false no son aceptadas."
+          },
+          "timestamp_utc": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Momento exacto en que el usuario marcó la casilla individual en formato ISO 8601 UTC."
+          }
+        }
+      },
+      "minItems": 5,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "description": "Lista de confirmaciones individuales por bloque realizadas por el usuario titular."
+    },
+    "fecha_hora_utc": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Fecha y hora de envío y confirmación integral del formulario en formato ISO 8601 UTC."
+    },
+    "dispositivo": {
+      "type": "object",
+      "required": [
+        "ip_address",
+        "user_agent",
+        "app_version",
+        "platform"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ip_address": {
+          "type": "string",
+          "description": "Dirección IP pública o dirección hasheada/anonimizada desde donde se envió la aceptación."
+        },
+        "user_agent": {
+          "type": "string",
+          "description": "Cadena User-Agent del navegador o cliente HTTP."
+        },
+        "app_version": {
+          "type": "string",
+          "description": "Versión de la aplicación Belo."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["ios", "android", "web"],
+          "description": "Plataforma del sistema operativo cliente."
+        },
+        "device_model": {
+          "type": "string",
+          "description": "Modelo de hardware reportado por el cliente."
+        },
+        "os_version": {
+          "type": "string",
+          "description": "Versión del sistema operativo."
+        },
+        "locale": {
+          "type": "string",
+          "description": "Configuración regional e idioma del dispositivo."
+        }
+      },
+      "description": "Metadatos técnicos y de auditoría del dispositivo cliente."
+    },
+    "metodo_aceptacion": {
+      "type": "string",
+      "const": "clickwrap_explicit_checkboxes",
+      "description": "Mecanismo técnico de suscripción electrónica (casillas desmarcadas con confirmación positiva)."
+    },
+    "estado": {
+      "type": "string",
+      "enum": ["activo", "revocado", "superado_por_nueva_version"],
+      "description": "Estado operativo del registro de aceptación."
+    },
+    "revocacion": {
+      "type": "object",
+      "required": [
+        "fecha_hora_utc",
+        "motivo",
+        "solicitante_user_id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fecha_hora_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "motivo": {
+          "type": "string"
+        },
+        "solicitante_user_id": {
+          "type": "string"
+        }
+      },
+      "description": "Detalles de revocación si el estado pasa a revocado."
+    }
+  }
+}
