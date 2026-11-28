@@ -66,7 +66,7 @@ flowchart TB
   APR --> NOT
   PLN -->|"expirar, conciliar"| ORQ
   ORQ -->|"reservar, confirmar, liberar, leer historial"| LED
-  ORQ -->|"transaction.approve, card.manage, consulta por referencia"| ADP
+  ORQ -->|"transferir o pagar_comercio (cotizar y confirmar), consultar_operacion, gestionar_tarjeta"| ADP
   ADP --> BELO
   ORQ --> AUD
   ORQ --> NOT
@@ -127,7 +127,7 @@ Riesgos del cruce desde Pombo (F2) y su contención:
 | Descongelar | Sí | No (pregunta abierta OQ-8) | No | No | No |
 | Ver saldo y movimientos | Sí | Sí | Solo la propia | Lectura mínima de una billetera | Sí |
 | Ver auditoría | Sí | Sí | Solo las explicaciones dirigidas a él | No | Sí |
-| Ejecutar `transaction.approve` o `card.manage` | No directo | No directo | No | **Nunca** | **Único que puede** |
+| Ejecutar operaciones del proveedor (cotizar, confirmar, gestionar tarjeta) | No directo | No directo | No | **Nunca** | **Único que puede** |
 
 El titular y el cotutor actúan a través de la API, nunca llaman al proveedor. El rol `operador` (resolver `requiere_revision`) queda fuera del producto en el MVP: es el equipo con acceso a la base, y su intervención queda registrada con la acción `resolucion_manual` (pregunta abierta OQ-11).
 
@@ -138,8 +138,9 @@ El titular y el cotutor actúan a través de la API, nunca llaman al proveedor. 
 | Herramienta o acción | Detalle |
 |---|---|
 | `auth.sign_in` | Sesión del titular ante Belo |
-| `transaction.approve` | Ejecutar la operación autorizada. Solo desde el estado `reservada` o `incierta` (reintento con la misma clave) |
-| `card.manage` | Emitir la tarjeta virtual, congelar, descongelar |
+| `transferir`, `pagar_comercio` (operaciones internas del adaptador) | Cotizar y confirmar la operación autorizada. Solo desde `reservada`, `ejecutando` o `incierta` (reintento del mismo confirm). Con Belo real solo existe `transferir` por belotag; el nombre real de cada herramienta vive en la configuración del adaptador (`04-contratos.md` sección 4) |
+| `consultar_operacion` | Leer el estado de una operación por `referencia_proveedor` para conciliar |
+| `gestionar_tarjeta` | Emitir la tarjeta virtual, congelar, descongelar. Solo simulador, sin respaldo real en Belo |
 | Escrituras en el libro mayor | Reservar, debitar, liberar, separar a metas |
 | Transiciones de estado y auditoría | Todas |
 | Notificaciones | Todas |
@@ -165,7 +166,7 @@ Pombo **escribe** una sola cosa: la `Propuesta` (esquema `propuesta.schema.json`
 
 Los estados están en `03-estados-y-politicas.md`. Los diagramas de secuencia están en `02-flujos.md`.
 
-1. **Origen.** Tres orígenes posibles: `nino` (el niño pidió algo hablando con Pombo en la app Kids), `cobro` (el proveedor reporta un cobro de la tarjeta) y `pombo` (Pombo sugiere algo por iniciativa propia, por ejemplo ahorrar). La app Kids nunca arma una propuesta: todo pedido del niño pasa primero por Pombo. También entran `mesada` y `ahorro_meta` desde el planificador.
+1. **Origen.** Cuatro orígenes posibles: `nino` (el niño pidió algo hablando con Pombo en la app Kids), `cobro` (el proveedor reporta un cobro de la tarjeta), `pombo` (Pombo sugiere algo por iniciativa propia, por ejemplo ahorrar) y `planificador` (`mesada` y `ahorro_meta` en su calendario, ver `02-flujos.md`). La app Kids nunca arma una propuesta: todo pedido del niño pasa primero por Pombo. El formulario de la app puede mandar `monto`, `categoria` y `comercio` como pistas junto al texto (`04-contratos.md` punto 1), pero la propuesta la sigue armando Pombo.
 2. **Armado.** Para `nino`, el orquestador envía a Pombo el turno de conversación y el rango de edad de la billetera (6 a 9, 10 a 13 o 14 a 17), que elige cuál de las tres versiones de tono de Pombo responde (spec 3). Pombo consulta lecturas y devuelve su salida (`PomboOutput`, BK-23), que el orquestador valida y traduce a una `Propuesta` (monto a unidades menores; la decisión que sugiere Pombo solo se audita). Si el modelo tarda más de 2,5 s, responde el respaldo de plantillas. Para `cobro`, el backend arma la propuesta de forma determinista desde el evento, sin Pombo.
 3. **Registro.** El API valida esquema, pertenencia y `idempotency_key`. Guarda la propuesta en `recibida` y escribe `propuesta_recibida`. Un reintento con la misma clave devuelve el resultado ya guardado.
 4. **Evaluación.** El orquestador lee el saldo (con su `version`), las reglas vigentes y los acumulados del período. El motor devuelve su resultado y motivos. El detector devuelve señales y puntaje. El resultado final es el más severo.
@@ -173,6 +174,6 @@ Los estados están en `03-estados-y-politicas.md`. Los diagramas de secuencia es
 6. **Rama PEDIR_APROBACION.** Estado `pendiente_aprobacion` con vencimiento. Pombo redacta la explicación para el padre y se notifica. Resultados posibles: `rechazada`, `expirada`, `cancelada`, o `aprobada`.
 7. **Reevaluación.** Con la aprobación, el orquestador evalúa de nuevo contra el estado actual (saldo, reglas, riesgo, billetera congelada). Si ya no cumple, `bloqueada`.
 8. **Reserva.** Con `PERMITIR` directo o tras la reevaluación, se reserva el monto en el libro mayor con control de versión. Estado `reservada`.
-9. **Ejecución.** La guardia de ejecución comprueba estado, decisión, aprobación y hash. El adaptador llama a `transaction.approve` con una clave estable. Estado `ejecutando`.
-10. **Resultado.** `ejecutada` (la reserva pasa a débito), `fallida` (se libera la reserva) o `incierta` (se conserva la reserva y se concilia).
+9. **Ejecución.** La guardia de ejecución comprueba estado, decisión, aprobación y hash. El adaptador pide una cotización (no debita), el orquestador guarda su `referencia_proveedor` y comprueba que el monto sea el de la propuesta, y recién entonces confirma esa cotización. Estado `ejecutando`.
+10. **Resultado.** `ejecutada` (la reserva pasa a débito), `fallida` (se libera la reserva), `pendiente_proveedor` (el proveedor falta liquidar o espera la aprobación del titular en la app de Belo; se conserva la reserva) o `incierta` (se conserva la reserva y se concilia por `referencia_proveedor`).
 11. **Cierre.** Pombo genera la explicación final para el niño y para el padre. La auditoría ya contiene cada paso.

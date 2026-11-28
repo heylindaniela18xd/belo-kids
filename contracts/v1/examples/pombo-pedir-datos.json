@@ -1,0 +1,14 @@
+{
+  "decision_sugerida": "PEDIR_DATOS",
+  "propuesta": null,
+  "mensaje_nino": "¿Cuánto cuesta lo que quieres comprar?",
+  "mensaje_padre": null,
+  "alerta_riesgo": {
+    "es_sospechoso": false,
+    "score": 0,
+    "motivo": "Sin pedido completo."
+  },
+  "datos_faltantes": [
+    "monto"
+  ]
+}

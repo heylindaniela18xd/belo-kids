@@ -72,9 +72,10 @@
         "ejecutada",
         "fallida",
         "incierta",
+        "pendiente_proveedor",
         "requiere_revision"
       ],
-      "description": "Terminales: bloqueada, rechazada, expirada, cancelada, ejecutada, fallida. requiere_revision es terminal para la automatización."
+      "description": "Terminales: bloqueada, rechazada, expirada, cancelada, ejecutada, fallida. requiere_revision es terminal para la automatización. pendiente_proveedor no es terminal: el proveedor aceptó la confirmación y falta su liquidación o la aprobación del titular en la app de Belo."
     },
     "categoria": {
       "enum": [

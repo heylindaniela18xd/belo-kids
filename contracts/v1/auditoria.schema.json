@@ -25,7 +25,7 @@
     "hash"
   ],
   "properties": {
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": { "const": "1.1.0" },
     "evento_id": { "$ref": "comun.schema.json#/$defs/id" },
     "secuencia": { "type": "integer", "minimum": 1, "description": "Contador por familia, sin huecos." },
     "ts": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
@@ -54,6 +54,8 @@
         "reserva_creada",
         "reserva_liberada",
         "ejecucion_solicitada",
+        "cotizacion_recibida",
+        "ejecucion_pendiente",
         "ejecucion_confirmada",
         "ejecucion_rechazada",
         "ejecucion_incierta",
@@ -75,6 +77,10 @@
       "type": "array",
       "items": { "$ref": "comun.schema.json#/$defs/codigo_motivo" }
     },
+    "comision": {
+      "oneOf": [{ "$ref": "comun.schema.json#/$defs/monto" }, { "type": "null" }],
+      "description": "Opcional. Comisión que cobró el proveedor en cotizacion_recibida, ejecucion_pendiente o ejecucion_confirmada. No se descuenta de la billetera del niño (OQ-17)."
+    },
     "payload": {
       "type": "object",
       "description": "Datos mínimos de la acción: identificadores y versiones, nunca texto libre del niño ni secretos. Para evaluaciones, las versiones de reglas y saldo usadas."
@@ -85,7 +91,7 @@
       "required": ["para_padre", "para_nino", "origen_texto"],
       "properties": {
         "para_padre": { "type": "string", "maxLength": 400 },
-        "para_nino": { "type": "string", "maxLength": 280 },
+        "para_nino": { "type": "string", "maxLength": 600 },
         "origen_texto": { "enum": ["llm", "plantilla"] }
       },
       "description": "Texto de Pombo. Es comentario, no fuente de verdad: la verdad es accion, motivos y estados."

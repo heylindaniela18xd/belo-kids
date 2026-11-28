@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "tipo_mensaje": "respuesta_consulta",
   "referencia_externa": "prop_pase_santi_01",
   "hallazgo": "encontrada_confirmada",

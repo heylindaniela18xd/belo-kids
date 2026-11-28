@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": ["schema_version", "billetera_id", "familia_id", "version", "plantilla_edad", "zona_horaria", "moneda", "exponente", "reglas", "vigente_desde", "editada_por"],
   "properties": {
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": { "const": "1.1.0" },
     "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
     "familia_id": { "$ref": "comun.schema.json#/$defs/id" },
     "version": {
@@ -52,7 +52,7 @@
       "required": ["regla_id", "tipo", "activa"],
       "properties": {
         "regla_id": { "$ref": "comun.schema.json#/$defs/id" },
-        "tipo": { "enum": ["limite_transaccion", "limite_diario", "limite_semanal", "limite_mensual", "categorias_bloqueadas", "horario_bloqueado", "ahorro_automatico"] },
+        "tipo": { "enum": ["limite_transaccion", "limite_diario", "limite_semanal", "limite_mensual", "categorias_bloqueadas", "categorias_permitidas", "comercios_bloqueados", "contactos_p2p_aprobados", "horario_bloqueado", "ahorro_automatico"] },
         "activa": { "type": "boolean" }
       },
       "oneOf": [
@@ -75,6 +75,39 @@
             "activa": true,
             "tipo": { "const": "categorias_bloqueadas" },
             "valores": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "comun.schema.json#/$defs/categoria" } },
+            "accion": { "const": "bloquear" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["valores", "accion"],
+          "properties": {
+            "regla_id": true,
+            "activa": true,
+            "tipo": { "const": "categorias_permitidas" },
+            "valores": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "comun.schema.json#/$defs/categoria" }, "description": "Una compra de una categoría fuera de la lista produce el motivo categoria_no_permitida." },
+            "accion": { "const": "pedir_aprobacion" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["valores", "accion"],
+          "properties": {
+            "regla_id": true,
+            "activa": true,
+            "tipo": { "const": "comercios_bloqueados" },
+            "valores": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "description": "Identificadores de comercio. Produce el motivo comercio_bloqueado." },
+            "accion": { "const": "bloquear" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["valores", "accion"],
+          "properties": {
+            "regla_id": true,
+            "activa": true,
+            "tipo": { "const": "contactos_p2p_aprobados" },
+            "valores": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" }, "description": "contacto_id a los que el niño puede enviar una transferencia P2P. Un destino fuera de la lista produce el motivo p2p_contacto_no_aprobado." },
             "accion": { "const": "bloquear" }
           }
         },

@@ -20,7 +20,7 @@
     "creada_en"
   ],
   "properties": {
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": { "const": "1.1.0" },
     "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
     "idempotency_key": {
       "type": "string",
@@ -29,7 +29,7 @@
     },
     "familia_id": { "$ref": "comun.schema.json#/$defs/id" },
     "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
-    "origen": { "enum": ["nino", "cobro", "pombo"] },
+    "origen": { "enum": ["nino", "cobro", "pombo", "planificador"], "description": "planificador: mesada y ahorro automático que genera el backend en su calendario." },
     "tipo": { "enum": ["compra", "suscripcion", "transferencia_p2p", "ahorro_meta", "mesada"] },
     "solicitada_por": { "$ref": "comun.schema.json#/$defs/actor" },
     "monto": { "$ref": "comun.schema.json#/$defs/monto" },

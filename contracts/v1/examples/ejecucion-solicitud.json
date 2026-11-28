@@ -1,7 +1,9 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "tipo_mensaje": "solicitud_ejecucion",
-  "operacion": "transaction.approve",
+  "operacion": "pagar_comercio",
+  "fase": "confirmar",
+  "referencia_proveedor": "sim_tx_000123",
   "clave_idempotencia": "bk-exec-prop_pase_santi_01",
   "referencia_externa": "prop_pase_santi_01",
   "propuesta_id": "prop_pase_santi_01",

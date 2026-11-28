@@ -36,17 +36,33 @@ sequenceDiagram
   ORQ->>LED: reservar 12.000 si saldo version sigue en 6
   LED-->>ORQ: reserva creada (estado reservada)
   Note over ORQ: guardia de ejecución: estado, decisión y hash correctos
-  ORQ->>ADP: solicitud_ejecucion con clave bk-exec-prop
-  ADP->>BELO: transaction.approve
-  BELO-->>ADP: confirmado
-  ADP-->>ORQ: resultado_ejecucion confirmado
+  ORQ->>ADP: solicitud_ejecucion pagar_comercio, fase cotizar, clave bk-exec-prop
+  ADP->>BELO: cotizar (no debita)
+  BELO-->>ADP: cotización con referencia_proveedor, monto, comisión y vencimiento
+  ADP-->>ORQ: cotizacion (estado ejecutando)
+  Note over ORQ: guarda referencia_proveedor y comprueba que el monto sea 12.000
+  ORQ->>ADP: solicitud_ejecucion fase confirmar con referencia_proveedor
+  ADP->>BELO: confirmar esa cotización
+  alt simulador
+    BELO-->>ADP: confirmado
+    ADP-->>ORQ: resultado_ejecucion confirmado
+  else Belo real (solo transferir por belotag)
+    BELO-->>ADP: awaiting_approval o pending
+    ADP-->>ORQ: resultado_ejecucion pendiente_proveedor con expira_en
+    Note over ORQ: estado pendiente_proveedor, la reserva se conserva
+    ORQ-->>AK: Belo Kids ya decidió, falta que tu tutor lo apruebe en Belo
+    ORQ->>ADP: consulta_referencia por referencia_proveedor hasta success o failed
+    ADP-->>ORQ: encontrada_confirmada
+  end
   ORQ->>LED: convertir reserva en débito
-  Note over ORQ: estado ejecutada (terminal)
+  Note over ORQ: estado ejecutada (terminal), comisión en auditoría
   ORQ->>POM: pedir explicación final
   POM-->>ORQ: texto para el niño y para el padre
-  ORQ-->>AK: Gastaste 12.000 en libros. Te quedan 88.000 disponibles
+  ORQ-->>AK: Gastaste 12.000 en libros. Te quedan 48.000 disponibles
   Note over ORQ,ADP: cada transición escribió su evento de auditoría
 ```
+
+**Proveedor real.** Una compra en un comercio (`pagar_comercio`) solo existe en el simulador: Belo no tiene pago a comercios ni tarjetas para cuentas personales (BK-8). El tramo `else` muestra lo que pasa con una operación que sí tiene respaldo real (`transferir` por belotag, por ejemplo un envío P2P): el confirm de Belo puede quedar en `awaiting_approval` hasta que el titular lo apruebe en la app de Belo o con el enlace por correo, que vence a los 15 minutos. Esa aprobación es del proveedor y no reemplaza la de Belo Kids: el motor y, si correspondía, el titular ya decidieron antes de cotizar. Si Belo responde `failed`, o la aprobación se rechaza o vence, la propuesta pasa a `fallida` con `aprobacion_proveedor_rechazada` o `aprobacion_proveedor_vencida` y se libera la reserva. Supuesto (PB-6, OQ-18, abierto con Belo): algunos confirms no piden código (`approval` nulo) y pasan directo a `pending` o `success`; el flujo es el mismo sin la espera del titular.
 
 Si el `Idempotency-Key` ya existe con el mismo contenido, el paso 2 devuelve el resultado guardado con `replayed: true` y no se repite nada. Si el modelo no responde en 2,5 s (BK-23), responde el respaldo de plantillas (`MockFallbackAdapter`) con la misma forma de salida; solo si también falla, el niño recibe `pombo_no_disponible` y no se crea ninguna propuesta. Si Pombo responde `PEDIR_DATOS`, `INFORMATIVA` o `RECHAZAR_FUERA_DE_ALCANCE`, tampoco se crea propuesta: es solo conversación.
 
@@ -82,7 +98,7 @@ sequenceDiagram
   Note over ORQ: decisión PEDIR_APROBACION, estado pendiente_aprobacion
   ORQ->>APR: crear solicitud con vencimiento a 30 min
   ORQ->>POM: explicación para el padre
-  POM-->>ORQ: Santi quiere el pase por 45.000. Le quedarían 3.000 esta semana
+  POM-->>ORQ: Santi quiere el pase por 45.000. Le quedarían 3.000 disponibles
   APR->>NOT: notificar a la titular
   NOT->>AP: push con monto, comercio y explicación
   ORQ-->>AK: Le pedí permiso a tu mamá
@@ -99,8 +115,8 @@ sequenceDiagram
   RIE-->>ORQ: bajo
   ORQ->>LED: reservar 45.000 si el saldo sigue alcanzando
   LED-->>ORQ: reserva creada (reservada)
-  ORQ->>ADP: solicitud_ejecucion con clave bk-exec-prop
-  ADP->>BELO: transaction.approve
+  ORQ->>ADP: solicitud_ejecucion pagar_comercio, cotizar y luego confirmar (como F1)
+  ADP->>BELO: cotizar y confirmar en el simulador
   BELO-->>ADP: confirmado
   ADP-->>ORQ: confirmado
   ORQ->>LED: convertir reserva en débito
@@ -109,7 +125,7 @@ sequenceDiagram
   POM-->>ORQ: textos para niño y padre
   ORQ->>NOT: avisos finales
   NOT->>AK: ¡Listo! Tu mamá aprobó el pase
-  NOT->>AP: Se ejecutó el pase. Santi gastó 57.000 de 60.000 esta semana
+  NOT->>AP: Se ejecutó el pase. Santi gastó 57.000 de 100.000 esta semana
   Note over ORQ,ADP: cada transición escribió su evento de auditoría
 ```
 
@@ -124,6 +140,8 @@ Variantes de la misma secuencia:
 | El titular cambia las reglas mientras está pendiente | No se cancela. Siempre manda la regla vigente: la reevaluación aplica las reglas que rigen en ese momento, no las de cuando se pidió. Si ahora hay un bloqueo, `bloqueada` | `bloqueada` o sigue |
 
 ## F3. Congelamiento por riesgo alto (5 cargos de 2.000 en 3 minutos)
+
+**Solo simulador, sin respaldo real.** Belo no emite eventos de cobro y una cuenta personal no tiene tarjetas (BK-8, OQ-6 cerrada). Este flujo y F3b corren contra el simulador para la demo. Con el proveedor real, lo que sigue valiendo es el congelamiento interno de la billetera, que frena toda propuesta nueva.
 
 ```mermaid
 sequenceDiagram
@@ -147,10 +165,10 @@ sequenceDiagram
   ORQ->>RIE: señales (cinco cobros en tres minutos, comercio nuevo)
   RIE-->>ORQ: score 85, nivel alto, ordena congelar
   Note over ORQ: resultado final BLOQUEAR, acciones congelar_billetera y revision_padres
-  alt Belo avisa después del cobro (supuesto de OQ-6)
+  alt el simulador avisa después del cobro
     ORQ->>LED: registrar el débito del cobro (el dinero ya salió)
     Note over ORQ: propuesta ejecutada, auditoría cobro_registrado. El bloqueo frena los cobros siguientes
-  else Belo pregunta antes de autorizar
+  else el simulador pregunta antes de autorizar
     ORQ-->>ADP: rechazar el cobro
     ADP-->>BELO: cobro rechazado
     Note over ORQ: propuesta bloqueada (terminal), sin débito
@@ -160,13 +178,13 @@ sequenceDiagram
   ORQ->>APR: cancelar aprobaciones pendientes de la billetera
   APR-->>ORQ: canceladas con motivo billetera_congelada
   ORQ->>ADP: solicitud_tarjeta congelar con clave bk-card
-  ADP->>BELO: card.manage
+  ADP->>BELO: gestionar_tarjeta (solo simulador)
   alt aplicado
     BELO-->>ADP: congelada
     ADP-->>ORQ: resultado_tarjeta aplicado
   else incierto o error
     ADP-->>ORQ: resultado_tarjeta incierto
-    ORQ->>PLN: reintentar card.manage con la misma clave
+    ORQ->>PLN: reintentar gestionar_tarjeta con la misma clave
     Note over ORQ: la billetera sigue congelada por dentro, el núcleo falla cerrado
   end
   ORQ->>POM: revisar el cobro (monto, comercio, categoría, hora local, resumen de reglas, decisión)
@@ -180,10 +198,10 @@ sequenceDiagram
 
 Reglas del congelamiento:
 
-- **La congelación interna va primero.** Una billetera `congelada` en el libro mayor bloquea cualquier propuesta nueva aunque `card.manage` aún no haya respondido. El núcleo falla cerrado.
-- **`card.manage` es idempotente por clave** (`bk-card-{billetera_id}-{evento_id}`). Un reintento usa la misma clave. Si el proveedor ya la aplicó responde `ya_aplicado`.
+- **La congelación interna va primero.** Una billetera `congelada` en el libro mayor bloquea cualquier propuesta nueva aunque `gestionar_tarjeta` aún no haya respondido. Con Belo real es el único congelamiento que existe. El núcleo falla cerrado.
+- **`gestionar_tarjeta` (solo simulador) es idempotente por clave** (`bk-card-{billetera_id}-{evento_id}`). Un reintento usa la misma clave. Si el proveedor ya la aplicó responde `ya_aplicado`.
 - **Descongelar** solo lo puede ordenar el titular, desde la app Padre, y escribe `billetera_descongelada`. No reabre propuestas ya terminales.
-- **Cobro ya ocurrido o por autorizar.** Si Belo avisa después (supuesto de OQ-6), el cobro no se puede deshacer: se debita en el libro, la propuesta queda `ejecutada` y el bloqueo congela la billetera para frenar los siguientes. Si Belo pregunta antes, se le responde rechazo y no hay débito.
+- **Cobro ya ocurrido o por autorizar (simulador).** Si el simulador avisa después, el cobro no se puede deshacer: se debita en el libro, la propuesta queda `ejecutada` y el bloqueo congela la billetera para frenar los siguientes. Si Belo pregunta antes, se le responde rechazo y no hay débito.
 - **Revisión de Pombo en todo cobro.** Aunque el motor y el detector permitan el cobro, Pombo lo revisa contra las reglas en resumen y puede pedir que los padres lo validen (`revision_padres`). Solo escala: nunca aprueba un cobro, nunca baja una alerta y nunca cambia `resultado_final`. Si Pombo no responde a tiempo, no escala y queda auditado; las capas deterministas ya decidieron.
 - **Qué ven los padres.** Un cobro en revisión aparece en su bandeja con monto, comercio y el motivo. Pueden darlo por bueno o congelar la billetera. No hay botón de "aprobar" porque el dinero ya se movió.
 
@@ -213,7 +231,7 @@ sequenceDiagram
   ORQ->>APR: cancelar aprobaciones pendientes de la billetera
   APR-->>ORQ: canceladas con motivo billetera_congelada
   ORQ->>ADP: solicitud_tarjeta congelar, motivo pedido_titular, clave bk-card
-  ADP->>BELO: card.manage
+  ADP->>BELO: gestionar_tarjeta (solo simulador)
   BELO-->>ADP: congelada o ya_aplicado
   ADP-->>ORQ: resultado_tarjeta
   ORQ->>NOT: avisar al niño y al otro tutor
@@ -227,15 +245,15 @@ sequenceDiagram
   API->>ORQ: descongelar
   ORQ->>LED: marcar billetera activa
   ORQ->>ADP: solicitud_tarjeta descongelar, clave bk-card
-  ADP->>BELO: card.manage
+  ADP->>BELO: gestionar_tarjeta (solo simulador)
   Note over ORQ: auditoría billetera_descongelada. Las propuestas canceladas no se reabren
 ```
 
-Reglas: si la billetera ya está congelada, repetir el pedido responde lo mismo (`ya_aplicado`). Si `card.manage` queda incierto, se reintenta con la misma clave igual que en F3, y la billetera sigue congelada por dentro. Que esta acción tenga su botón y su confirmación en la app Padre es tarea de diseño (BK-14).
+Reglas: si la billetera ya está congelada, repetir el pedido responde lo mismo (`ya_aplicado`). Con Belo real no hay llamada al proveedor: solo cambia el estado interno. En el simulador, si `gestionar_tarjeta` queda incierto, se reintenta con la misma clave igual que en F3, y la billetera sigue congelada por dentro. Que esta acción tenga su botón y su confirmación en la app Padre es tarea de diseño (BK-14).
 
 ## F4. El titular aprueba pero el saldo cambió
 
-Escenario: la aprobación de 45.000 llega, pero entre la solicitud y la aprobación el saldo bajó (por ejemplo, otro movimiento o un ajuste del titular). `contracts/v1/examples/saldo-tras-cambio-externo.json` muestra `disponible` en 28.000.
+Escenario: la aprobación de 45.000 llega, pero entre la solicitud y la aprobación el saldo bajó (por ejemplo, otro movimiento o un ajuste del titular). `contracts/v1/examples/saldo-tras-cambio-externo.json` muestra `disponible` en 30.000.
 
 ```mermaid
 sequenceDiagram
@@ -256,7 +274,7 @@ sequenceDiagram
   APR-->>ORQ: aprobada
   Note over ORQ: estado aprobada. Nada reservado todavía
   ORQ->>LED: leer saldo actual
-  LED-->>ORQ: disponible 28.000, version 8 (era 7)
+  LED-->>ORQ: disponible 30.000, version 8 (era 7)
   ORQ->>MOT: reevaluar
   MOT-->>ORQ: BLOQUEAR, saldo_insuficiente (bloqueo duro)
   Note over ORQ: la aprobación cubre el umbral, no cubre un bloqueo
@@ -287,14 +305,18 @@ Lo que **no** se reevalúa: los motivos de clase `requiere_aprobacion` (umbral, 
 |---|---|
 | Solicitud pendiente | No se reserva nada. Evita bloquear fondos del niño hasta 30 minutos y que una solicitud abandonada deje saldo inutilizable |
 | Reevaluación aprobada | Se **reserva** en el libro mayor con compare-and-set sobre `saldo.version`. Si otra operación se coló, la reserva falla y se reevalúa una vez. Si ya no alcanza, `bloqueada` |
-| Mientras `ejecutando` o `incierta` | La reserva se mantiene. Cuenta contra `disponible` y contra el límite del período |
+| Mientras `ejecutando`, `pendiente_proveedor` o `incierta` | La reserva se mantiene. Cuenta contra `disponible` y contra el límite del período |
 | Proveedor confirma | La reserva se convierte en **débito** |
 | Proveedor rechaza | La reserva se **libera** |
 | Resultado incierto | La reserva **no se libera ni se convierte** hasta conciliar |
 
 Una aprobación no se reutiliza. Aprueba exactamente esa propuesta (por `hash_propuesta`) y una sola ejecución.
 
-## F5. Resultado incierto del proveedor y conciliación
+### Mesada y ahorro a meta (origen `planificador`)
+
+El planificador arma estas propuestas en su calendario con `origen: planificador` y `solicitada_por` de tipo `sistema`. Pasan por el motor y quedan auditadas como cualquier otra, pero no cuentan en los límites de gasto (OQ-3). En el MVP se liquidan solo en el libro mayor interno, sin llamar al adaptador: `ahorro_meta` mueve saldo de `disponible` a `ahorrado_en_metas` dentro de la misma billetera, y `mesada` acredita la billetera hija con el monto que fijó el titular. Cómo se fondea la mesada desde la cuenta Belo del titular con el proveedor real queda para BK-7: con Belo real solo podría ser una transferencia por belotag (D18).
+
+## F5. Resultado incierto o pendiente del proveedor y conciliación
 
 ```mermaid
 sequenceDiagram
@@ -306,40 +328,45 @@ sequenceDiagram
   participant PLN as Planificador
   participant NOT as Notificaciones
 
-  Note over ORQ,LED: la propuesta está reservada y se llama al proveedor
-  ORQ->>ADP: solicitud_ejecucion clave bk-exec-prop, intento 1, plazo 10 s
-  ADP->>BELO: transaction.approve
+  Note over ORQ,LED: la propuesta está ejecutando y ya tiene su cotización
+  Note over ORQ,ADP: referencia_proveedor (transactionId de la cotización) guardada antes de confirmar
+  ORQ->>ADP: solicitud_ejecucion fase confirmar, referencia_proveedor, intento 1, plazo 10 s
+  ADP->>BELO: confirmar esa cotización
   BELO--xADP: sin respuesta (timeout)
-  ADP-->>ORQ: resultado_ejecucion incierto, causa timeout
+  ADP-->>ORQ: resultado_ejecucion incierto, causa timeout, con referencia_proveedor
   Note over ORQ: estado incierta. La reserva se mantiene
-  Note over ORQ: auditoría: ejecucion_incierta con clave, intento y causa
-  ORQ->>NOT: aviso al niño: estamos confirmando tu compra
-  loop reintentos de conciliación con espera creciente, hasta 10 minutos
+  Note over ORQ: auditoría: ejecucion_incierta con clave, referencia, intento y causa
+  ORQ->>NOT: aviso al niño: estamos confirmando tu operación
+  loop conciliación con espera creciente, hasta 10 minutos
     PLN->>ORQ: conciliar
-    ORQ->>ADP: consulta_referencia por propuesta_id
-    ADP->>BELO: account.activity
-    BELO-->>ADP: movimientos
+    ORQ->>ADP: consulta_referencia por referencia_proveedor
+    ADP->>BELO: leer la transacción por su transactionId
+    BELO-->>ADP: estado de la transacción
     ADP-->>ORQ: respuesta_consulta
   end
   alt encontrada_confirmada
     ORQ->>LED: convertir reserva en débito
-    Note over ORQ: estado ejecutada (terminal), auditoría conciliacion_resuelta
+    Note over ORQ: estado ejecutada (terminal), auditoría conciliacion_resuelta con comisión
   else encontrada_rechazada
     ORQ->>LED: liberar reserva
     Note over ORQ: estado fallida (terminal), auditoría conciliacion_resuelta
-  else no_encontrada y el adaptador declara idempotencia
-    ORQ->>ADP: mismo mensaje con la misma clave, intento 2
-    Note over ORQ: si vuelve a ser incierto, sigue el ciclo hasta agotar la ventana
+  else encontrada_pendiente
+    Note over ORQ: estado pendiente_proveedor, espera hasta expira_en más el margen
+  else no_encontrada (la cotización nunca se confirmó)
+    ORQ->>ADP: el mismo confirm con la misma referencia_proveedor, intento 2
+    Note over ORQ: nunca una cotización nueva. Si la cotización venció, el proveedor la rechaza y la propuesta queda fallida
   else ventana agotada o consulta fallida
     Note over ORQ: estado requiere_revision. La reserva se conserva, auditoría conciliacion_agotada
     ORQ->>NOT: avisar a la titular que se está verificando
   end
 ```
 
-Reglas del resultado incierto:
+Reglas del resultado incierto y pendiente:
 
-- **Qué cuenta como incierto:** timeout, conexión cortada, respuesta ilegible o error 5xx después de enviar la solicitud. Un rechazo explícito del proveedor no es incierto.
-- **Qué se registra:** evento `ejecucion_incierta` con `clave_idempotencia`, `intento`, `causa_incertidumbre` y la versión del saldo. Cada consulta de conciliación deja un evento. El cierre deja `conciliacion_resuelta` o `conciliacion_agotada`.
-- **Prohibido:** liberar la reserva por timeout, o reintentar con una clave nueva. Eso puede duplicar un cobro.
-- **Reintento con la misma clave** solo si el adaptador declara `idempotencia_ejecucion: true` (pregunta abierta OQ-4). El simulador del MVP debe declararla. Con el proveedor real, mientras no esté confirmada, `no_encontrada` lleva a `requiere_revision`, no a un segundo envío.
+- **Qué cuenta como incierto:** timeout, conexión cortada, respuesta ilegible o error 5xx después de enviar la solicitud. Un rechazo explícito del proveedor no es incierto, y tampoco lo es `pendiente_proveedor`: ahí el proveedor sí respondió, pero todavía no terminó.
+- **Qué se registra:** evento `ejecucion_incierta` o `ejecucion_pendiente` con `clave_idempotencia`, `referencia_proveedor`, `intento` y la causa. Cada consulta de conciliación deja un evento. El cierre deja `conciliacion_resuelta` o `conciliacion_agotada`. La comisión, si la hay, va en el campo `comision` del evento.
+- **Conciliación por `referencia_proveedor`.** Belo no permite buscar por una referencia nuestra: el adaptador guarda el transactionId de la cotización antes de confirmar y concilia leyendo esa transacción. La búsqueda por `referencia_externa` solo existe en el simulador. Si un incierto llega sin `referencia_proveedor` (falló la cotización misma), no hubo confirm y la propuesta puede volver a cotizar desde `reservada`.
+- **Prohibido:** liberar la reserva por timeout, pedir una cotización nueva sin haber conciliado la anterior, o reintentar con otra clave. Eso puede duplicar un movimiento.
+- **Reintento:** solo del mismo confirm (misma `referencia_proveedor`). Belo deriva su idempotencia de la transacción: repetir el confirm devuelve la respuesta original, que puede estar desactualizada, así que la verdad siempre se lee con la consulta. La clave `bk-exec-{propuesta_id}` nunca viaja a Belo (OQ-4 cerrada).
+- **Pendiente del proveedor:** se consulta cada 30 s hasta `success` o `failed`, o hasta `expira_en` más el margen. La reserva se conserva. Si sigue sin final, `requiere_revision`.
 - **`requiere_revision`** conserva la reserva, descuenta del disponible y no cambia solo. Solo sale con una `resolucion_manual` auditada.

@@ -34,6 +34,7 @@ const target = (name) => {
   if (name.startsWith('auditoria-')) return schemas.auditoria;
   if (name.startsWith('ejecucion-')) return schemas.ejecucion;
   if (name.startsWith('politica-')) return schemas.politica;
+  if (name.startsWith('pombo-')) return schemas['pombo-output'];
   throw new Error('sin esquema para ' + name);
 };
 
@@ -61,17 +62,65 @@ const negativos = [
   ['decision PERMITIR pese a riesgo BLOQUEAR', schemas.decision, { ...porNombre['decision-bloqueo-riesgo-alto.json'], resultado_final: 'PERMITIR' }],
   ['decision PEDIR sin ttl', schemas.decision, { ...porNombre['decision-pedir-aprobacion.json'], ttl_aprobacion_segundos: null }],
   ['reevaluacion sin aprobacion_id', schemas.decision, { ...porNombre['decision-reevaluacion-ok.json'], aprobacion_id: null }],
+  ['reevaluacion PERMITIR pese a motor BLOQUEAR', schemas.decision, { ...porNombre['decision-reevaluacion-saldo-cambio.json'], resultado_final: 'PERMITIR' }],
+  ['reevaluacion PERMITIR pese a riesgo BLOQUEAR', schemas.decision, { ...porNombre['decision-reevaluacion-ok.json'], resultado_riesgo: 'BLOQUEAR', resultado_final: 'PERMITIR' }],
+  ['ejecucion p2p con contraparte invalida', schemas.ejecucion, { ...porNombre['ejecucion-solicitud.json'], contraparte: { contacto_id: 'x' } }],
+  ['politica con categorias permitidas que bloquean', schemas.politica, { ...porNombre['politica-santi.json'], reglas: [{ regla_id: 'regla_x', tipo: 'categorias_permitidas', activa: true, valores: ['libros'], accion: 'bloquear' }] }],
+  ['politica con contactos p2p que piden aprobacion', schemas.politica, { ...porNombre['politica-santi.json'], reglas: [{ regla_id: 'regla_x', tipo: 'contactos_p2p_aprobados', activa: true, valores: ['contacto_abuela'], accion: 'pedir_aprobacion' }] }],
   ['aprobacion aprobada por pombo', schemas.aprobacion, { ...porNombre['aprobacion-aprobada.json'], decision: { ...porNombre['aprobacion-aprobada.json'].decision, decidido_por: { tipo: 'pombo', id: 'pombo_agente' } } }],
   ['aprobacion expirada con decision', schemas.aprobacion, { ...porNombre['aprobacion-expirada.json'], decision: porNombre['aprobacion-aprobada.json'].decision }],
   ['ejecucion incierta marcada no reintentable', schemas.ejecucion, { ...porNombre['ejecucion-resultado-incierto.json'], reintentable: false }],
   ['ejecucion confirmada sin referencia', schemas.ejecucion, { ...porNombre['ejecucion-resultado-confirmado.json'], referencia_proveedor: null }],
   ['politica editada por pombo', schemas.politica, { ...porNombre['politica-santi.json'], editada_por: { tipo: 'pombo', id: 'pombo_agente' } }],
   ['politica con categorias que piden aprobacion', schemas.politica, { ...porNombre['politica-santi.json'], reglas: [{ regla_id: 'regla_x', tipo: 'categorias_bloqueadas', activa: true, valores: ['juegos'], accion: 'pedir_aprobacion' }] }],
+  ['ejecucion confirmar sin referencia_proveedor', schemas.ejecucion, (({ referencia_proveedor, ...r }) => r)(porNombre['ejecucion-solicitud.json'])],
+  ['ejecucion cotizar con referencia_proveedor', schemas.ejecucion, { ...porNombre['ejecucion-solicitud-transferir.json'], referencia_proveedor: 'belo_tx_7f3a' }],
+  ['ejecucion transferir sin contraparte', schemas.ejecucion, (({ contraparte, ...r }) => r)(porNombre['ejecucion-solicitud-transferir.json'])],
+  ['ejecucion con operacion del proveedor', schemas.ejecucion, { ...porNombre['ejecucion-solicitud.json'], operacion: 'transaction.approve' }],
+  ['ejecucion pendiente sin expira_en', schemas.ejecucion, (({ expira_en, ...r }) => r)(porNombre['ejecucion-resultado-pendiente.json'])],
+  ['ejecucion pendiente reintentable', schemas.ejecucion, { ...porNombre['ejecucion-resultado-pendiente.json'], reintentable: true }],
+  ['ejecucion pendiente sin referencia', schemas.ejecucion, { ...porNombre['ejecucion-resultado-pendiente.json'], referencia_proveedor: null }],
+  ['ejecucion confirmada con causa_pendiente', schemas.ejecucion, { ...porNombre['ejecucion-resultado-confirmado.json'], causa_pendiente: 'liquidacion' }],
+  ['cotizacion sin debits', schemas.ejecucion, { ...porNombre['ejecucion-cotizacion.json'], debits: [] }],
+  ['pombo con monto en unidades negativas', schemas['pombo-output'], { ...porNombre['pombo-propuesta-pase.json'], propuesta: { ...porNombre['pombo-propuesta-pase.json'].propuesta, monto: -1 } }],
+  ['pombo p2p sin contraparte', schemas['pombo-output'], { ...porNombre['pombo-propuesta-pase.json'], propuesta: { ...porNombre['pombo-propuesta-pase.json'].propuesta, tipo: 'transferencia_p2p' } }],
+  ['pombo que propone mesada', schemas['pombo-output'], { ...porNombre['pombo-propuesta-pase.json'], propuesta: { ...porNombre['pombo-propuesta-pase.json'].propuesta, tipo: 'mesada' } }],
+  ['pombo con categoria fuera de lista', schemas['pombo-output'], { ...porNombre['pombo-propuesta-pase.json'], propuesta: { ...porNombre['pombo-propuesta-pase.json'].propuesta, categoria: 'ropa' } }],
   ['politica con limite sin monto', schemas.politica, { ...porNombre['politica-santi.json'], reglas: [{ regla_id: 'regla_x', tipo: 'limite_semanal', activa: true, accion: 'bloquear' }] }]
 ];
 for (const [nombre, id, doc] of negativos) {
   const v = ajv.getSchema(id);
   v(doc) ? ko('contraejemplo aceptado: ' + nombre) : ok('contraejemplo rechazado: ' + nombre);
+}
+
+// Variantes válidas que no tienen archivo propio.
+const positivos = [
+  ['ejecucion p2p con contraparte', schemas.ejecucion, { ...porNombre['ejecucion-solicitud.json'], contraparte: { contacto_id: 'contacto_abuela', nombre: 'Abuela' } }],
+  ['propuesta de mesada del planificador', schemas.propuesta, { ...porNombre['propuesta-compra-permitida.json'], origen: 'planificador', tipo: 'mesada', comercio: undefined, solicitada_por: { tipo: 'sistema', id: 'planificador' } }],
+  ['politica con reglas de lista', schemas.politica, { ...porNombre['politica-santi.json'], reglas: [
+    { regla_id: 'regla_cat_ok', tipo: 'categorias_permitidas', activa: true, valores: ['libros'], accion: 'pedir_aprobacion' },
+    { regla_id: 'regla_com_no', tipo: 'comercios_bloqueados', activa: true, valores: ['com_tienda_x'], accion: 'bloquear' },
+    { regla_id: 'regla_p2p_ok', tipo: 'contactos_p2p_aprobados', activa: true, valores: ['contacto_abuela'], accion: 'bloquear' }
+  ] }]
+];
+for (const [nombre, id, doc] of positivos) {
+  const limpio = JSON.parse(JSON.stringify(doc));
+  const v = ajv.getSchema(id);
+  v(limpio) ? ok('variante valida: ' + nombre) : ko(`variante rechazada: ${nombre} ${JSON.stringify(v.errors)}`);
+}
+
+// Traducción de PomboOutput a propuesta (04 sección 2.1): unidades mayores a menores con el exponente de la billetera.
+const aMenores = (mayores, exponente) => {
+  const u = Math.round(mayores * 10 ** exponente);
+  return Math.abs(u / 10 ** exponente - mayores) < 1e-9 ? u : null;
+};
+{
+  const po = porNombre['pombo-propuesta-pase.json'].propuesta;
+  const pr = porNombre['propuesta-compra-con-aprobacion.json'];
+  const traducida = { tipo: po.tipo ?? 'compra', monto: { unidades_menores: aMenores(po.monto, pr.monto.exponente), exponente: pr.monto.exponente, moneda: pr.monto.moneda }, categoria: po.categoria, recurrente: po.recurrente ?? false, comercio: po.comercio };
+  canon(traducida) === canon({ tipo: pr.tipo, monto: pr.monto, categoria: pr.categoria, recurrente: pr.recurrente, comercio: pr.comercio.nombre })
+    ? ok('PomboOutput del pase se traduce a la propuesta del pase (45000 pasa a 4500000)') : ko('traducción de PomboOutput no coincide con la propuesta del pase');
+  aMenores(120.505, 2) === null ? ok('monto con más decimales que el exponente se rechaza') : ko('monto con decimales de más aceptado');
 }
 
 // Hashes.

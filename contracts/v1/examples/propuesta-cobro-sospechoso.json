@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "propuesta_id": "prop_cobro_juego_05",
   "idempotency_key": "idem_cobro_juego_0005",
   "familia_id": "fam_demo_01",

@@ -24,7 +24,7 @@
     "evaluado_en"
   ],
   "properties": {
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": { "const": "1.1.0" },
     "decision_id": { "$ref": "comun.schema.json#/$defs/id" },
     "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
     "hash_propuesta": {
@@ -160,7 +160,14 @@
         "properties": {
           "aprobacion_id": { "type": "string" },
           "resultado_final": { "enum": ["PERMITIR", "BLOQUEAR"] }
-        }
+        },
+        "if": {
+          "anyOf": [
+            { "properties": { "resultado_motor": { "const": "BLOQUEAR" } }, "required": ["resultado_motor"] },
+            { "properties": { "resultado_riesgo": { "const": "BLOQUEAR" } }, "required": ["resultado_riesgo"] }
+          ]
+        },
+        "then": { "properties": { "resultado_final": { "const": "BLOQUEAR" } } }
       }
     },
     {

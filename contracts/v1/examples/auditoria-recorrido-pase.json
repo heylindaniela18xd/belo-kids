@@ -1,6 +1,6 @@
 [
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000041",
     "secuencia": 41,
     "ts": "2026-11-27T19:10:00.110Z",
@@ -22,10 +22,10 @@
     },
     "explicacion": null,
     "hash_previo": "0805732a0b15c4abaaf0b972ccefc60bd0659e25cd7244af55185843a878f05b",
-    "hash": "010b22c1c4d8e3d7727c3bf2b52c311064c507339394e38d57b15fb0fca3c27a"
+    "hash": "3cd92386bced4b1e06f41662314c753632906fd366f731a5fcd3cdfdf7db215f"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000042",
     "secuencia": 42,
     "ts": "2026-11-27T19:10:00.290Z",
@@ -49,11 +49,11 @@
       "resultado": "PEDIR_APROBACION"
     },
     "explicacion": null,
-    "hash_previo": "010b22c1c4d8e3d7727c3bf2b52c311064c507339394e38d57b15fb0fca3c27a",
-    "hash": "c86297a3ed956f5e80c57091572943ea771e692a316071ac78f46351b948f0d4"
+    "hash_previo": "3cd92386bced4b1e06f41662314c753632906fd366f731a5fcd3cdfdf7db215f",
+    "hash": "0c664418150b7a6dadeb1a6efdc693a60f33461b392961129424ff56551299d1"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000043",
     "secuencia": 43,
     "ts": "2026-11-27T19:10:00.300Z",
@@ -75,11 +75,11 @@
       "resultado": "PERMITIR"
     },
     "explicacion": null,
-    "hash_previo": "c86297a3ed956f5e80c57091572943ea771e692a316071ac78f46351b948f0d4",
-    "hash": "68261bf25765ee0ad02e75d793e8e92241175f73514e289c3c78be1cdf8d8a9e"
+    "hash_previo": "0c664418150b7a6dadeb1a6efdc693a60f33461b392961129424ff56551299d1",
+    "hash": "9f036c93f3972ce8909182c49f3c5e3663b85e8fc134eeba8683e9dfe8d00caa"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000044",
     "secuencia": 44,
     "ts": "2026-11-27T19:10:00.350Z",
@@ -102,11 +102,11 @@
       "resultado_final": "PEDIR_APROBACION"
     },
     "explicacion": null,
-    "hash_previo": "68261bf25765ee0ad02e75d793e8e92241175f73514e289c3c78be1cdf8d8a9e",
-    "hash": "78363460ad0370969de5de7904c429152618b108c2b9122b81b4b55c4ea9df2f"
+    "hash_previo": "9f036c93f3972ce8909182c49f3c5e3663b85e8fc134eeba8683e9dfe8d00caa",
+    "hash": "4c640e81d6ad6e72373133071c53de54a81b9bf7c43624473053c253175af7f9"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000045",
     "secuencia": 45,
     "ts": "2026-11-27T19:10:00.400Z",
@@ -127,11 +127,11 @@
       "expira_en": "2026-11-27T19:40:00.400Z"
     },
     "explicacion": null,
-    "hash_previo": "78363460ad0370969de5de7904c429152618b108c2b9122b81b4b55c4ea9df2f",
-    "hash": "18fd65ff46a73b1e282e8e6f3832a516e92a4517814694764157096c659cda11"
+    "hash_previo": "4c640e81d6ad6e72373133071c53de54a81b9bf7c43624473053c253175af7f9",
+    "hash": "2bd0415d2353abcf753b738e7538bf3e6aa20e0f463206176106628f9c63c88d"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000046",
     "secuencia": 46,
     "ts": "2026-11-27T19:10:01.900Z",
@@ -151,15 +151,15 @@
       "destinatario": "padre"
     },
     "explicacion": {
-      "para_padre": "Santi quiere comprar el pase de temporada de Juego Demo por 45.000. Está por encima de tu límite de 30.000. Le quedarían 3.000 esta semana.",
+      "para_padre": "Santi quiere comprar el pase de temporada de Juego Demo por 45.000. Está por encima de tu límite de 30.000. Le quedarían 3.000 disponibles.",
       "para_nino": "Le pedí permiso a tu mamá para el pase. Cuando responda te aviso 🐜",
       "origen_texto": "llm"
     },
-    "hash_previo": "18fd65ff46a73b1e282e8e6f3832a516e92a4517814694764157096c659cda11",
-    "hash": "b447405e849528a3e46b0b145eddd499881fbfb8c2176a45d78272b312c916a1"
+    "hash_previo": "2bd0415d2353abcf753b738e7538bf3e6aa20e0f463206176106628f9c63c88d",
+    "hash": "f7723dda65ede2ef9b0f578037e6f5c659b97966a4b9174ba93cb97d803c0d19"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000047",
     "secuencia": 47,
     "ts": "2026-11-27T19:10:02.050Z",
@@ -181,11 +181,11 @@
       ]
     },
     "explicacion": null,
-    "hash_previo": "b447405e849528a3e46b0b145eddd499881fbfb8c2176a45d78272b312c916a1",
-    "hash": "43aa007a3d54c31b4885543113e1e6d7f1e833ea48049307afa852786b3da6f5"
+    "hash_previo": "f7723dda65ede2ef9b0f578037e6f5c659b97966a4b9174ba93cb97d803c0d19",
+    "hash": "893b655b444f4697c584d019d3a4b6180b1b8a969de4e1dd81524bb784b9c0cf"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000048",
     "secuencia": 48,
     "ts": "2026-11-27T19:18:42.300Z",
@@ -207,11 +207,11 @@
       "canal": "notificacion_push"
     },
     "explicacion": null,
-    "hash_previo": "43aa007a3d54c31b4885543113e1e6d7f1e833ea48049307afa852786b3da6f5",
-    "hash": "1410bafc00050aa474f9aad8355af9cf32827e0761aea7cc64830076c12290bb"
+    "hash_previo": "893b655b444f4697c584d019d3a4b6180b1b8a969de4e1dd81524bb784b9c0cf",
+    "hash": "9e05dca35b4694c7555442463ac6a5410065ef98aa2279f858e8fd5f156b6f8a"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000049",
     "secuencia": 49,
     "ts": "2026-11-27T19:18:42.510Z",
@@ -235,11 +235,11 @@
       "saldo_version": 7
     },
     "explicacion": null,
-    "hash_previo": "1410bafc00050aa474f9aad8355af9cf32827e0761aea7cc64830076c12290bb",
-    "hash": "b8190ec8131de5392083c2a8a5d3838ee6153ed781ff7f6de6e34770d3443406"
+    "hash_previo": "9e05dca35b4694c7555442463ac6a5410065ef98aa2279f858e8fd5f156b6f8a",
+    "hash": "dca86afab284e9f6c36c0c4f5786200f51ada2e8e13695c13268b689a63dd890"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000050",
     "secuencia": 50,
     "ts": "2026-11-27T19:18:42.700Z",
@@ -261,11 +261,11 @@
       "saldo_version_despues": 8
     },
     "explicacion": null,
-    "hash_previo": "b8190ec8131de5392083c2a8a5d3838ee6153ed781ff7f6de6e34770d3443406",
-    "hash": "fc8912775eb02f19b841f26b9226ad0884395627aec6e779326d4cd9e682be12"
+    "hash_previo": "dca86afab284e9f6c36c0c4f5786200f51ada2e8e13695c13268b689a63dd890",
+    "hash": "660208dadd34e82ffb1d6af5d1fd0481f69ffca7825157988c2b14bf3bb6a452"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000051",
     "secuencia": 51,
     "ts": "2026-11-27T19:18:42.900Z",
@@ -286,11 +286,11 @@
       "intento": 1
     },
     "explicacion": null,
-    "hash_previo": "fc8912775eb02f19b841f26b9226ad0884395627aec6e779326d4cd9e682be12",
-    "hash": "88ccd15fe22178988b61f709aad549e2792661b4309946046d55533738e4ce11"
+    "hash_previo": "660208dadd34e82ffb1d6af5d1fd0481f69ffca7825157988c2b14bf3bb6a452",
+    "hash": "b2b7d72bca078d4e46c3676ff9990dc0dea931c1668e97744b0bee8130115a96"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000052",
     "secuencia": 52,
     "ts": "2026-11-27T19:18:43.400Z",
@@ -306,16 +306,21 @@
     "de_estado": "ejecutando",
     "a_estado": "ejecutada",
     "motivos": [],
+    "comision": {
+      "unidades_menores": 0,
+      "exponente": 2,
+      "moneda": "ARS"
+    },
     "payload": {
       "referencia_proveedor": "sim_tx_000123",
       "saldo_version_despues": 9
     },
     "explicacion": null,
-    "hash_previo": "88ccd15fe22178988b61f709aad549e2792661b4309946046d55533738e4ce11",
-    "hash": "2a621aa0447d3c9343f8498e217f2b959d79058cda81ad03b449627e22d54a13"
+    "hash_previo": "b2b7d72bca078d4e46c3676ff9990dc0dea931c1668e97744b0bee8130115a96",
+    "hash": "115f2a02bd396af7d97d239c60599a20a11f849af85d785e6b1dd2ecd90ac067"
   },
   {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "evento_id": "aud_000053",
     "secuencia": 53,
     "ts": "2026-11-27T19:18:44.800Z",
@@ -335,11 +340,11 @@
       "destinatario": "padre_y_nino"
     },
     "explicacion": {
-      "para_padre": "Se ejecutó el pase de temporada de Juego Demo por 45.000 con tu aprobación. Santi gastó 57.000 de 60.000 esta semana.",
-      "para_nino": "¡Listo! Tu mamá aprobó el pase de temporada por 45.000. Te quedan 53.000 en la billetera 🐜",
+      "para_padre": "Se ejecutó el pase de temporada de Juego Demo por 45.000 con tu aprobación. Santi gastó 57.000 de 100.000 esta semana.",
+      "para_nino": "¡Listo! Tu mamá aprobó el pase de temporada por 45.000. Te quedan 3.000 disponibles 🐜",
       "origen_texto": "llm"
     },
-    "hash_previo": "2a621aa0447d3c9343f8498e217f2b959d79058cda81ad03b449627e22d54a13",
-    "hash": "8214323cc0a5023752298a8f39aad723b49f6d5784ae8361dfaef57a2288b9d1"
+    "hash_previo": "115f2a02bd396af7d97d239c60599a20a11f849af85d785e6b1dd2ecd90ac067",
+    "hash": "e33776fe79b983c292d0db56bdcfbc36f4f912bd790ba590af7bd99894c09ac6"
   }
 ]

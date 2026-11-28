@@ -24,9 +24,9 @@ Decisión de arquitectura de Belo Kids para la Etapa 1 (épica BK-1). Habilita B
 | `03-estados-y-politicas.md` | Máquinas de estados, estados terminales, precedencia bloqueo y aprobación, tiempos y expiración, idempotencia, guardia de ejecución |
 | `04-contratos.md` | Índice de esquemas, versionado, hash, catálogo de 20 interacciones (productor, consumidor, datos mínimos, error), traducción de la salida de Pombo de BK-23, sobre de errores, capacidades del adaptador |
 | `05-decisiones-y-preguntas-abiertas.md` | Decisiones D1 a D17, preguntas abiertas OQ-1 a OQ-16 con valor por defecto y dueño, inconsistencias del spec |
-| `contracts/v1/*.schema.json` (raíz del repo) | Ocho esquemas JSON Schema 2020-12, incluida la política de gasto |
+| `contracts/v1/*.schema.json` (raíz del repo) | Nueve esquemas JSON Schema 2020-12, incluidas la política de gasto y la salida de Pombo (`PomboOutput`) |
 | `contracts/v1/examples/` | 23 ejemplos sintéticos y versionados (escenario de Santi, ARS, viernes 2026-11-27) |
-| `contracts/scripts/validar-contratos.mjs` | Script de validación: 118 comprobaciones, incluidos contraejemplos, hashes, cadena de auditoría y coherencia entre política, decisiones y saldo |
+| `contracts/scripts/validar-contratos.mjs` | Script de validación: 148 comprobaciones, incluidos contraejemplos, hashes, cadena de auditoría y coherencia entre política, decisiones y saldo |
 
 ## Cómo se valida
 
@@ -49,6 +49,6 @@ Se corre desde la raíz del repo. Requiere `ajv` y `ajv-formats`; la primera lí
 
 | Ticket | Lee primero |
 |---|---|
-| BK-7 | `contracts/v1/ejecucion.schema.json`, `04-contratos.md` secciones 2 y 4, `02-flujos.md` F5, OQ-4 y OQ-6 |
+| BK-7 | `contracts/v1/ejecucion.schema.json`, `04-contratos.md` secciones 2 y 4 (mapeo y lista blanca, D18), `02-flujos.md` F1 y F5, OQ-4 y OQ-6 (cerradas por BK-8: F3 solo en el simulador), OQ-17 y OQ-18 |
 | BK-9 | `saldo.schema.json`, `auditoria.schema.json`, `01-arquitectura.md` sección de roles, `03-estados-y-politicas.md` secciones 2 y 7, OQ-5, OQ-7, OQ-8, OQ-14 |
 | BK-10 | `decision.schema.json` (incluye `riesgo` y `acciones`), `03-estados-y-politicas.md` sección 3, OQ-1 a OQ-3, OQ-9, OQ-10, OQ-12 |

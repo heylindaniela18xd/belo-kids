@@ -20,7 +20,7 @@
     "cancelacion"
   ],
   "properties": {
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": { "const": "1.1.0" },
     "aprobacion_id": { "$ref": "comun.schema.json#/$defs/id" },
     "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
     "hash_propuesta": { "$ref": "comun.schema.json#/$defs/hash_sha256" },

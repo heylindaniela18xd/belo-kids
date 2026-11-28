@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.1.0",
+  "tipo_mensaje": "resultado_ejecucion",
+  "clave_idempotencia": "bk-exec-prop_p2p_abuela_01",
+  "propuesta_id": "prop_p2p_abuela_01",
+  "resultado": "pendiente_proveedor",
+  "referencia_proveedor": "belo_tx_7f3a",
+  "motivo_rechazo": null,
+  "causa_incertidumbre": null,
+  "causa_pendiente": "aprobacion_titular",
+  "expira_en": "2026-11-28T15:15:02.000Z",
+  "comision": null,
+  "reintentable": false,
+  "recibido_en": "2026-11-28T15:00:02.000Z"
+}

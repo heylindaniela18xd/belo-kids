@@ -2,9 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://contracts.belo-kids.invalid/v1/ejecucion.schema.json",
   "title": "Contrato del adaptador de Belo v1",
-  "description": "Mensajes entre el orquestador y el adaptador (Belo MCP real o simulador). Es el contrato que implementa BK-7. Solo el orquestador los emite, y solo con la propuesta en estado reservada o incierta.",
+  "description": "Mensajes entre el orquestador y el adaptador (Belo MCP real o simulador). Es el contrato que implementa BK-7. Las operaciones son nombres internos: el nombre real de cada herramienta del proveedor vive en la configuración del adaptador (04-contratos.md sección 4). Solo el orquestador emite solicitudes, y solo con la propuesta en estado reservada, ejecutando, pendiente_proveedor o incierta.",
   "oneOf": [
     { "$ref": "#/$defs/solicitud_ejecucion" },
+    { "$ref": "#/$defs/cotizacion" },
     { "$ref": "#/$defs/resultado_ejecucion" },
     { "$ref": "#/$defs/solicitud_tarjeta" },
     { "$ref": "#/$defs/resultado_tarjeta" },
@@ -15,18 +16,29 @@
     "clave": {
       "type": "string",
       "pattern": "^bk-(exec|card)-[A-Za-z0-9_]{3,64}(-[A-Za-z0-9_]{3,64})?$",
-      "description": "Estable por operación lógica. Ejecución: bk-exec-{propuesta_id}. Tarjeta: bk-card-{billetera_id}-{evento_id}. Un reintento usa la misma clave."
+      "description": "Clave interna, estable por operación lógica. Ejecución: bk-exec-{propuesta_id}. Tarjeta: bk-card-{billetera_id}-{evento_id}. Un reintento usa la misma clave. No viaja al proveedor real: Belo deriva su propia idempotencia de la transacción, y el adaptador guarda la relación entre esta clave y referencia_proveedor."
     },
     "solicitud_ejecucion": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "tipo_mensaje", "operacion", "clave_idempotencia", "referencia_externa", "propuesta_id", "billetera_id", "monto", "intento", "plazo_ms", "solicitada_en"],
+      "required": ["schema_version", "tipo_mensaje", "operacion", "fase", "clave_idempotencia", "referencia_externa", "propuesta_id", "billetera_id", "monto", "intento", "plazo_ms", "solicitada_en"],
       "properties": {
-        "schema_version": { "const": "1.0.0" },
+        "schema_version": { "const": "1.1.0" },
         "tipo_mensaje": { "const": "solicitud_ejecucion" },
-        "operacion": { "const": "transaction.approve" },
+        "operacion": {
+          "enum": ["transferir", "pagar_comercio"],
+          "description": "transferir: mesada y P2P; con Belo real es una transferencia por belotag (cotización y confirmación). pagar_comercio: compra o suscripción; solo simulador, sin respaldo real en Belo (BK-8)."
+        },
+        "fase": {
+          "enum": ["cotizar", "confirmar"],
+          "description": "cotizar pide la cotización (no debita) y responde con un mensaje cotizacion. confirmar ejecuta la cotización indicada en referencia_proveedor. El simulador puede responder cotizar con comisión cero."
+        },
+        "referencia_proveedor": {
+          "type": "string",
+          "description": "Solo en fase confirmar: el transactionId de la cotización que el orquestador aceptó. Un reintento confirma la misma cotización; nunca se pide una nueva sin conciliar antes."
+        },
         "clave_idempotencia": { "$ref": "#/$defs/clave" },
-        "referencia_externa": { "type": "string", "description": "Igual a propuesta_id. Permite al proveedor y a account.activity encontrar la operación." },
+        "referencia_externa": { "type": "string", "description": "Igual a propuesta_id. Referencia interna; el simulador permite buscar por ella, Belo real no (se concilia por referencia_proveedor)." },
         "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
         "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
         "monto": { "$ref": "comun.schema.json#/$defs/monto" },
@@ -36,9 +48,49 @@
           "required": ["nombre"],
           "properties": { "id": { "type": "string" }, "nombre": { "type": "string", "maxLength": 80 } }
         },
+        "contraparte": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contacto_id"],
+          "properties": { "contacto_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" }, "nombre": { "type": "string", "maxLength": 80 } }
+        },
         "intento": { "type": "integer", "minimum": 1 },
         "plazo_ms": { "type": "integer", "minimum": 1000 },
         "solicitada_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "fase": { "const": "confirmar" } }, "required": ["fase"] },
+          "then": { "required": ["referencia_proveedor"] },
+          "else": { "not": { "required": ["referencia_proveedor"] } }
+        },
+        {
+          "if": { "properties": { "operacion": { "const": "transferir" } }, "required": ["operacion"] },
+          "then": { "required": ["contraparte"] }
+        }
+      ]
+    },
+    "cotizacion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tipo_mensaje", "clave_idempotencia", "propuesta_id", "referencia_proveedor", "monto", "comision", "debits", "expira_en", "recibido_en"],
+      "description": "Respuesta a fase cotizar. El orquestador la acepta solo si monto coincide con el de la propuesta; si difiere, no se confirma y hace falta una propuesta nueva (cambia el hash). La comisión se registra en auditoría (OQ-17).",
+      "properties": {
+        "schema_version": { "const": "1.1.0" },
+        "tipo_mensaje": { "const": "cotizacion" },
+        "clave_idempotencia": { "$ref": "#/$defs/clave" },
+        "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
+        "referencia_proveedor": { "type": "string", "description": "transactionId de la cotización. Se guarda antes de confirmar y es la clave de conciliación." },
+        "monto": { "$ref": "comun.schema.json#/$defs/monto" },
+        "comision": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/monto" }, { "type": "null" }] },
+        "debits": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "comun.schema.json#/$defs/monto" },
+          "description": "Qué saldos del titular pagan y cuánto sale de cada uno, convertidos a unidades menores."
+        },
+        "expira_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+        "recibido_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
       }
     },
     "resultado_ejecucion": {
@@ -46,15 +98,27 @@
       "additionalProperties": false,
       "required": ["schema_version", "tipo_mensaje", "clave_idempotencia", "propuesta_id", "resultado", "referencia_proveedor", "motivo_rechazo", "causa_incertidumbre", "reintentable", "recibido_en"],
       "properties": {
-        "schema_version": { "const": "1.0.0" },
+        "schema_version": { "const": "1.1.0" },
         "tipo_mensaje": { "const": "resultado_ejecucion" },
         "clave_idempotencia": { "$ref": "#/$defs/clave" },
         "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
-        "resultado": { "enum": ["confirmado", "rechazado", "incierto"] },
+        "resultado": {
+          "enum": ["confirmado", "rechazado", "incierto", "pendiente_proveedor"],
+          "description": "pendiente_proveedor: el proveedor aceptó el confirm pero todavía no terminó (liquidación) o espera que el titular apruebe en la app de Belo."
+        },
         "referencia_proveedor": { "type": ["string", "null"] },
         "motivo_rechazo": {
-          "enum": [null, "fondos_insuficientes_proveedor", "cuenta_bloqueada_proveedor", "operacion_invalida", "limite_proveedor"]
+          "enum": [null, "fondos_insuficientes_proveedor", "cuenta_bloqueada_proveedor", "operacion_invalida", "limite_proveedor", "sin_permiso_proveedor", "aprobacion_proveedor_rechazada", "aprobacion_proveedor_vencida"]
         },
+        "causa_pendiente": {
+          "enum": [null, "liquidacion", "aprobacion_titular"],
+          "description": "Solo con pendiente_proveedor. aprobacion_titular corresponde a awaiting_approval de Belo; liquidacion a pending."
+        },
+        "expira_en": {
+          "oneOf": [{ "$ref": "comun.schema.json#/$defs/timestamp_utc" }, { "type": "null" }],
+          "description": "Solo con pendiente_proveedor: cuándo vence la aprobación en el proveedor (15 min en Belo). null si el proveedor no lo informa."
+        },
+        "comision": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/monto" }, { "type": "null" }] },
         "causa_incertidumbre": {
           "enum": [null, "timeout", "conexion_cortada", "respuesta_ilegible", "error_5xx"]
         },
@@ -84,10 +148,26 @@
           }
         },
         {
+          "if": { "properties": { "resultado": { "const": "pendiente_proveedor" } }, "required": ["resultado"] },
+          "then": {
+            "required": ["causa_pendiente", "expira_en"],
+            "properties": {
+              "referencia_proveedor": { "type": "string" },
+              "motivo_rechazo": { "type": "null" },
+              "causa_incertidumbre": { "type": "null" },
+              "causa_pendiente": { "type": "string" },
+              "reintentable": { "const": false }
+            }
+          },
+          "else": {
+            "properties": { "causa_pendiente": { "type": "null" }, "expira_en": { "type": "null" } }
+          }
+        },
+        {
           "if": { "properties": { "resultado": { "const": "incierto" } }, "required": ["resultado"] },
           "then": {
             "properties": {
-              "referencia_proveedor": { "type": "null" },
+              "referencia_proveedor": { "type": ["string", "null"], "description": "Si la cotización ya existía, se conserva su transactionId para conciliar." },
               "motivo_rechazo": { "type": "null" },
               "causa_incertidumbre": { "type": "string" },
               "reintentable": { "const": true }
@@ -100,11 +180,13 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["schema_version", "tipo_mensaje", "operacion", "referencia_externa", "billetera_id", "desde", "plazo_ms"],
+      "description": "Con Belo real se consulta por referencia_proveedor (lectura de una transacción por su transactionId). La búsqueda por referencia_externa solo existe en el simulador.",
       "properties": {
-        "schema_version": { "const": "1.0.0" },
+        "schema_version": { "const": "1.1.0" },
         "tipo_mensaje": { "const": "consulta_referencia" },
-        "operacion": { "const": "account.activity" },
+        "operacion": { "const": "consultar_operacion" },
         "referencia_externa": { "type": "string" },
+        "referencia_proveedor": { "type": ["string", "null"], "description": "transactionId guardado al cotizar. Obligatorio con el adaptador real." },
         "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
         "desde": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
         "plazo_ms": { "type": "integer", "minimum": 1000 }
@@ -115,13 +197,16 @@
       "additionalProperties": false,
       "required": ["schema_version", "tipo_mensaje", "referencia_externa", "hallazgo", "referencia_proveedor", "monto", "consultado_en"],
       "properties": {
-        "schema_version": { "const": "1.0.0" },
+        "schema_version": { "const": "1.1.0" },
         "tipo_mensaje": { "const": "respuesta_consulta" },
         "referencia_externa": { "type": "string" },
         "hallazgo": {
-          "enum": ["encontrada_confirmada", "encontrada_rechazada", "no_encontrada", "consulta_fallida"],
-          "description": "no_encontrada solo cuenta como ausencia si el proveedor garantiza consistencia de lectura tras escritura (pregunta abierta OQ-4). consulta_fallida mantiene la propuesta en incierta."
+          "enum": ["encontrada_confirmada", "encontrada_rechazada", "encontrada_pendiente", "no_encontrada", "consulta_fallida"],
+          "description": "encontrada_pendiente: el proveedor la tiene en pending o awaiting_approval; la propuesta pasa o sigue en pendiente_proveedor. no_encontrada por referencia_proveedor significa que la cotización nunca se confirmó. consulta_fallida mantiene la propuesta en su estado."
         },
+        "motivo_rechazo": { "$ref": "#/$defs/resultado_ejecucion/properties/motivo_rechazo" },
+        "expira_en": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/timestamp_utc" }, { "type": "null" }] },
+        "comision": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/monto" }, { "type": "null" }] },
         "referencia_proveedor": { "type": ["string", "null"] },
         "monto": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/monto" }, { "type": "null" }] },
         "consultado_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
@@ -129,12 +214,13 @@
     },
     "solicitud_tarjeta": {
       "type": "object",
+      "description": "Solo simulador, sin respaldo real: una cuenta personal de Belo no tiene tarjetas (BK-8, OQ-6). El congelamiento que vale es el interno de la billetera.",
       "additionalProperties": false,
       "required": ["schema_version", "tipo_mensaje", "operacion", "clave_idempotencia", "billetera_id", "accion", "motivo", "solicitada_en"],
       "properties": {
-        "schema_version": { "const": "1.0.0" },
+        "schema_version": { "const": "1.1.0" },
         "tipo_mensaje": { "const": "solicitud_tarjeta" },
-        "operacion": { "const": "card.manage" },
+        "operacion": { "const": "gestionar_tarjeta" },
         "clave_idempotencia": { "$ref": "#/$defs/clave" },
         "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
         "accion": { "enum": ["emitir_virtual", "congelar", "descongelar"] },
@@ -144,10 +230,11 @@
     },
     "resultado_tarjeta": {
       "type": "object",
+      "description": "Solo simulador, sin respaldo real (ver solicitud_tarjeta).",
       "additionalProperties": false,
       "required": ["schema_version", "tipo_mensaje", "clave_idempotencia", "billetera_id", "resultado", "estado_tarjeta", "reintentable", "recibido_en"],
       "properties": {
-        "schema_version": { "const": "1.0.0" },
+        "schema_version": { "const": "1.1.0" },
         "tipo_mensaje": { "const": "resultado_tarjeta" },
         "clave_idempotencia": { "$ref": "#/$defs/clave" },
         "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },

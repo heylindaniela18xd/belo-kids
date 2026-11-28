@@ -1,7 +1,7 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "tipo_mensaje": "solicitud_tarjeta",
-  "operacion": "card.manage",
+  "operacion": "gestionar_tarjeta",
   "clave_idempotencia": "bk-card-kid_santi-evt_riesgo_05",
   "billetera_id": "kid_santi",
   "accion": "congelar",

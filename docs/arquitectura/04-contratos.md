@@ -7,17 +7,19 @@ Parte de BK-6. Los esquemas viven en `contracts/v1/` (JSON Schema 2020-12) y tod
 | Esquema | Qué describe | Productor | Ejemplos |
 |---|---|---|---|
 | `comun.schema.json` | Tipos compartidos: `id`, `monto`, `timestamp_utc`, `hash_sha256`, `actor`, tokens de decisión, estados, categorías, códigos y clases de motivo | Todos | (usado por los demás) |
-| `politica.schema.json` | Reglas de gasto que configura el titular (spec 7.6): límites por compra y por período, categorías y horario bloqueados, ahorro automático. Versionada; la decisión cita la versión en `version_reglas` | Titular o cotutor con permiso, vía API | `politica-santi` |
+| `politica.schema.json` | Reglas de gasto que configura el titular (spec 7.6): límites por compra y por período, categorías bloqueadas o permitidas, comercios bloqueados, contactos P2P aprobados, horario bloqueado, ahorro automático. Versionada; la decisión cita la versión en `version_reglas` | Titular o cotutor con permiso, vía API | `politica-santi` |
 | `propuesta.schema.json` | Pedido de movimiento de dinero, inmutable una vez creada | Pombo (a partir del pedido del niño o por iniciativa propia), evento de cobro, planificador | `propuesta-compra-permitida`, `propuesta-compra-con-aprobacion`, `propuesta-cobro-sospechoso` |
 | `decision.schema.json` | Resultado del motor y del detector, inicial o de reevaluación | Orquestador | `decision-permitir`, `decision-pedir-aprobacion`, `decision-reevaluacion-ok`, `decision-reevaluacion-saldo-cambio`, `decision-bloqueo-riesgo-alto` |
 | `aprobacion.schema.json` | Solicitud al titular y su resultado | Servicio de aprobaciones | `aprobacion-pendiente`, `aprobacion-aprobada`, `aprobacion-expirada` |
 | `saldo.schema.json` | Saldo, reservas y períodos con versión | Libro mayor | `saldo-antes-del-pase`, `saldo-con-reserva-del-pase`, `saldo-tras-cambio-externo` |
 | `auditoria.schema.json` | Evento de auditoría encadenado | Registro de auditoría | `auditoria-recorrido-pase` (13 eventos) |
-| `ejecucion.schema.json` | Contrato del adaptador al proveedor (lo consume BK-7): solicitud, resultado, consulta por referencia, tarjeta | Orquestador y adaptador | siete archivos `ejecucion-*` |
+| `ejecucion.schema.json` | Contrato del adaptador al proveedor (lo consume BK-7): solicitud en dos fases (cotizar y confirmar), cotización, resultado (incluido `pendiente_proveedor`), consulta por `referencia_proveedor`, tarjeta (solo simulador) | Orquestador y adaptador | diez archivos `ejecucion-*` |
+| `pombo-output.schema.json` | Salida única de Pombo (`PomboOutput`, BK-23 y D17) para interpretación, explicación y revisión de cobro | Pombo (F2) o su respaldo de plantillas | `pombo-propuesta-pase`, `pombo-propuesta-p2p`, `pombo-pedir-datos` |
 
 ### Reglas de versión
 
-- Todos los objetos llevan `schema_version` con valor fijo (`"1.0.0"`) y `additionalProperties: false`. Un campo desconocido se rechaza, no se ignora.
+- Todos los objetos llevan `schema_version` con valor fijo (`"1.1.0"`) y `additionalProperties: false`. Un campo desconocido se rechaza, no se ignora. Excepción: `PomboOutput` no lleva `schema_version` porque lo produce el modelo; su versión la fija el manifest del prompt y se registra en el payload de auditoría.
+- Historial: 1.0.0 es la primera versión. 1.1.0 (BK-8): mensaje `cotizacion` y fases en `solicitud_ejecucion`, operaciones internas en lugar de nombres del proveedor, resultado y estado `pendiente_proveedor`, consulta por `referencia_proveedor`, `comision` opcional en resultado y auditoría, motivos de rechazo del proveedor, y `pombo-output.schema.json`. Como los consumidores todavía no existen, se cambia en el lugar y no se publica un archivo paralelo.
 - Cambio compatible (campo opcional nuevo, valor nuevo de enum que los consumidores toleran): sube el menor y se publica un archivo nuevo (`v1/` conserva la línea mayor, el `$id` incluye la versión mayor). Cambio incompatible: carpeta `v2/`.
 - Los consumidores deben rechazar versiones mayores desconocidas y registrar el rechazo en auditoría.
 - Todo ejemplo nuevo entra al validador y todo cambio de esquema se prueba con sus ejemplos y contraejemplos.
@@ -32,6 +34,7 @@ Parte de BK-6. Los esquemas viven en `contracts/v1/` (JSON Schema 2020-12) y tod
 | Identificadores | Cadenas de 3 a 64 caracteres `[A-Za-z0-9_]`, con prefijo de tipo por legibilidad (`fam_`, `kid_`, `prop_`, `dec_`, `apr_`, `aud_`, `usr_`), que no es una garantía |
 | Texto libre | `contexto` y comentarios son datos no confiables: no cambian ninguna decisión, no se interpretan como instrucciones y se escapan al mostrarlos |
 | Textos de Pombo | `explicacion` y `explicacion_pombo` son comentario. La fuente de verdad es `accion`, `motivos` y los estados |
+| Montos del proveedor real | Belo usa cadenas decimales (`"1500.00"`) con `decimals` por moneda, y `ARGt` para pesos. El adaptador las convierte a `monto` entero sin pasar por flotantes (D10) y mapea `ARGt` a `ARS`. Una cadena con más decimales que el exponente es respuesta inválida del proveedor |
 
 ### Canonicalización y hash
 
@@ -45,10 +48,10 @@ Parte de BK-6. Los esquemas viven en `contracts/v1/` (JSON Schema 2020-12) y tod
 | Grupo | Acciones |
 |---|---|
 | Propuesta | `propuesta_recibida`, `propuesta_rechazada_por_validacion` |
-| Decisión | `evaluacion_motor`, `evaluacion_riesgo`, `decision_emitida`, `reevaluacion_emitida` |
+| Decisión | `evaluacion_motor`, `evaluacion_riesgo`, `decision_emitida`, `reevaluacion_emitida`, `revision_padres_solicitada` |
 | Aprobación | `aprobacion_solicitada`, `notificacion_encolada`, `aprobacion_decidida`, `aprobacion_expirada`, `aprobacion_cancelada` |
 | Fondos | `reserva_creada`, `reserva_liberada` |
-| Ejecución | `ejecucion_solicitada`, `ejecucion_confirmada`, `ejecucion_rechazada`, `ejecucion_incierta`, `conciliacion_resuelta`, `conciliacion_agotada`, `resolucion_manual` |
+| Ejecución | `ejecucion_solicitada`, `cotizacion_recibida`, `ejecucion_pendiente`, `ejecucion_confirmada`, `ejecucion_rechazada`, `ejecucion_incierta`, `conciliacion_resuelta`, `conciliacion_agotada`, `resolucion_manual`, `cobro_registrado` |
 | Billetera y tarjeta | `billetera_congelada`, `billetera_descongelada`, `tarjeta_gestionada` |
 | Otros | `explicacion_generada`, `regla_modificada` |
 
@@ -60,20 +63,20 @@ Columnas: **Productor** quien envía, **Consumidor** quien recibe, **Datos míni
 
 | # | Interacción | Productor | Consumidor | Datos mínimos | Respuesta de error |
 |---|---|---|---|---|---|
-| 1 | Mensaje del niño a Pombo | App Kids (F1) | API (`POST /v1/solicitudes`) | Cabecera `Idempotency-Key`; `billetera_id`, `turno_id`, `texto` (máximo 280 caracteres). La app Kids nunca envía una propuesta armada: la arma Pombo (punto 3). El backend completa `familia_id`, `solicitada_por` y el rango de edad a partir de la sesión | 400 `idempotency_key_requerida`, 401 `no_autenticado`, 403 `sin_permiso`, 404 `billetera_no_encontrada`, 409 `propuesta_en_proceso`, 422 `validacion_esquema` o `idempotency_key_reuse`, 429 `rate_limited` |
+| 1 | Mensaje del niño a Pombo | App Kids (F1) | API (`POST /v1/solicitudes`) | Cabecera `Idempotency-Key`; `billetera_id`, `turno_id`, `texto` (máximo 280 caracteres) y pistas opcionales del formulario de la app Kids: `monto` (entero en unidades menores), `categoria` (lista de `comun.schema.json`) y `comercio` (máximo 80 caracteres). Las pistas se le pasan a Pombo junto al texto y no son una propuesta: la arma Pombo (punto 3) y el motor evalúa esa propuesta, no las pistas. Así sirven tanto el formulario de tres pasos del prototipo como un chat. El backend completa `familia_id`, `solicitada_por` y el rango de edad a partir de la sesión | 400 `idempotency_key_requerida`, 401 `no_autenticado`, 403 `sin_permiso`, 404 `billetera_no_encontrada`, 409 `propuesta_en_proceso`, 422 `validacion_esquema` o `idempotency_key_reuse`, 429 `rate_limited` |
 | 2 | Resultado al niño | API | App Kids | `propuesta_id`, `estado`, `resultado_final`, `motivos` (códigos y clase), `explicacion` opcional. Nunca el puntaje de riesgo ni las señales | Si falla la entrega, el cliente reconsulta `GET /propuestas/{id}`. No hay estado perdido |
-| 3 | Propuesta armada por Pombo | Orquestador envía a Pombo (F2) el turno y el rango de edad; Pombo responde al orquestador con la salida de BK-23 (`PomboOutput`) | Orquestador (vía API interna) | El orquestador valida `PomboOutput` contra su esquema y, si trae `propuesta`, la traduce a `propuesta.schema.json` según la sección 2.1: `billetera_id`, `tipo`, `monto` en unidades menores, `categoria`, `recurrente`, `comercio` o `contraparte`, `turno_id`. El backend completa `propuesta_id` y `creada_en`. `origen: nino` si responde a un pedido del niño, `origen: pombo` si es una sugerencia propia | Salida inválida: 422 `validacion_esquema` y Pombo pide los datos al niño. Timeout de 2,5 s o error de red: respaldo de plantillas (`MockFallbackAdapter`); si también falla, 503 `pombo_no_disponible` |
+| 3 | Propuesta armada por Pombo | Orquestador envía a Pombo (F2) el turno, las pistas del formulario si las hay, la agenda de contactos y el rango de edad; Pombo responde al orquestador con `PomboOutput` (`contracts/v1/pombo-output.schema.json`) | Orquestador (vía API interna) | El orquestador valida `PomboOutput` contra su esquema y, si trae `propuesta`, la traduce a `propuesta.schema.json` según la sección 2.1: `billetera_id`, `tipo`, `monto` en unidades menores, `categoria`, `recurrente`, `comercio` o `contraparte`, `turno_id`. El backend completa `propuesta_id` y `creada_en`. `origen: nino` si responde a un pedido del niño, `origen: pombo` si es una sugerencia propia | Salida inválida: 422 `validacion_esquema` y Pombo pide los datos al niño. Timeout de 2,5 s o error de red: respaldo de plantillas (`MockFallbackAdapter`); si también falla, 503 `pombo_no_disponible` |
 | 4 | Evento de cobro | Proveedor (F4) vía adaptador | Orquestador | `evento_id` del proveedor, `billetera_id`, `monto`, `comercio`, `ocurrido_en`, `referencia_proveedor`. Se transforma en propuesta con `origen: cobro` | Evento inválido: se guarda en cuarentena y se audita `propuesta_rechazada_por_validacion`. El proveedor recibe 2xx para que no reintente sin fin |
 | 5 | Evaluar reglas | Orquestador | Motor de reglas | `propuesta`, `saldo` (con `version`), períodos, reglas vigentes (`version_reglas`), `momento` | Error interno `motor_no_disponible`: resultado `BLOQUEAR` por defecto seguro, propuesta `bloqueada` con motivo `error_interno`, alerta |
 | 6 | Evaluar riesgo | Orquestador | Detector de riesgo | `propuesta`, historial resumido de la billetera, hora local | Si falla, se usa riesgo medio (sube a `PEDIR_APROBACION`) y se audita. Nunca se omite el detector |
 | 7 | Pedir aprobación | Orquestador | Servicio de aprobaciones | `propuesta_id`, `hash_propuesta`, `ttl_aprobacion_segundos`, destinatarios (`notificada_a`), datos mostrables | 409 `billetera_congelada` si la billetera cambió de estado. Si falla la notificación, se reintenta (outbox) y la aprobación sigue vigente |
-| 8 | Explicación para el padre | Orquestador | Pombo (F2) | Solo motivos y datos ya filtrados: monto, comercio, categoría, motivos, saldo disponible. Sin tokens ni identificadores internos | Timeout de 2,5 s (BK-23): se usa plantilla (`origen_texto: plantilla`). La decisión no se retrasa |
+| 8 | Explicación para el padre o el niño | Orquestador | Pombo (F2) | Solo motivos y datos ya filtrados: monto, comercio, categoría, motivos, saldo disponible. Sin tokens ni identificadores internos. Respuesta: `PomboOutput`; se usan `mensaje_padre` o `mensaje_nino` (sección 2.1) | Timeout de 2,5 s (BK-23): se usa plantilla (`origen_texto: plantilla`). La decisión no se retrasa |
 | 9 | Decisión del titular | App Padre (F1) | API | `aprobacion_id`, `resultado` (`aprobar` o `rechazar`), `hash_propuesta` que la app mostró, `canal`, `comentario` opcional. El actor sale de la sesión | 401, 403 `sin_permiso` (rol distinto de padre o cotutor), 404, 409 `ya_decidida`, 409 `hash_no_coincide`, 409 `billetera_congelada`, 410 `aprobacion_expirada` |
 | 10 | Reevaluar tras aprobar | Orquestador | Motor y detector | Misma entrada que el punto 5 con `momento: reevaluacion_post_aprobacion`, `aprobacion_id`, saldo actual. Ver `02-flujos.md` F4 | Mismas reglas que 5 y 6 |
 | 11 | Reservar fondos | Orquestador | Libro mayor | `billetera_id`, `propuesta_id`, `monto`, `saldo_version_esperada` | `saldo_cambiado` (reintento único con reevaluación), `saldo_insuficiente` (propuesta `bloqueada`, motivo `saldo_insuficiente`) |
-| 12 | Ejecutar | Orquestador (tras la guardia) | Adaptador | `solicitud_ejecucion` con `clave_idempotencia` `bk-exec-{propuesta_id}`, `referencia_externa` (el `propuesta_id`), `propuesta_id`, `billetera_id`, `monto`, `comercio`, `intento`, `plazo_ms` | Resultado `rechazado` (definitivo), `incierto` (con `reintentable`) o error de transporte que se trata como `incierto` |
-| 13 | Consultar por referencia | Orquestador | Adaptador | `consulta_referencia` con `referencia_externa`, `billetera_id`, `desde`, `plazo_ms` | `consulta_fallida`: la propuesta sigue `incierta` y se reintenta con espera creciente |
-| 14 | Gestionar tarjeta | Orquestador | Adaptador | `solicitud_tarjeta`: `accion` (`emitir_virtual`, `congelar`, `descongelar`), `billetera_id`, `motivo`, `clave_idempotencia` `bk-card-{billetera_id}-{evento_id}` | `incierto`: se reintenta con la misma clave. Por dentro la billetera ya está `congelada` |
+| 12 | Ejecutar | Orquestador (tras la guardia) | Adaptador | `solicitud_ejecucion` con `operacion` interna (`transferir` o `pagar_comercio`), `fase`, `clave_idempotencia` `bk-exec-{propuesta_id}`, `referencia_externa` (el `propuesta_id`), `propuesta_id`, `billetera_id`, `monto`, `comercio` o `contraparte` (obligatoria con `transferir`), `intento`, `plazo_ms`. Primero `fase: cotizar`, que responde un mensaje `cotizacion` (`referencia_proveedor`, `monto`, `comision`, `debits`, `expira_en`); el orquestador la guarda y, si el monto coincide, envía `fase: confirmar` con esa `referencia_proveedor` | Resultado `rechazado` (definitivo), `pendiente_proveedor` (con `causa_pendiente` y `expira_en`), `incierto` (con `reintentable`) o error de transporte que se trata como `incierto`. Cotización con otro monto: no se confirma y la propuesta pasa a `fallida` |
+| 13 | Consultar operación | Orquestador | Adaptador | `consulta_referencia` con `operacion: consultar_operacion`, `referencia_proveedor` (obligatoria con el adaptador real), `referencia_externa`, `billetera_id`, `desde`, `plazo_ms` | `consulta_fallida`: la propuesta sigue en su estado y se reintenta con espera creciente |
+| 14 | Gestionar tarjeta (solo simulador) | Orquestador | Adaptador | `solicitud_tarjeta`: `operacion: gestionar_tarjeta`, `accion` (`emitir_virtual`, `congelar`, `descongelar`), `billetera_id`, `motivo`, `clave_idempotencia` `bk-card-{billetera_id}-{evento_id}`. Sin respaldo real: una cuenta personal de Belo no tiene tarjetas | `incierto`: se reintenta con la misma clave. Por dentro la billetera ya está `congelada`. Con el adaptador real no se llama |
 | 15 | Escribir auditoría | Orquestador y cada servicio | Registro de auditoría | Evento completo de `auditoria.schema.json` sin `secuencia`, `hash_previo` ni `hash` (los asigna el registro) en la misma transacción del cambio | Si no se puede escribir, el cambio de estado no se confirma (falla cerrado) |
 | 16 | Consulta de Pombo | Pombo (F2) | API de lectura | Token de sesión del usuario que conversa, `billetera_id`, tipo de consulta (`saldo`, `historial`, `limites`, `estado_propuesta`). Solo lectura, filtrado por rol | 403 `sin_permiso`, 404 `billetera_no_encontrada`. Pombo responde que no puede ver ese dato, no inventa |
 | 17 | Expiraciones y reanudación | Planificador | Orquestador | `propuesta_id` o `aprobacion_id` y `reloj_servidor` | Idempotente: repetir el trabajo no cambia nada (compare-and-set sobre el estado) |
@@ -81,21 +84,32 @@ Columnas: **Productor** quien envía, **Consumidor** quien recibe, **Datos míni
 | 19 | Congelar billetera | Orquestador (alto riesgo) o API (pedido de titular o cotutor) | Orquestador y adaptador | `billetera_id`, `motivo`, `solicitado_por` | 403 `sin_permiso` para otros roles. Repetir es seguro (`ya_aplicado`) |
 | 20 | Revisión de cobro por Pombo | Orquestador | Pombo (F2) | `propuesta_id`, monto, comercio, categoría, hora local, resumen de reglas vigentes y la decisión ya tomada. Respuesta: `PomboOutput` de BK-23; solo se usa `alerta_riesgo` (sección 2.1) | Timeout de 2,5 s: revisión con el respaldo de plantillas. Respuesta inválida o fallo del respaldo: no se escala y se audita. Pombo solo puede agregar `revision_padres`; si intenta otra cosa, se descarta |
 
-### 2.1 Salida de Pombo (BK-23) y cómo entra al backend
+### 2.1 Salida de Pombo (`PomboOutput`) y cómo entra al backend
 
-BK-23 decidió el contrato de salida del LLM (`PomboOutput`, documento de evaluación de BK-23, sección 6.3, todavía fuera del repo), el proveedor detrás de `PomboProvider` (`POMBO_PROVIDER`, `POMBO_MODEL`), un tiempo máximo inicial de 2500 ms (`POMBO_TIMEOUT_MS`, provisional: se ajusta al probar, OQ-16) y el respaldo `MockFallbackAdapter` (`POMBO_FORCE_MOCK`). BK-6 lo adopta tal cual en la frontera con Pombo (zona F2) y fija cómo se traduce a los contratos internos. La regla de fondo no cambia: Pombo sugiere, el motor decide.
+BK-23 decidió el contrato de salida del LLM (`PomboOutput`), el proveedor detrás de `PomboProvider` (`POMBO_PROVIDER`, `POMBO_MODEL`), un tiempo máximo inicial de 2500 ms (`POMBO_TIMEOUT_MS`, provisional: se ajusta al probar, OQ-16) y el respaldo `MockFallbackAdapter` (`POMBO_FORCE_MOCK`). BK-6 lo adopta como **único contrato de frontera** con Pombo (zona F2, D17) y lo versiona en `contracts/v1/pombo-output.schema.json`, que cubre el validador. Las copias de `evals/pombo` (BK-18) y `prompts/pombo` (BK-22) se reemplazan por esta cuando cambia. La regla de fondo no cambia: Pombo sugiere, el motor decide.
+
+Las tres tareas de Pombo devuelven la misma forma y el backend usa partes distintas de cada una:
+
+| Tarea | Interacción | Qué usa el backend |
+|---|---|---|
+| Interpretación del pedido | 3 | `decision_sugerida` (solo para auditar y para saber si hay propuesta), `propuesta`, `datos_faltantes`, `alerta_riesgo`. `mensaje_nino` es solo el acuse del turno ("anoté tu pedido"): todavía no hay decisión y no puede anticiparla |
+| Explicación de la decisión | 8 | `mensaje_nino` o `mensaje_padre`, que van a `explicacion.para_nino` y `explicacion.para_padre` de la auditoría. Son los textos finales de F1 y F2 |
+| Revisión de cobro | 20 | Solo `alerta_riesgo` |
 
 | Campo de `PomboOutput` | Qué hace el backend |
 |---|---|
 | `decision_sugerida` = `PEDIR_DATOS` | No se crea propuesta. Pombo le pregunta al niño lo que falta (`datos_faltantes`) en el mismo turno |
 | `decision_sugerida` = `INFORMATIVA` o `RECHAZAR_FUERA_DE_ALCANCE` | No se crea propuesta. Es una respuesta de conversación (saldo, consejo o pedido fuera de alcance) |
 | `decision_sugerida` = `PERMITIR`, `PEDIR_APROBACION` o `BLOQUEAR` | Si trae `propuesta`, se crea la propuesta y se evalúa con el motor como cualquier otra. La sugerencia se audita para comparar, pero el motor no la lee y nunca baja ni sube el resultado |
-| `propuesta.monto` (número en unidades mayores) | Se convierte a entero en unidades menores con el `exponente` y la `moneda` de la billetera (por ejemplo 15000 ARS pasa a 1500000). Si tiene más decimales que el exponente, es salida inválida |
-| `propuesta.comercio`, `categoria`, `concepto` | `comercio.nombre`, `categoria` (debe estar en la lista de `comun.schema.json`; si no, salida inválida) y `contexto.solicitud_nino`. El tipo es `compra` salvo que el turno indique otro |
+| `propuesta.monto` (número en unidades mayores) | Se convierte a entero en unidades menores con el `exponente` y la `moneda` de la billetera (por ejemplo 45000 ARS pasa a 4500000; el validador lo comprueba contra `propuesta-compra-con-aprobacion`). Si tiene más decimales que el exponente, es salida inválida |
+| `propuesta.comercio`, `categoria`, `concepto` | `comercio.nombre`, `categoria` (lista de `comun.schema.json`) y `contexto.solicitud_nino` |
+| `propuesta.tipo`, `recurrente`, `contraparte` (opcionales, agregados por BK-6) | `tipo` (sin él, `compra`; Pombo nunca propone `mesada` ni `ahorro_meta`), `recurrente` (sin él, `false`) y `contraparte`, obligatoria con `transferencia_p2p`. Sin estos campos la forma de BK-23 no puede expresar un envío P2P ni una suscripción. `contacto_id` sale de la agenda que el backend le pasa a Pombo |
 | `alerta_riesgo` (`es_sospechoso`, `score`, `motivo`) | Solo puede escalar: si `es_sospechoso` es verdadero, se agrega `revision_padres` (D16) y la señal entra al detector como un dato más. Nunca baja el riesgo ni cambia el resultado del motor |
-| `mensaje_nino`, `mensaje_padre` | Textos de explicación (`origen_texto: llm`, o `plantilla` si respondió el respaldo). Se muestran escapados y no influyen en la decisión |
+| `mensaje_nino`, `mensaje_padre` | Textos (`origen_texto: llm`, o `plantilla` si respondió el respaldo). Se muestran escapados y no influyen en la decisión |
 
 Un `PomboOutput` que no valida contra su esquema se trata como respuesta inválida (punto 3). El respaldo de plantillas devuelve la misma forma, así que el backend no distingue el camino salvo por `origen_texto`.
+
+**Salidas del PR #1 (`prompts/pombo/v1`, versión publicada).** Si los prompts todavía devuelven las variantes por tarea, el backend las traduce antes de validar (en BK-17, por ejemplo `translate-output.ts`): `propuesta_lista` pasa a `propuesta` con `monto` = `unidades_menores / 10^exponente` y `decision_sugerida: PEDIR_APROBACION` fija, marcada en el payload de auditoría como traducida; `falta_dato` pasa a `PEDIR_DATOS` con `datos_faltantes`; `sin_pedido` a `INFORMATIVA`; `fuera_de_alcance` a `RECHAZAR_FUERA_DE_ALCANCE`; y el `mensaje` de la tarea de explicación a `mensaje_nino` o `mensaje_padre` según `destinatario`. Cuando los prompts devuelvan `PomboOutput` directamente, esta traducción desaparece.
 
 ### Qué puede consultar Pombo (punto 16) y qué ejecuta el backend
 
@@ -146,21 +160,44 @@ Para entregas asíncronas (adaptador, notificaciones) el mismo objeto `error` vi
 
 `error_interno` y los fallos de motor o detector nunca producen `PERMITIR`: el comportamiento por defecto ante una falla es bloquear o pedir aprobación, y siempre se audita.
 
-## 4. Capacidades del adaptador
+## 4. Adaptador: operaciones internas y su mapeo al proveedor
 
-El contrato `ejecucion.schema.json` no asume nada sobre el proveedor real. Las capacidades no son campos de los mensajes: el adaptador las declara en su configuración de despliegue (formato a definir en BK-7) y el orquestador se comporta según ellas:
+El contrato `ejecucion.schema.json` usa nombres internos. El nombre real de cada herramienta del proveedor vive en la configuración del adaptador (formato a definir en BK-7), nunca en los mensajes. Mapeo verificado en BK-8 (Fase B, solo lectura):
 
-| Capacidad | Si es `true` | Si es `false` o desconocida |
+| Operación interna | Simulador | Belo real |
 |---|---|---|
-| `idempotencia_ejecucion` | Un `incierto` se reintenta con la misma clave sin riesgo de pagar dos veces | No se reintenta. Se concilia y, si no aparece, la propuesta va a `requiere_revision` |
-| `consulta_por_referencia` | `account.activity` permite buscar la operación por `referencia_externa` | La conciliación solo puede comparar movimientos por monto, fecha y comercio y exige revisión humana ante dudas |
+| `transferir`, fase `cotizar` | Cotización con comisión cero y vencimiento | `belo_preview_transfer` con `addressType: BELOTAG` hacia el belotag del contacto. No debita |
+| `transferir`, fase `confirmar` | Confirma directo o, en modo opcional, simula la espera de aprobación de 15 min | Confirm de esa cotización (nombre no visible en Fase B; lo fija BK-7). Devuelve `awaiting_approval`, `pending`, `success` o `failed` |
+| `pagar_comercio` | Cotizar y confirmar | Sin equivalente. Solo simulador, sin respaldo real |
+| `consultar_operacion` | Busca por `referencia_proveedor` o por `referencia_externa` | `belo_get_transaction` con el transactionId guardado al cotizar |
+| `gestionar_tarjeta` | Emitir, congelar, descongelar | Sin equivalente para una cuenta personal. Solo simulador, sin respaldo real |
 
-El simulador del MVP (BK-7) debe declarar ambas en `true` y poder simular cada resultado: `confirmado`, `rechazado`, `incierto` y consulta fallida. Si el proveedor real no puede dar estas garantías, se abre la pregunta OQ-4 y el diseño sigue siendo seguro porque el caso dudoso termina en `requiere_revision` y no en un segundo envío.
+**Lista permitida del adaptador real.** Solo transferencia por belotag (`belo_preview_transfer` con `BELOTAG` y su confirm). Nada on-chain, ni retiro pix, ni conversión de moneda: el adaptador rechaza cualquier otra operación con `operacion_invalida` antes de llamar al proveedor. Tarjeta y cobros con tarjeta (F3) quedan solo en el simulador.
+
+**Cómo se traducen los estados de Belo.**
+
+| Belo | `resultado_ejecucion` o `hallazgo` |
+|---|---|
+| `success` | `confirmado` o `encontrada_confirmada` |
+| `pending` | `pendiente_proveedor`, `causa_pendiente: liquidacion`, o `encontrada_pendiente` |
+| `awaiting_approval` (`approval: awaiting`) | `pendiente_proveedor`, `causa_pendiente: aprobacion_titular`, `expira_en` del enlace, o `encontrada_pendiente` |
+| `failed` con `approval: rejected` | `rechazado`, `aprobacion_proveedor_rechazada` |
+| `failed` con `approval: expired` | `rechazado`, `aprobacion_proveedor_vencida` |
+| `failed` por otra causa | `rechazado` con el motivo que corresponda (`fondos_insuficientes_proveedor`, `limite_proveedor`, `sin_permiso_proveedor`, `operacion_invalida`) |
+| Sin respuesta, corte o error 5xx tras confirmar | `incierto` con la `referencia_proveedor` ya guardada |
+
+Supuesto (PB-6, OQ-18, abierto con Belo): algunos confirms terminan con `approval: null`, sin esperar la app. Se tratan igual, solo sin la espera del titular.
+
+**Idempotencia y conciliación.** La clave `bk-exec-{propuesta_id}` es interna y no viaja a Belo. Belo deriva su idempotencia de la transacción: repetir el confirm de la misma cotización es seguro, pero devuelve la respuesta original, así que el estado se lee siempre con `consultar_operacion`. Por eso el adaptador guarda `referencia_proveedor` junto a la clave antes de confirmar, reintenta solo ese confirm y nunca pide otra cotización para la misma propuesta sin conciliar antes. Belo no permite buscar por una referencia nuestra; la búsqueda por `referencia_externa` solo existe en el simulador.
+
+**Montos y comisión.** El adaptador convierte las cadenas decimales de Belo con `decimals` y mapea `ARGt` a `ARS` (sección 1, convenciones). La comisión viaja en `cotizacion.comision`, en `resultado_ejecucion.comision` y en el campo `comision` del evento de auditoría. No se descuenta de la billetera del niño (OQ-17).
+
+El simulador del MVP (BK-7) debe poder simular cada resultado: `confirmado`, `rechazado`, `pendiente_proveedor` (al menos como modo opcional, con vencimiento de 15 min), `incierto` y consulta fallida, con cotización y confirmación como Belo.
 
 ## 5. Cómo lo usan BK-7, BK-9 y BK-10
 
 | Ticket | Qué consume | Qué debe respetar |
 |---|---|---|
-| BK-7 (proveedor y adaptador) | `ejecucion.schema.json`, sección 4 y las interacciones 12 a 14 | Claves de idempotencia, los tres resultados, cada uno con su evento de auditoría |
+| BK-7 (proveedor y adaptador) | `ejecucion.schema.json`, sección 4 y las interacciones 12 a 14 | Cotizar y confirmar, `referencia_proveedor` guardada antes de confirmar, lista permitida del adaptador real, los cuatro resultados, cada uno con su evento de auditoría |
 | BK-9 (familias, roles y billeteras) | `saldo.schema.json`, `auditoria.schema.json`, roles de `01-arquitectura.md`, `03-estados-y-politicas.md` secciones 2 y 7 | Permisos por rol, libro mayor con compare-and-set de saldo, auditoría encadenada |
 | BK-10 (reglas y riesgo) | `decision.schema.json` (incluye `riesgo` y `acciones`), sección 3 de `03-estados-y-politicas.md` | Evaluar todas las reglas y registrar todos los motivos. Precedencia de severidad. El riesgo solo sube la severidad. Umbrales propuestos, a calibrar |

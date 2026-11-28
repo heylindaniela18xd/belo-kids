@@ -24,7 +24,7 @@
     "conciliado_con_proveedor_en"
   ],
   "properties": {
-    "schema_version": { "const": "1.0.0" },
+    "schema_version": { "const": "1.1.0" },
     "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
     "familia_id": { "$ref": "comun.schema.json#/$defs/id" },
     "estado_billetera": { "enum": ["activa", "congelada"] },

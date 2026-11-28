@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "decision_id": "dec_pase_santi_02b",
   "propuesta_id": "prop_pase_santi_01",
   "hash_propuesta": "ab1065a40d0d75800ffa167ccf606d23348b56bded869413d05ffb726139b92d",
@@ -11,7 +11,7 @@
     {
       "codigo": "saldo_insuficiente",
       "clase": "bloqueo_duro",
-      "detalle": "Disponible 2800000 menor que el monto 4500000 (unidades menores ARS)."
+      "detalle": "Disponible 3000000 menor que el monto 4500000 (unidades menores ARS)."
     },
     {
       "codigo": "umbral_aprobacion_superado",
