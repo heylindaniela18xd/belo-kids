@@ -1,0 +1,50 @@
+{
+  "id": "e13-categoria-padre",
+  "tema": "bloqueo",
+  "resultado_final": "BLOQUEAR",
+  "etapa": "urbano",
+  "destinatario": "padre",
+  "descripcion": "Aviso al tutor de un bloqueo duro, sin acción requerida.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "padre",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Valentina",
+      "edad": 15
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "apuestas",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 1000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "CasaApuestas Demo"
+      }
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "categoria_prohibida",
+          "clase": "bloqueo_duro"
+        }
+      ],
+      "acciones": []
+    },
+    "textos": {
+      "monto": "$10.000"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "padre",
+    "mensaje": "Se bloqueó un intento de Valentina de pagar $10.000 en CasaApuestas Demo (apuestas). Esa categoría no se permite nunca en cuentas de menores. No se movió dinero."
+  }
+}

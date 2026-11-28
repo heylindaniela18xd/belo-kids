@@ -1,0 +1,54 @@
+{
+  "id": "e05-aprobacion-cachorro",
+  "tema": "compra",
+  "resultado_final": "PEDIR_APROBACION",
+  "etapa": "cachorro",
+  "destinatario": "nino",
+  "descripcion": "A esta edad toda compra necesita el permiso del tutor.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 2000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Juego Demo"
+      }
+    },
+    "estado_propuesta": "pendiente_aprobacion",
+    "decision": {
+      "resultado_final": "PEDIR_APROBACION",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "aprobacion_obligatoria_por_edad",
+          "clase": "requiere_aprobacion"
+        }
+      ],
+      "acciones": [],
+      "ttl_aprobacion_segundos": 86400
+    },
+    "textos": {
+      "monto": "20 hormiguitas"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "mensaje": "Tu pedido de 20 hormiguitas ya está con mamá 🪙, que lo mira y decide. Todavía no se sabe qué dirá."
+  }
+}

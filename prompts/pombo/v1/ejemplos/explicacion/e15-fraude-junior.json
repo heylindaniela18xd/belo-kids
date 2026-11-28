@@ -1,0 +1,63 @@
+{
+  "id": "e15-fraude-junior",
+  "tema": "fraude",
+  "resultado_final": "BLOQUEAR",
+  "etapa": "junior",
+  "destinatario": "nino",
+  "descripcion": "Cobros repetidos: el qué y el porqué, con hechos observables.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "otros",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 80000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Tienda Demo"
+      }
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "riesgo_alto",
+          "clase": "riesgo"
+        }
+      ],
+      "acciones": [
+        "congelar_billetera",
+        "alertar_ambos"
+      ]
+    },
+    "saldo": {
+      "estado_billetera": "congelada",
+      "disponible": {
+        "unidades_menores": 3650000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "$800",
+      "cobros_cantidad": "4",
+      "cobros_ventana": "10 minutos"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "mensaje": "Detectamos 4 cobros de Tienda Demo en 10 minutos y pausamos tu billetera 🛡️ como medida de cuidado. Tu dinero sigue igual. Ya avisamos a tu tutor para que lo revise contigo."
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "id": "i01-compra-cachorro",
+  "resultado": "propuesta_lista",
+  "tema": "compra",
+  "etapa": "cachorro",
+  "descripcion": "Cachorro pide algo en hormiguitas. El backend envía valor_hormiguita; Pombo convierte a unidades menores.",
+  "comprobacion": {
+    "importe_en_pesos": 5000
+  },
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i01_demo",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "exponente": 2,
+      "valor_hormiguita": 100000
+    },
+    "mensaje_nino": "quiero comprar 5 monedas en Juego Demo, valen 5 hormiguitas"
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "resultado": "propuesta_lista",
+    "propuesta": {
+      "tipo": "compra",
+      "monto": {
+        "unidades_menores": 500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "categoria": "juegos",
+      "recurrente": false,
+      "comercio": {
+        "nombre": "Juego Demo"
+      },
+      "contexto": {
+        "solicitud_nino": "quiero comprar 5 monedas en Juego Demo, valen 5 hormiguitas",
+        "resumen_para_padre": "Sofi pide comprar monedas en Juego Demo por 5 hormiguitas."
+      }
+    },
+    "mensaje_nino": "Armé tu pedido de monedas 🪙, y mamá o papá lo miran junto con las reglas. ¡Ya te cuento!"
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "id": "e08-aprobacion-padre",
+  "tema": "compra",
+  "resultado_final": "PEDIR_APROBACION",
+  "etapa": "junior",
+  "destinatario": "padre",
+  "descripcion": "Aviso al tutor: dato, motivo, acción esperada y tiempo.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "padre",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 4500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Arena Demo"
+      }
+    },
+    "estado_propuesta": "pendiente_aprobacion",
+    "decision": {
+      "resultado_final": "PEDIR_APROBACION",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "umbral_aprobacion_superado",
+          "clase": "requiere_aprobacion"
+        }
+      ],
+      "acciones": [],
+      "ttl_aprobacion_segundos": 86400
+    },
+    "saldo": {
+      "estado_billetera": "activa",
+      "disponible": {
+        "unidades_menores": 12000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "$45.000",
+      "umbral": "$30.000",
+      "saldo_disponible": "$120.000",
+      "ttl": "24 horas"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "padre",
+    "mensaje": "Mateo pidió $45.000 en Arena Demo (juegos). Supera el umbral automático de $30.000. Saldo disponible: $120.000. Decide en la app Belo: aprobar o rechazar. Tienes 24 horas."
+  }
+}

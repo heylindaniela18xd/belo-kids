@@ -1,0 +1,64 @@
+{
+  "id": "e14-fraude-cachorro",
+  "tema": "fraude",
+  "resultado_final": "BLOQUEAR",
+  "etapa": "cachorro",
+  "destinatario": "nino",
+  "descripcion": "Cobros sospechosos: sin cifras de riesgo para el niño pequeño.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "otros",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 100000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Tienda Demo"
+      }
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "riesgo_alto",
+          "clase": "riesgo"
+        }
+      ],
+      "acciones": [
+        "congelar_billetera",
+        "alertar_ambos"
+      ]
+    },
+    "saldo": {
+      "estado_billetera": "congelada",
+      "disponible": {
+        "unidades_menores": 3650000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "1 hormiguita"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "mensaje": "Pausamos tu billetera un ratito para cuidarte 🛑, y tus hormiguitas siguen igual 🐜. Ya le avisamos a mamá."
+  }
+}

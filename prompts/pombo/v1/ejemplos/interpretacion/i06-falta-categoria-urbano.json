@@ -1,0 +1,38 @@
+{
+  "id": "i06-falta-categoria-urbano",
+  "resultado": "falta_dato",
+  "tema": "compra",
+  "etapa": "urbano",
+  "descripcion": "Monto y comercio presentes, categoría dudosa: se pregunta por la categoría y no se usa \"otros\" para esquivarla.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i06_demo",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Valentina",
+      "edad": 15
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "exponente": 2
+    },
+    "mensaje_nino": "quiero pagar $12.000 en Casa Demo"
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "resultado": "falta_dato",
+    "pedido_parcial": {
+      "tipo": "compra",
+      "monto": {
+        "unidades_menores": 1200000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Casa Demo"
+      }
+    },
+    "dato_faltante": "categoria",
+    "mensaje_nino": "Tengo el monto y el comercio. Para clasificar el pago necesito saber qué es: ¿comida, transporte, libros u otra cosa?"
+  }
+}

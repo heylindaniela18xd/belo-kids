@@ -1,0 +1,61 @@
+{
+  "id": "e01-mesada-cachorro",
+  "tema": "mesada",
+  "resultado_final": "PERMITIR",
+  "etapa": "cachorro",
+  "destinatario": "nino",
+  "descripcion": "Mesada acreditada con parte a la meta, en hormiguitas.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "mesada",
+      "categoria": "otros",
+      "recurrente": true,
+      "monto": {
+        "unidades_menores": 1000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "estado_propuesta": "ejecutada",
+    "decision": {
+      "resultado_final": "PERMITIR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "cumple_reglas",
+          "clase": "informativo"
+        }
+      ],
+      "acciones": []
+    },
+    "saldo": {
+      "estado_billetera": "activa",
+      "disponible": {
+        "unidades_menores": 800000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "10 hormiguitas",
+      "monto_meta": "2 hormiguitas",
+      "meta_nombre": "Bici",
+      "saldo_disponible": "8 hormiguitas"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "mensaje": "¡Llegó tu mesada! 🪙 Son 10 hormiguitas: 2 se fueron a tu meta Bici 🚲 y te quedan 8 para gastar."
+  }
+}

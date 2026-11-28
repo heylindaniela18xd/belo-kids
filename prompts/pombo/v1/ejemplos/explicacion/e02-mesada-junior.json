@@ -1,0 +1,59 @@
+{
+  "id": "e02-mesada-junior",
+  "tema": "mesada",
+  "resultado_final": "PERMITIR",
+  "etapa": "junior",
+  "destinatario": "nino",
+  "descripcion": "Mesada con porcentaje a la meta y saldo disponible.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "propuesta": {
+      "tipo": "mesada",
+      "categoria": "otros",
+      "recurrente": true,
+      "monto": {
+        "unidades_menores": 5000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "estado_propuesta": "ejecutada",
+    "decision": {
+      "resultado_final": "PERMITIR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "cumple_reglas",
+          "clase": "informativo"
+        }
+      ],
+      "acciones": []
+    },
+    "saldo": {
+      "estado_billetera": "activa",
+      "disponible": {
+        "unidades_menores": 4000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "$50.000",
+      "porcentaje_meta": "20%",
+      "monto_meta": "$10.000",
+      "meta_nombre": "Bici",
+      "saldo_disponible": "$40.000"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "mensaje": "¡Mesada acreditada! Recibiste $50.000 y apartamos el 20% ($10.000) para tu meta Bici 🚲. Te quedan $40.000 disponibles para la semana, y tu ahorro crece poquito a poquito 🐜."
+  }
+}

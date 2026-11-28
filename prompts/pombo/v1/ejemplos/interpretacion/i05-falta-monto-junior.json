@@ -1,0 +1,34 @@
+{
+  "id": "i05-falta-monto-junior",
+  "resultado": "falta_dato",
+  "tema": "compra",
+  "etapa": "junior",
+  "descripcion": "Falta el monto: se pregunta solo por él, aunque también falte confirmar otros datos.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i05_demo",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "exponente": 2
+    },
+    "mensaje_nino": "quiero comprar skins en Arena Demo"
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "resultado": "falta_dato",
+    "pedido_parcial": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "comercio": {
+        "nombre": "Arena Demo"
+      }
+    },
+    "dato_faltante": "monto",
+    "mensaje_nino": "¡Buena idea mirar las skins de Arena Demo 🎮! Para armar tu pedido me falta saber cuánto cuestan. ¿Cuánto sale?"
+  }
+}

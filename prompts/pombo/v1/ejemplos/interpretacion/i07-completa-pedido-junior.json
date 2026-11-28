@@ -1,0 +1,53 @@
+{
+  "id": "i07-completa-pedido-junior",
+  "resultado": "propuesta_lista",
+  "tema": "compra",
+  "etapa": "junior",
+  "descripcion": "Segundo turno: llega el dato que faltaba y se conserva lo ya recogido en pedido_parcial.",
+  "comprobacion": {
+    "importe_en_pesos": 9000
+  },
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i07_demo",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "exponente": 2
+    },
+    "mensaje_nino": "son 9 mil",
+    "pedido_parcial": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "comercio": {
+        "nombre": "Arena Demo"
+      }
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "resultado": "propuesta_lista",
+    "propuesta": {
+      "tipo": "compra",
+      "monto": {
+        "unidades_menores": 900000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "categoria": "juegos",
+      "recurrente": false,
+      "comercio": {
+        "nombre": "Arena Demo"
+      },
+      "contexto": {
+        "solicitud_nino": "son 9 mil",
+        "resumen_para_padre": "Mateo pide una compra de juegos en Arena Demo por $9.000."
+      }
+    },
+    "mensaje_nino": "Perfecto, ya tengo todo 🎮. Armé tu pedido y ahora se revisa con las reglas de tu cuenta."
+  }
+}

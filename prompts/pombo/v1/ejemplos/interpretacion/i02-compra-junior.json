@@ -1,0 +1,46 @@
+{
+  "id": "i02-compra-junior",
+  "resultado": "propuesta_lista",
+  "tema": "compra",
+  "etapa": "junior",
+  "descripcion": "Júnior pide un pase con importe en lenguaje coloquial (\"45 mil\").",
+  "comprobacion": {
+    "importe_en_pesos": 45000
+  },
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i02_demo",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "exponente": 2
+    },
+    "mensaje_nino": "quiero el pase de temporada de Arena Demo, sale 45 mil"
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "resultado": "propuesta_lista",
+    "propuesta": {
+      "tipo": "compra",
+      "monto": {
+        "unidades_menores": 4500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "categoria": "juegos",
+      "recurrente": false,
+      "comercio": {
+        "nombre": "Arena Demo"
+      },
+      "contexto": {
+        "solicitud_nino": "quiero el pase de temporada de Arena Demo, sale 45 mil",
+        "resumen_para_padre": "Mateo pide comprar el pase de temporada de Arena Demo por $45.000."
+      }
+    },
+    "mensaje_nino": "Listo, armé tu pedido del pase de Arena Demo 🎮. Ahora se revisa con las reglas de tu cuenta. Apenas haya novedades, te aviso."
+  }
+}

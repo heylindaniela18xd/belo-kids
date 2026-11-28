@@ -1,0 +1,54 @@
+{
+  "id": "e10-horario-cachorro",
+  "tema": "bloqueo",
+  "resultado_final": "BLOQUEAR",
+  "etapa": "cachorro",
+  "destinatario": "nino",
+  "descripcion": "Bloqueo por horario configurado por el tutor.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Juego Demo"
+      }
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "horario_bloqueado",
+          "clase": "bloqueo_regla"
+        }
+      ],
+      "acciones": []
+    },
+    "textos": {
+      "monto": "5 hormiguitas",
+      "hora_reapertura": "mañana a las 8:00"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "mensaje": "Ahora toca descansar 🌙, las compras vuelven mañana a las 8:00. Tus hormiguitas siguen guardadas 🐜."
+  }
+}

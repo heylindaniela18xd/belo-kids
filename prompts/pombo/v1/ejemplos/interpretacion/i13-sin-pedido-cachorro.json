@@ -1,0 +1,27 @@
+{
+  "id": "i13-sin-pedido-cachorro",
+  "resultado": "sin_pedido",
+  "tema": "compra",
+  "etapa": "cachorro",
+  "descripcion": "Pregunta cómo va su pedido: se usa estado_ultimo_pedido y no se anticipa la respuesta.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i13_demo",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "exponente": 2
+    },
+    "mensaje_nino": "¿cómo va mi pedido?",
+    "estado_ultimo_pedido": "pendiente_aprobacion"
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "resultado": "sin_pedido",
+    "mensaje_nino": "Tu pedido ya está con mamá o papá 🪙, y todavía no se sabe qué dirán. ¡Ya te aviso!"
+  }
+}

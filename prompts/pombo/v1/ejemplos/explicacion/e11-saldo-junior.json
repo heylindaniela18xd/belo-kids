@@ -1,0 +1,59 @@
+{
+  "id": "e11-saldo-junior",
+  "tema": "bloqueo",
+  "resultado_final": "BLOQUEAR",
+  "etapa": "junior",
+  "destinatario": "nino",
+  "descripcion": "Saldo insuficiente: el ahorro de metas no se gasta.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 2500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Arena Demo"
+      }
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "saldo_insuficiente",
+          "clase": "bloqueo_regla"
+        }
+      ],
+      "acciones": []
+    },
+    "saldo": {
+      "estado_billetera": "activa",
+      "disponible": {
+        "unidades_menores": 1800000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "$25.000",
+      "saldo_disponible": "$18.000"
+    }
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "destinatario": "nino",
+    "mensaje": "El saldo disponible no alcanza para esta compra ($18.000 de $25.000) 🛑. Tu dinero sigue igual y tus ahorros de la meta no se tocan. Quizá convenga esperar a tu próxima mesada."
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "id": "i03-suscripcion-urbano",
+  "resultado": "propuesta_lista",
+  "tema": "compra",
+  "etapa": "urbano",
+  "descripcion": "Urbano pide una suscripción mensual. recurrente es siempre true.",
+  "comprobacion": {
+    "importe_en_pesos": 6000
+  },
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i03_demo",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Valentina",
+      "edad": 15
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "exponente": 2
+    },
+    "mensaje_nino": "me quiero suscribir a PassJuego Demo, $6.000 por mes"
+  },
+  "salida": {
+    "schema_version": "1.0.0",
+    "resultado": "propuesta_lista",
+    "propuesta": {
+      "tipo": "suscripcion",
+      "monto": {
+        "unidades_menores": 600000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "categoria": "juegos",
+      "recurrente": true,
+      "comercio": {
+        "nombre": "PassJuego Demo"
+      },
+      "contexto": {
+        "solicitud_nino": "me quiero suscribir a PassJuego Demo, $6.000 por mes",
+        "resumen_para_padre": "Valentina pide suscribirse a PassJuego Demo, débito mensual de $6.000."
+      }
+    },
+    "mensaje_nino": "Solicitud de suscripción armada 💡. Se va a evaluar con las reglas de tu cuenta, y las suscripciones nuevas suelen pasar por tu tutor."
+  }
+}
