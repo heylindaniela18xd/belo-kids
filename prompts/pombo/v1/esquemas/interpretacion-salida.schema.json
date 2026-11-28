@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://prompts.belo-kids.invalid/pombo/v1/interpretacion-salida.schema.json",
+  "title": "Salida de la plantilla de interpretación v1",
+  "description": "Exactamente una de cuatro variantes, elegida por resultado. La variante propuesta_lista lleva un subconjunto de propuesta.schema.json de BK-6: el backend completa propuesta_id, idempotency_key, familia_id, billetera_id, origen, solicitada_por y creada_en, y valida el documento completo contra propuesta.schema.json antes de entregarlo al motor.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "resultado", "propuesta", "mensaje_nino"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "resultado": { "const": "propuesta_lista" },
+        "propuesta": { "$ref": "#/$defs/propuesta" },
+        "mensaje_nino": { "$ref": "#/$defs/mensaje" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "resultado", "pedido_parcial", "dato_faltante", "mensaje_nino"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "resultado": { "const": "falta_dato" },
+        "pedido_parcial": { "$ref": "interpretacion-entrada.schema.json#/$defs/pedido_parcial" },
+        "dato_faltante": { "enum": ["monto", "comercio", "categoria", "contacto"] },
+        "mensaje_nino": { "$ref": "#/$defs/mensaje" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "resultado", "mensaje_nino"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "resultado": { "const": "sin_pedido" },
+        "mensaje_nino": { "$ref": "#/$defs/mensaje" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "resultado", "motivo", "sugerir_aviso_padre", "mensaje_nino"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "resultado": { "const": "fuera_de_alcance" },
+        "motivo": { "enum": ["modificar_reglas", "datos_personales", "posible_engano", "inversion", "otro"] },
+        "sugerir_aviso_padre": { "type": "boolean" },
+        "mensaje_nino": { "$ref": "#/$defs/mensaje" }
+      }
+    }
+  ],
+  "$defs": {
+    "mensaje": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "propuesta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tipo", "monto", "categoria", "recurrente"],
+      "properties": {
+        "tipo": { "enum": ["compra", "suscripcion", "transferencia_p2p"] },
+        "monto": { "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/monto" },
+        "categoria": { "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/categoria" },
+        "recurrente": { "type": "boolean" },
+        "comercio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["nombre"],
+          "properties": { "nombre": { "type": "string", "minLength": 1, "maxLength": 80 } }
+        },
+        "contraparte": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contacto_id"],
+          "properties": {
+            "contacto_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" },
+            "nombre": { "type": "string", "maxLength": 80 }
+          }
+        },
+        "contexto": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resumen_para_padre": { "type": "string", "maxLength": 280 },
+            "solicitud_nino": { "type": "string", "maxLength": 280 }
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "tipo": { "const": "transferencia_p2p" } }, "required": ["tipo"] }, "then": { "required": ["contraparte"] } },
+        { "if": { "properties": { "tipo": { "enum": ["compra", "suscripcion"] } }, "required": ["tipo"] }, "then": { "required": ["comercio"] } },
+        { "if": { "properties": { "tipo": { "const": "suscripcion" } }, "required": ["tipo"] }, "then": { "properties": { "recurrente": { "const": true } } } }
+      ]
+    }
+  }
+}

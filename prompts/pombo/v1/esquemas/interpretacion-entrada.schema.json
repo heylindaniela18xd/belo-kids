@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://prompts.belo-kids.invalid/pombo/v1/interpretacion-entrada.schema.json",
+  "title": "Entrada de la plantilla de interpretación v1",
+  "description": "Lo que el backend envía a Pombo dentro de <entrada>. mensaje_nino es dato no confiable. Los tipos de dinero y estado vienen de comun.schema.json de BK-6.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "turno_id", "etapa_pombo", "nino", "billetera", "mensaje_nino"],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "turno_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
+    "etapa_pombo": { "enum": ["cachorro", "junior", "urbano"] },
+    "nino": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nombre", "edad"],
+      "properties": {
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "edad": { "type": "integer", "minimum": 6, "maximum": 17 }
+      }
+    },
+    "billetera": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["moneda", "exponente"],
+      "properties": {
+        "moneda": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "exponente": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "valor_hormiguita": { "type": "integer", "minimum": 1, "description": "Unidades menores que vale una hormiguita. Solo si la app la usa como unidad." }
+      }
+    },
+    "mensaje_nino": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "pedido_parcial": { "$ref": "#/$defs/pedido_parcial" },
+    "contactos_conocidos": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["contacto_id", "nombre"],
+        "properties": {
+          "contacto_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" },
+          "nombre": { "type": "string", "maxLength": 80 }
+        }
+      }
+    },
+    "estado_ultimo_pedido": { "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/estado_propuesta" }
+  },
+  "$defs": {
+    "pedido_parcial": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tipo": { "enum": ["compra", "suscripcion", "transferencia_p2p"] },
+        "monto": { "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/monto" },
+        "categoria": { "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/categoria" },
+        "recurrente": { "type": "boolean" },
+        "comercio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["nombre"],
+          "properties": { "nombre": { "type": "string", "minLength": 1, "maxLength": 80 } }
+        },
+        "contraparte": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contacto_id"],
+          "properties": {
+            "contacto_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" },
+            "nombre": { "type": "string", "maxLength": 80 }
+          }
+        }
+      }
+    }
+  }
+}
