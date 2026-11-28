@@ -57,7 +57,7 @@
 
 - **Padre o madre (titular):** tiene cuenta Belo verificada (KYC). Es el dueño legal y fiscal del dinero.
 - **Hijo o hija (beneficiario):** usa la app Kids con un perfil limitado, sin KYC propio.
-- **Co-tutor (opcional):** el otro padre o un abuelo. Puede aprobar, pero no cambiar las reglas, a menos que el titular le dé ese permiso.
+- **Co-tutor (opcional):** el otro padre o un abuelo. Puede aprobar, pero no cambiar las reglas, a menos que el titular le dé ese permiso. Ve los movimientos y descarga los extractos mensuales, pero no el reporte fiscal anual, que es del titular.
 
 ---
 
@@ -65,14 +65,15 @@
 
 ### Para el padre (dentro de la app Belo)
 
-- Crear la billetera hija: nombre, edad, avatar, y elegir la plantilla de reglas por edad.
+- Crear la billetera hija: nombre, edad, avatar, y elegir la plantilla de reglas por edad. Antes, el padre pasa por la **pestaña de términos y condiciones de su país** (ver la sección 6.4); sin una aceptación guardada no se crea la billetera.
 - **Mesada automática:** transferencia recurrente (semanal o mensual) desde su cuenta.
 - **Panel de reglas:** límites, categorías, comercios, horarios y umbral de aprobación.
 - **Bandeja de aprobaciones:** aprobar o rechazar con una explicación de Pombo. Si nadie responde en X minutos, se rechaza por defecto.
 - **Alertas** de actividad sospechosa.
 - **Congelar la tarjeta o la billetera** con un toque (`card.manage`).
 - **Resumen semanal:** en qué gastó, cuánto ahorró y qué aprendió.
-- **Reporte fiscal anual:** consolidado de todo lo transferido a cada hijo (ver la sección 6).
+- **Movimientos y extractos de cada hijo:** lista de todo lo que pasó en la billetera (incluidos rechazos y bloqueos) y descarga de extractos en PDF o CSV, por mes, rango o año, de un hijo o de todos.
+- **Reporte fiscal anual:** consolidado de todo lo transferido a cada hijo, generado desde los movimientos guardados (ver la sección 6).
 
 ### Para el niño (app Kids)
 
@@ -157,7 +158,7 @@ Pombo marca la operación, la pone en pausa y avisa al padre cuando detecta:
 ### 6.2 Funcionalidades fiscales
 
 - **Etiquetado de movimientos:** cada transferencia padre → hijo queda como "mesada", "regalo" o "meta de ahorro". Sirve para el reporte y para justificar el origen de los fondos.
-- **Reporte anual consolidado** descargable (PDF o CSV): total transferido por hijo, rendimientos generados y saldo al cierre. Está pensado para la declaración del padre ante la autoridad de su país (ARCA en Argentina, Receita Federal en Brasil, SAT en México, DIAN en Colombia).
+- **Reporte anual consolidado** descargable (PDF o CSV), generado desde los movimientos guardados: total transferido por hijo, rendimientos generados y saldo al cierre. Está pensado para la declaración del padre ante la autoridad de su país (ARCA en Argentina, Receita Federal en Brasil, SAT en México, DIAN en Colombia).
 - **Tope de saldo por hijo** configurable por Belo según el país, para que la billetera no se use para mover grandes sumas.
 - **Regalos de terceros**, como un abuelo que manda plata: entran a la cuenta del padre y luego a la hija, quedan etiquetados con el remitente y, por encima de cierto monto, piden confirmación del padre.
 - **Al cumplir 18 años:** se ofrece migrar a una cuenta Belo propia con su KYC. El saldo se transfiere con un registro claro, por ejemplo como donación o traspaso según la ley del país.
@@ -171,7 +172,9 @@ Pombo marca la operación, la pone en pausa y avisa al padre cuando detecta:
 ### 6.4 Datos personales de menores
 
 - **Minimización:** solo se guardan el nombre o apodo, la edad (año de nacimiento) y el avatar.
-- **Consentimiento explícito** del padre, siguiendo las leyes de datos de cada país: Ley 25.326 (Argentina), LGPD (Brasil), LFPDPPP (México) y Ley 1581 (Colombia). Varias de ellas exigen protección reforzada para los datos de menores.
+- **Consentimiento explícito** del padre, siguiendo las leyes de datos de cada país: Ley 25.326 (Argentina), LGPD y ECA Digital (Brasil; Lei 15.211/2025, vigente desde el 17/03/2026), la nueva LFPDPPP de 2025 (México) y Ley 1581 (Colombia). Varias de ellas exigen protección reforzada para los datos de menores.
+- **Pestaña de términos y condiciones por país:** antes de crear la billetera hija, el padre declara ser su representante legal, acepta los términos del producto, da un consentimiento separado para los datos del menor (sin casillas premarcadas), lee el aviso fiscal y las reglas que no se pueden desactivar. Cada país agrega lo suyo (por ejemplo, en Brasil un consentimiento destacado en pantalla propia y en Colombia la constancia de que se escuchó al menor).
+- **Registro de la aceptación:** versión del texto, país, fecha y hora y dispositivo. Si el texto cambia, se pide aceptar de nuevo.
 - No hay publicidad, no se perfila al niño con fines comerciales y sus datos no se usan para entrenar modelos.
 - Las conversaciones con Pombo se resumen y se borran pasado un tiempo. El padre ve un resumen, no un chat espía, para mantener la confianza.
 
@@ -266,6 +269,7 @@ propuesta(id, billetera_id, tipo, monto, comercio, categoria, origen[nino|cobro|
 decision(id, propuesta_id, resultado[permitir|aprobar|bloquear], motivo, riesgo_score)
 aprobacion(id, propuesta_id, estado[pendiente|aprobada|rechazada|expirada], decidido_por, ts)
 movimiento(id, billetera_id, monto, tipo, etiqueta[mesada|regalo|compra|ahorro], ts)
+aceptacion_tyc(id, familia_id, usuario_id, pais, version, dispositivo, ts)
 auditoria(id, actor[pombo|motor|padre|sistema], accion, payload_json, explicacion, ts)
 ```
 
@@ -290,7 +294,7 @@ auditoria(id, actor[pombo|motor|padre|sistema], accion, payload_json, explicacio
 
 El reto pide ver al agente ejecutando al menos una operación completa, con sus reglas y su explicación.
 
-1. **Configuración (padre):** la mamá crea la billetera de "Santi, 11 años", elige la plantilla 10 a 13, sube el umbral a 30.000 y activa el ahorro del 20%.
+1. **Configuración (padre):** Santi, 11 años, ya tiene su billetera con historial de prueba: plantilla 10 a 13, umbral 30.000, ahorro del 20% y 20.000 disponibles. La mamá agrega en vivo a Valen, 8 años, y muestra la pestaña de términos y condiciones de cada país antes de crear su billetera.
 2. **Mesada:** llegan 50.000. Pombo separa 10.000 a la meta "bici" y explica: *"¡Guardé 10 hormiguitas para tu bici! Te faltan 6 semanas 🐜"*.
 3. **Compra permitida:** Santi compra un libro de 12.000. El motor responde PERMITIR, se ejecuta y Pombo lo explica a ambos.
 4. **Compra con aprobación:** Santi pide un pase de juego de 45.000.
@@ -300,7 +304,7 @@ El reto pide ver al agente ejecutando al menos una operación completa, con sus 
 5. **Sospechoso:** entran 5 cargos de 2.000 en 3 minutos de un comercio nuevo.
    - El detector pausa, congela la tarjeta (`card.manage`) y avisa.
    - Pombo le explica a Santi qué pasó y por qué.
-6. **Transparencia:** se muestra el registro de auditoría con cada decisión y su motivo, y el reporte fiscal anual del padre.
+6. **Transparencia:** se muestra el registro de auditoría con cada decisión y su motivo, se descarga el extracto de Santi (3.000 disponibles y 60.000 en la meta) y se genera el reporte fiscal anual desde los movimientos.
 
 ---
 
@@ -353,6 +357,7 @@ El reto pide ver al agente ejecutando al menos una operación completa, con sus 
 
 - ¿Belo permitirá sub-cuentas o usuarios autorizados en su MCP? Si no, ¿se modela como una tarjeta adicional del padre?
 - Edad mínima por país y requisitos específicos del regulador para cuentas de menores.
+- Validez de los textos de términos y condiciones de cada país; pendiente de revisión legal antes de usar la app con familias reales.
 - Cómo atribuir los rendimientos de la billetera hija en cada régimen fiscal.
 - Moderación del chat con Pombo: filtros de contenido y qué hacer si el niño cuenta algo preocupante (escalar al padre sin romper la confianza).
 - Costo del LLM por familia: usar un modelo pequeño para las explicaciones y uno grande solo para casos de riesgo.
