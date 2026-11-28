@@ -1,6 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig} from 'remotion';
 import {PomboMaestro} from './maestro';
+import {PomboPensando} from './pensando';
 
 export const mobileWidth = 1080;
 export const mobileHeight = 1920;
@@ -42,10 +43,10 @@ function position(frame) {
   return {x: centerX, y: hiddenY + (greetingY - hiddenY) * arrive, angle: 0};
 }
 
-export function PomboMovil({fondo = 'transparent', bucle = false}) {
+export function PomboMovil({fondo = 'transparent', bucle = false, pensando = false}) {
   const frame = useCurrentFrame();
   const {width, height} = useVideoConfig();
-  const {x, y, angle} = bucle ? {x: centerX, y: greetingY, angle: 0} : position(frame);
+  const {x, y, angle} = bucle || pensando ? {x: centerX, y: greetingY, angle: 0} : position(frame);
   let estado = 'reposo';
   let inicio = 0;
   if (bucle || frame >= greetingStart) {
@@ -69,7 +70,7 @@ export function PomboMovil({fondo = 'transparent', bucle = false}) {
         position: 'absolute', left: x, top: y, width: characterSize, height: characterSize,
         transform: `rotate(${angle}deg)`, transformOrigin: '50% 90%',
       }}>
-        <PomboMaestro estado={estado} inicio={inicio} sombra={false} />
+        {pensando ? <PomboPensando /> : <PomboMaestro estado={estado} inicio={inicio} sombra={false} />}
       </div>
     </div>
   </AbsoluteFill>;

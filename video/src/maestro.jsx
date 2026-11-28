@@ -109,21 +109,19 @@ const masterNodes = [
   'ojo_derecho', 'pupila_izquierda', 'pupila_derecha',
 ];
 
-export function PomboMaestro({estado = 'secuencia', fondo = 'transparent', inicio = 0, sombra = true}) {
+export function useSvgMaster(sourcePath, requiredNodes) {
   const [master, setMaster] = useState(null);
   const {delayRender, continueRender, cancelRender} = useDelayRender();
-  const frame = useCurrentFrame();
-  const {fps} = useVideoConfig();
   useEffect(() => {
     const pending = delayRender('Cargando SVG maestro de Pombo');
     const request = new AbortController();
-    fetch(staticFile(source), {signal: request.signal}).then((response) => {
+    fetch(staticFile(sourcePath), {signal: request.signal}).then((response) => {
       if (!response.ok) throw new Error(`No se pudo leer el maestro SVG (${response.status})`);
       return response.text();
     }).then((text) => {
       if (request.signal.aborted) return;
       const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
-      if (doc.documentElement.localName !== 'svg' || masterNodes.some((id) => !doc.querySelector(`#${id}`))) {
+      if (doc.documentElement.localName !== 'svg' || requiredNodes.some((id) => !doc.querySelector(`#${id}`))) {
         throw new Error('Al maestro SVG le faltan grupos o pivotes para la animación');
       }
       setMaster({element: doc.documentElement, pending});
@@ -134,11 +132,17 @@ export function PomboMaestro({estado = 'secuencia', fondo = 'transparent', inici
       request.abort();
       continueRender(pending);
     };
-  }, [delayRender, continueRender, cancelRender]);
+  }, [delayRender, continueRender, cancelRender, sourcePath, requiredNodes]);
   useLayoutEffect(() => {
     if (master) continueRender(master.pending);
   }, [master, continueRender]);
+  return master?.element ?? null;
+}
 
+export function PomboMaestro({estado = 'secuencia', fondo = 'transparent', inicio = 0, sombra = true}) {
+  const master = useSvgMaster(source, masterNodes);
+  const frame = useCurrentFrame();
+  const {fps} = useVideoConfig();
   const time = Math.max(frame - inicio, 0) / fps;
   const current = estado === 'secuencia' ? timeline(time) : {
     state: estado === 'saludo-continuo' ? 'saludo' : estado,
@@ -147,6 +151,6 @@ export function PomboMaestro({estado = 'secuencia', fondo = 'transparent', inici
   return <AbsoluteFill style={{backgroundColor: fondo, padding: sombra ? 42 : 0}}>
     {master && <div role="img" aria-label="Pombo adolescente"
       style={{width: '100%', height: '100%', lineHeight: 0}}
-      dangerouslySetInnerHTML={{__html: draw(master.element, poseAt(current.time, current.state, time), sombra)}} />}
+      dangerouslySetInnerHTML={{__html: draw(master, poseAt(current.time, current.state, time), sombra)}} />}
   </AbsoluteFill>;
 }

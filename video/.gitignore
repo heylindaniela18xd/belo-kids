@@ -6,4 +6,5 @@ node_modules/
 !/out/pombo-maestro-secuencia.webm
 !/out/pombo-movil-entrada.webm
 !/out/pombo-movil-bucle.webm
+!/out/pombo-movil-pensando.webm
 .remotion/

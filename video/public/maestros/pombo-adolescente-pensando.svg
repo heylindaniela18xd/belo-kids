@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1279 1169" width="1279" height="1169">
+  <title>Pombo adolescente pensando, vista de tres cuartos</title>
+  <defs>
+    <linearGradient id="pensando-violeta" x2=".7" y2="1">
+      <stop stop-color="#9900ef"/><stop offset="1" stop-color="#8000e9"/>
+    </linearGradient>
+    <linearGradient id="pensando-azul" x2="1" y2="1">
+      <stop stop-color="#172b50"/><stop offset="1" stop-color="#10203e"/>
+    </linearGradient>
+    <clipPath id="pensando-cerca"><ellipse cx="606" cy="353" rx="83" ry="86"/></clipPath>
+    <clipPath id="pensando-lejos"><ellipse cx="804" cy="342" rx="57" ry="73"/></clipPath>
+  </defs>
+  <g id="pensando-cola" data-pivot="552,871">
+    <g transform="translate(1260 0) scale(-1 1)">
+      <path fill="url(#pensando-azul)" d="M702 949 C608 918 617 838 727 785 C790 754 797 636 874 590 C969 534 1052 592 1064 699 C1083 837 976 965 839 975 Q751 983 702 949Z"/>
+      <path fill="url(#pensando-violeta)" d="M795 776 C843 717 861 675 918 653 C980 629 1052 658 1066 719 Q1067 752 1056 786 C1033 738 993 715 950 737 C893 766 870 827 819 849Z"/>
+    </g>
+  </g>
+  <g id="pensando-piernas">
+    <path fill="#7700cd" d="M655 841 Q711 819 762 852 L752 1033 Q719 1056 670 1034Z"/>
+    <path fill="url(#pensando-azul)" d="M681 1029 C705 1003 762 1006 787 1030 C808 1050 797 1074 767 1082 C737 1090 680 1089 664 1074 Q646 1055 681 1029Z"/>
+    <path fill="url(#pensando-violeta)" d="M489 836 Q550 801 628 850 L598 1039 Q567 1065 506 1025 Q480 923 489 836Z"/>
+    <path fill="url(#pensando-azul)" d="M479 1039 C512 1006 577 1009 611 1036 C638 1059 624 1087 589 1093 C554 1100 482 1097 462 1081 Q450 1061 479 1039Z"/>
+    <path d="M499 1052 Q490 1065 496 1081 M548 1051 Q539 1065 544 1082 M706 1046 Q699 1058 703 1069 M746 1045 Q741 1058 745 1071" fill="none" stroke="#0c1a32" stroke-width="10" stroke-linecap="round"/>
+  </g>
+  <g id="pensando-brazo-lejos" data-pivot="745,637">
+    <path fill="#7800d1" d="M744 599 Q778 605 795 648 Q815 702 826 779 Q803 809 766 798 Q753 738 719 661 C706 634 721 602 744 599Z"/>
+    <path fill="url(#pensando-azul)" d="M775 781 Q797 766 820 777 C840 789 851 831 835 847 Q815 866 789 850 Q766 832 775 781Z"/>
+  </g>
+  <g id="pensando-torso">
+    <path fill="url(#pensando-violeta)" d="M549 530 Q636 508 735 553 C782 587 804 705 782 827 Q768 893 663 912 Q592 923 525 890 C476 867 469 787 478 706 C485 623 507 563 549 530Z"/>
+    <path fill="url(#pensando-azul)" d="M549 530 Q636 508 735 553 Q762 576 774 615 C742 607 728 671 709 725 Q679 799 634 749 C597 714 567 635 500 620 Q516 568 549 530Z"/>
+    <path fill="#7400c9" d="M545 879 Q615 912 691 885 Q670 909 643 916 Q591 918 545 879Z"/>
+  </g>
+  <g id="pensando-cabeza">
+    <path fill="#8000d7" d="M780 218 C757 173 778 108 828 97 C882 82 925 114 931 173 C936 222 909 271 859 271 Q808 271 780 218Z"/>
+    <ellipse cx="862" cy="179" rx="44" ry="50" fill="url(#pensando-azul)" transform="rotate(12 862 179)"/>
+    <circle cx="471" cy="194" r="108" fill="url(#pensando-violeta)"/>
+    <circle cx="478" cy="193" r="54" fill="url(#pensando-azul)"/>
+    <path fill="url(#pensando-azul)" d="M412 365 C410 237 520 149 655 143 C773 137 869 196 896 287 C935 420 857 518 706 541 C561 563 416 493 412 365Z"/>
+    <path fill="url(#pensando-azul)" d="M506 188 Q532 167 548 155 C582 89 668 93 707 28 Q727 47 716 89 Q770 64 796 30 C826 60 810 121 770 157 Q811 171 825 209 L678 317Z"/>
+    <path fill="url(#pensando-violeta)" d="M714 320 C687 245 638 209 581 210 C494 211 419 281 418 367 C418 473 521 550 650 548 C752 550 838 518 881 446 C919 381 904 312 865 261 C825 210 762 205 733 252 Q716 278 714 320Z"/>
+    <path fill="url(#pensando-violeta)" d="M661 400 Q712 402 748 447 Q787 408 833 396 C819 426 818 456 837 486 Q857 512 870 527 Q885 545 871 563 Q854 581 828 569 C788 554 754 518 729 485 Q695 441 661 400Z"/>
+    <path fill="#7100bd" d="M697 421 Q732 444 755 466 Q784 520 842 553 L828 569 C788 554 754 518 729 485 Q707 454 685 427Z"/>
+    <g id="pensando-ojos">
+      <ellipse cx="606" cy="353" rx="83" ry="86" fill="#fff"/>
+      <g clip-path="url(#pensando-cerca)">
+        <g id="pensando-pupila-cerca">
+          <ellipse cx="636" cy="330" rx="48" ry="55" fill="url(#pensando-azul)"/>
+          <circle cx="654" cy="309" r="16" fill="#fff"/>
+        </g>
+      </g>
+      <ellipse cx="804" cy="342" rx="57" ry="73" fill="#fff"/>
+      <g clip-path="url(#pensando-lejos)">
+        <g id="pensando-pupila-lejos">
+          <ellipse cx="827" cy="323" rx="37" ry="46" fill="url(#pensando-azul)"/>
+          <circle cx="839" cy="304" r="13" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+    <g id="pensando-parpados" display="none" fill="none" stroke="#10203e" stroke-width="15" stroke-linecap="round">
+      <path d="M551 354 Q606 400 663 349"/>
+      <path d="M766 344 Q803 374 842 338"/>
+    </g>
+    <g id="pensando-cejas" fill="none" stroke="#00dfd1" stroke-width="26" stroke-linecap="round">
+      <path d="M539 261 Q580 223 633 237"/>
+      <path d="M762 246 Q800 221 833 239"/>
+    </g>
+    <path d="M804 542 Q820 553 831 544" fill="none" stroke="#470985" stroke-width="8" stroke-linecap="round"/>
+    <g id="pensando-nariz">
+      <ellipse cx="860" cy="543" rx="31" ry="26" transform="rotate(19 860 543)" fill="#470985"/>
+      <ellipse cx="869" cy="541" rx="13" ry="10" transform="rotate(15 869 541)" fill="#00e2d2"/>
+    </g>
+  </g>
+  <g id="pensando-brazo-cerca" data-pivot="522,646">
+    <path fill="url(#pensando-violeta)" d="M507 620 C539 597 562 611 577 648 C598 689 634 713 674 709 Q712 698 750 598 L795 619 C774 693 735 759 692 788 C621 814 542 776 496 707 C476 677 475 643 507 620Z"/>
+    <path fill="#7500cb" d="M500 693 Q550 766 617 779 Q552 757 510 698Z"/>
+    <g id="pensando-pata" data-pivot="774,617">
+      <g transform="translate(-18 -21)">
+        <path fill="url(#pensando-azul)" d="M768 621 C768 600 780 585 799 577 C815 567 830 565 843 570 C855 572 861 583 856 594 C867 599 870 609 864 620 Q858 633 844 637 C841 654 827 671 810 672 C791 671 772 646 768 621Z"/>
+        <path d="M800 603 Q826 594 851 597 M808 620 Q830 611 851 614" fill="none" stroke="#0c1a32" stroke-width="9" stroke-linecap="round"/>
+      </g>
+    </g>
+  </g>
+</svg>

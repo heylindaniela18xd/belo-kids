@@ -11,6 +11,14 @@ npm run render -- Pombo-Movil-Entrada out/pombo-movil-entrada.webm --codec=vp8 -
 npm run render -- Pombo-Movil-Bucle out/pombo-movil-bucle.webm --codec=vp8 --pixel-format=yuva420p --image-format=png
 ```
 
+`Pombo-Movil-Pensando` usa un [SVG en tres cuartos](public/maestros/pombo-adolescente-pensando.svg) con la pata junto al hocico y la mirada hacia arriba a la derecha. El clip de cuatro segundos conserva la posición de Pombo en el saludo final y repite la mirada, los parpadeos y un leve balanceo.
+
+[Ver el bucle de Pombo pensando](out/pombo-movil-pensando.webm).
+
+```powershell
+npm run render -- Pombo-Movil-Pensando out/pombo-movil-pensando.webm --codec=vp8 --pixel-format=yuva420p --image-format=png
+```
+
 ## Maestro SVG de Pombo adolescente
 
 En Remotion Studio, abre la carpeta `Pombo-vectorial`. `Pombo-Maestro-Secuencia` reúne el saludo, la escucha, la respuesta y el reposo en ocho segundos. Cada estado también tiene una composición propia. Las cinco composiciones usan el [mismo SVG maestro](public/maestros/pombo-adolescente-maestro.svg).
