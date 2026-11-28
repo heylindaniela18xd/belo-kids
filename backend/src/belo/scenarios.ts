@@ -58,6 +58,20 @@ export const MOCK_BELO_ASSUMPTIONS: ReadonlyArray<BeloAdapterAssumption> = Objec
       "La transferencia directa del titular desde su cuenta Belo no nace de una propuesta infantil, no usa solicitud_ejecucion ni modifica la billetera del niño; registra su propia auditoría y rechaza confirmar si la cotización cambia o vence.",
     referencia: "docs/arquitectura/04-contratos.md §4 / docs/decisiones/0001-stack-backend.md §8",
   },
+  {
+    id: "BK-7-TARJETA",
+    estado: "abierto_con_default",
+    supuesto:
+      "Con la tarjeta simulada congelada, el adaptador rechaza cotizar y confirmar pagar_comercio con cuenta_bloqueada_proveedor, sin persistir el rechazo (tras descongelar se reintenta con la misma clave). La transferencia no usa tarjeta y no se ve afectada. La billetera congelada sigue siendo guarda del orquestador.",
+    referencia: "docs/arquitectura/04-contratos.md §4 (gestionar_tarjeta, solo simulador)",
+  },
+  {
+    id: "BK-7-PENDIENTE",
+    estado: "abierto_con_default",
+    supuesto:
+      "Un pendiente_proveedor se resuelve de forma persistente: resolverPendienteSimulado lo lleva a confirmado o rechazado (aprobacion_proveedor_rechazada), y consultar_operacion lo marca rechazado por aprobacion_proveedor_vencida cuando vence su expira_en.",
+    referencia: "docs/decisiones/0001-stack-backend.md §8",
+  },
 ]);
 
 export type MockExecutionScenario =

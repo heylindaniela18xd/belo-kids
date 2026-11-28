@@ -24,6 +24,7 @@ import {
 } from "./scenarios.ts";
 
 const QUOTE_TTL_MS = 5 * 60 * 1000;
+const PROVIDER_REFERENCE_SEQUENCE_START = 100;
 const PENDING_APPROVAL_TTL_MS = 15 * 60 * 1000;
 
 export const MOCK_BELO_SQLITE_DDL = `
@@ -36,6 +37,7 @@ CREATE TABLE IF NOT EXISTS ejecuciones_belo (
   referencia_externa TEXT,
   referencia_proveedor TEXT,
   estado_resultado TEXT NOT NULL,
+  motivo_rechazo_final TEXT,
   request_hash TEXT NOT NULL,
   solicitud_json TEXT NOT NULL,
   respuesta_json TEXT NOT NULL,
@@ -49,6 +51,10 @@ CREATE INDEX IF NOT EXISTS idx_ejecuciones_belo_ref_prov
 
 CREATE INDEX IF NOT EXISTS idx_ejecuciones_belo_ref_ext
   ON ejecuciones_belo(referencia_externa);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ejecuciones_belo_cotizacion_ref
+  ON ejecuciones_belo(referencia_proveedor)
+  WHERE fase = 'cotizar' AND referencia_proveedor IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS tarjetas_simuladas_belo (
   billetera_id TEXT PRIMARY KEY,
@@ -255,7 +261,6 @@ export class MockBeloAdapter implements BeloAdapter {
   private readonly contracts: ContractRegistry;
   private readonly clock: () => Date;
   public readonly scenarios: MockBeloScenarioRegistry;
-  private sequenceCounter = 100;
 
   constructor(options: MockBeloAdapterOptions) {
     this.db = options.db;
@@ -328,9 +333,80 @@ export class MockBeloAdapter implements BeloAdapter {
     this.scenarios.setCardScenario(targetKey, scenario);
   }
 
+  /**
+   * Genera la siguiente referencia `sim_tx_NNNNNN` a partir de las ya persistidas en SQLite, de modo que
+   * recrear el adaptador sobre la misma base nunca reutiliza una referencia anterior.
+   */
   private nextProviderReference(): string {
-    this.sequenceCounter += 1;
-    return `sim_tx_${String(this.sequenceCounter).padStart(6, "0")}`;
+    const row = this.db
+      .prepare(
+        `SELECT MAX(CAST(SUBSTR(referencia_proveedor, 8) AS INTEGER)) AS max_seq
+         FROM ejecuciones_belo
+         WHERE referencia_proveedor GLOB 'sim_tx_[0-9]*'`
+      )
+      .get() as { max_seq: number | null } | undefined;
+    const next = Math.max(PROVIDER_REFERENCE_SEQUENCE_START, row?.max_seq ?? 0) + 1;
+    return `sim_tx_${String(next).padStart(6, "0")}`;
+  }
+
+  private isCardFrozen(billeteraId: string): boolean {
+    const card = this.db
+      .prepare("SELECT estado_tarjeta FROM tarjetas_simuladas_belo WHERE billetera_id = ?")
+      .get(billeteraId) as { estado_tarjeta: string } | undefined;
+    return card?.estado_tarjeta === "congelada";
+  }
+
+  private buildRejection(
+    solicitud: SolicitudEjecucion,
+    motivo: MotivoRechazoProveedor,
+    nowIso: string
+  ): ResultadoEjecucion {
+    const out: ResultadoEjecucion = {
+      schema_version: "1.1.0",
+      tipo_mensaje: "resultado_ejecucion",
+      clave_idempotencia: solicitud.clave_idempotencia,
+      propuesta_id: solicitud.propuesta_id,
+      resultado: "rechazado",
+      referencia_proveedor: solicitud.referencia_proveedor ?? null,
+      motivo_rechazo: motivo,
+      causa_incertidumbre: null,
+      reintentable: false,
+      recibido_en: nowIso,
+    };
+    this.contracts.assertValid("ejecucion", out);
+    return out;
+  }
+
+  /**
+   * Simula que el titular aprueba o rechaza en la app de Belo una operación `pendiente_proveedor`.
+   * El desenlace se persiste en SQLite, así que sobrevive a recrear el adaptador.
+   */
+  public resolverPendienteSimulado(
+    referenciaProveedor: string,
+    desenlace: "confirmado" | "rechazado"
+  ): void {
+    const nowIso = this.clock().toISOString();
+    withImmediateTransaction(this.db, () => {
+      const res = this.db
+        .prepare(
+          `UPDATE ejecuciones_belo
+           SET estado_resultado = ?, motivo_rechazo_final = ?, actualizada_en = ?
+           WHERE fase = 'confirmar'
+             AND referencia_proveedor = ?
+             AND estado_resultado IN ('pendiente_proveedor', 'pendiente_tras_incierto')`
+        )
+        .run(
+          desenlace,
+          desenlace === "rechazado" ? "aprobacion_proveedor_rechazada" : null,
+          nowIso,
+          referenciaProveedor
+        );
+      if (res.changes !== 1) {
+        throw new Error(
+          `No hay una operación pendiente del proveedor con referencia '${referenciaProveedor}'.`
+        );
+      }
+    });
   }
 
   public async ejecutar(
@@ -388,6 +464,12 @@ export class MockBeloAdapter implements BeloAdapter {
     requestHash: string,
     nowIso: string
   ): CotizacionEjecucion | ResultadoEjecucion {
+    // Con la tarjeta congelada no se cotizan ni confirman pagos a comercio (la transferencia no usa
+    // tarjeta). No se persiste: tras descongelar, la misma clave puede volver a cotizar.
+    if (solicitud.operacion === "pagar_comercio" && this.isCardFrozen(solicitud.billetera_id)) {
+      return this.buildRejection(solicitud, "cuenta_bloqueada_proveedor", nowIso);
+    }
+
     const scenario = this.scenarios.getExecutionScenario([
       `${solicitud.clave_idempotencia}:cotizar`,
       `${solicitud.propuesta_id}:cotizar`,
@@ -439,7 +521,7 @@ export class MockBeloAdapter implements BeloAdapter {
         moneda: solicitud.monto.moneda,
       },
       debits: [montoCotizado],
-      expira_en: addMsToIso(solicitud.solicitada_en, QUOTE_TTL_MS),
+      expira_en: addMsToIso(nowIso, QUOTE_TTL_MS),
       recibido_en: nowIso,
     };
 
@@ -469,41 +551,72 @@ export class MockBeloAdapter implements BeloAdapter {
   ): ResultadoEjecucion {
     const refProveedor = solicitud.referencia_proveedor ?? null;
 
+    // Los rechazos por datos del llamador (sin cotización, términos distintos, cotización ya usada,
+    // tarjeta congelada) no se persisten: un reintento correcto con la misma clave sigue siendo posible.
+    if (!refProveedor) {
+      return this.buildRejection(solicitud, "operacion_invalida", nowIso);
+    }
+
     const quoteRow = this.db
       .prepare(
-        `SELECT respuesta_json
+        `SELECT clave_idempotencia, operacion, estado_resultado, solicitud_json, respuesta_json
          FROM ejecuciones_belo
-         WHERE fase = 'cotizar'
-           AND (referencia_proveedor = ? OR (clave_idempotencia = ? AND operacion = ?))
-         ORDER BY creada_en DESC
-         LIMIT 1`
+         WHERE fase = 'cotizar' AND referencia_proveedor = ?`
       )
-      .get(refProveedor, solicitud.clave_idempotencia, solicitud.operacion) as
-      | { respuesta_json: string }
+      .get(refProveedor) as
+      | {
+          clave_idempotencia: string;
+          operacion: string;
+          estado_resultado: string;
+          solicitud_json: string;
+          respuesta_json: string;
+        }
       | undefined;
 
-    const explicitScenario = this.scenarios.getExecutionScenario([
-      `${solicitud.clave_idempotencia}:confirmar`,
-      solicitud.clave_idempotencia,
-      solicitud.propuesta_id,
-      refProveedor,
-      solicitud.billetera_id,
-    ]);
+    if (!quoteRow || quoteRow.estado_resultado !== "cotizado") {
+      return this.buildRejection(solicitud, "operacion_invalida", nowIso);
+    }
 
-    if (!quoteRow && !explicitScenario) {
-      const invalidWithoutQuote: ResultadoEjecucion = {
-        schema_version: "1.1.0",
-        tipo_mensaje: "resultado_ejecucion",
-        clave_idempotencia: solicitud.clave_idempotencia,
-        propuesta_id: solicitud.propuesta_id,
-        resultado: "rechazado",
-        referencia_proveedor: refProveedor,
-        motivo_rechazo: "operacion_invalida",
-        causa_incertidumbre: null,
-        reintentable: false,
-        recibido_en: nowIso,
-      };
-      this.contracts.assertValid("ejecucion", invalidWithoutQuote);
+    const quote = JSON.parse(quoteRow.respuesta_json) as CotizacionEjecucion;
+    const quoteRequest = JSON.parse(quoteRow.solicitud_json) as SolicitudEjecucion;
+
+    // El confirm queda atado a una única cotización y a sus términos exactos (OQ-17).
+    const sameTerms =
+      quoteRow.clave_idempotencia === solicitud.clave_idempotencia &&
+      quoteRow.operacion === solicitud.operacion &&
+      quoteRequest.propuesta_id === solicitud.propuesta_id &&
+      quoteRequest.billetera_id === solicitud.billetera_id &&
+      quoteRequest.referencia_externa === solicitud.referencia_externa &&
+      canonicalJson(quoteRequest.comercio ?? null) === canonicalJson(solicitud.comercio ?? null) &&
+      canonicalJson(quoteRequest.contraparte ?? null) ===
+        canonicalJson(solicitud.contraparte ?? null) &&
+      verifyQuoteMatchesExpectedAmount(quoteRequest.monto, solicitud.monto).matches &&
+      verifyQuoteMatchesExpectedAmount(solicitud.monto, quote.monto).matches;
+
+    if (!sameTerms) {
+      return this.buildRejection(solicitud, "operacion_invalida", nowIso);
+    }
+
+    const quoteAlreadyConfirmed = this.db
+      .prepare(
+        `SELECT 1 AS usada
+         FROM ejecuciones_belo
+         WHERE fase = 'confirmar' AND referencia_proveedor = ?
+         LIMIT 1`
+      )
+      .get(refProveedor) as { usada: number } | undefined;
+    if (quoteAlreadyConfirmed) {
+      return this.buildRejection(solicitud, "operacion_invalida", nowIso);
+    }
+
+    if (solicitud.operacion === "pagar_comercio" && this.isCardFrozen(solicitud.billetera_id)) {
+      return this.buildRejection(solicitud, "cuenta_bloqueada_proveedor", nowIso);
+    }
+
+    // El vencimiento se mide siempre con el reloj del adaptador, nunca con la hora que envía el
+    // llamador, y ningún escenario lo desactiva.
+    if (Date.parse(quote.expira_en) <= Date.parse(nowIso)) {
+      const expiredResult = this.buildRejection(solicitud, "aprobacion_proveedor_vencida", nowIso);
       this.persistExecutionRecordInTx({
         claveIdempotencia: solicitud.clave_idempotencia,
         operacion: solicitud.operacion,
@@ -515,106 +628,46 @@ export class MockBeloAdapter implements BeloAdapter {
         estadoResultado: "rechazado",
         requestHash,
         solicitud,
-        respuesta: invalidWithoutQuote,
+        respuesta: expiredResult,
         nowIso,
       });
-      return invalidWithoutQuote;
+      return expiredResult;
     }
 
-    if (quoteRow) {
-      const parsedQuote = JSON.parse(quoteRow.respuesta_json) as CotizacionEjecucion;
-      if (parsedQuote.tipo_mensaje === "cotizacion") {
-        const amountCheck = verifyQuoteMatchesExpectedAmount(
-          solicitud.monto,
-          parsedQuote.monto
-        );
-
-        if (parsedQuote.referencia_proveedor !== refProveedor || !amountCheck.matches) {
-          const mismatchResult: ResultadoEjecucion = {
-            schema_version: "1.1.0",
-            tipo_mensaje: "resultado_ejecucion",
-            clave_idempotencia: solicitud.clave_idempotencia,
-            propuesta_id: solicitud.propuesta_id,
-            resultado: "rechazado",
-            referencia_proveedor: refProveedor,
-            motivo_rechazo: "operacion_invalida",
-            causa_incertidumbre: null,
-            reintentable: false,
-            recibido_en: nowIso,
-          };
-          this.contracts.assertValid("ejecucion", mismatchResult);
-          return mismatchResult;
-        }
-
-        if (
-          Date.parse(parsedQuote.expira_en) <= Date.parse(solicitud.solicitada_en) &&
-          !explicitScenario
-        ) {
-          const expiredResult: ResultadoEjecucion = {
-            schema_version: "1.1.0",
-            tipo_mensaje: "resultado_ejecucion",
-            clave_idempotencia: solicitud.clave_idempotencia,
-            propuesta_id: solicitud.propuesta_id,
-            resultado: "rechazado",
-            referencia_proveedor: refProveedor,
-            motivo_rechazo: "aprobacion_proveedor_vencida",
-            causa_incertidumbre: null,
-            reintentable: false,
-            recibido_en: nowIso,
-          };
-          this.contracts.assertValid("ejecucion", expiredResult);
-          this.persistExecutionRecordInTx({
-            claveIdempotencia: solicitud.clave_idempotencia,
-            operacion: solicitud.operacion,
-            fase: "confirmar",
-            propuestaId: solicitud.propuesta_id,
-            billeteraId: solicitud.billetera_id,
-            referenciaExterna: solicitud.referencia_externa,
-            referenciaProveedor: refProveedor,
-            estadoResultado: "rechazado",
-            requestHash,
-            solicitud,
-            respuesta: expiredResult,
-            nowIso,
-          });
-          return expiredResult;
-        }
-      }
-    }
+    const explicitScenario = this.scenarios.getExecutionScenario([
+      `${solicitud.clave_idempotencia}:confirmar`,
+      solicitud.clave_idempotencia,
+      solicitud.propuesta_id,
+      refProveedor,
+      solicitud.billetera_id,
+    ]);
 
     const activeScenario: MockExecutionScenario = explicitScenario ?? {
       outcome: "confirmado",
-      referencia_proveedor: refProveedor ?? this.nextProviderReference(),
+      referencia_proveedor: refProveedor,
     };
 
     const resultado = this.buildResultadoFromScenario(
       solicitud,
       activeScenario,
       refProveedor,
-      nowIso
+      nowIso,
+      quote.comision
     );
 
     let storedOutcome: string = resultado.resultado;
-    if (
-      activeScenario.outcome === "incierto" &&
-      activeScenario.final_lookup_hallazgo === "encontrada_confirmada"
-    ) {
-      storedOutcome = "confirmado_tras_incierto";
-    } else if (
-      activeScenario.outcome === "incierto" &&
-      activeScenario.final_lookup_hallazgo === "encontrada_rechazada"
-    ) {
-      storedOutcome = "rechazado_tras_incierto";
-    } else if (
-      activeScenario.outcome === "incierto" &&
-      activeScenario.final_lookup_hallazgo === "encontrada_pendiente"
-    ) {
-      storedOutcome = "pendiente_tras_incierto";
-    } else if (
-      activeScenario.outcome === "incierto" &&
-      activeScenario.final_lookup_hallazgo === "no_encontrada"
-    ) {
-      storedOutcome = "no_encontrada_tras_incierto";
+    let motivoFinal: MotivoRechazoProveedor | null = null;
+    if (activeScenario.outcome === "incierto") {
+      if (activeScenario.final_lookup_hallazgo === "encontrada_confirmada") {
+        storedOutcome = "confirmado_tras_incierto";
+      } else if (activeScenario.final_lookup_hallazgo === "encontrada_rechazada") {
+        storedOutcome = "rechazado_tras_incierto";
+        motivoFinal = activeScenario.final_motivo_rechazo ?? "operacion_invalida";
+      } else if (activeScenario.final_lookup_hallazgo === "encontrada_pendiente") {
+        storedOutcome = "pendiente_tras_incierto";
+      } else if (activeScenario.final_lookup_hallazgo === "no_encontrada") {
+        storedOutcome = "no_encontrada_tras_incierto";
+      }
     }
 
     this.persistExecutionRecordInTx({
@@ -626,6 +679,7 @@ export class MockBeloAdapter implements BeloAdapter {
       referenciaExterna: solicitud.referencia_externa,
       referenciaProveedor: resultado.referencia_proveedor,
       estadoResultado: storedOutcome,
+      motivoRechazoFinal: motivoFinal,
       requestHash,
       solicitud,
       respuesta: resultado,
@@ -639,11 +693,13 @@ export class MockBeloAdapter implements BeloAdapter {
     solicitud: SolicitudEjecucion,
     scenario: MockExecutionScenario,
     fallbackRefProveedor: string | null,
-    nowIso: string
+    nowIso: string,
+    comisionCotizada: Monto | null = null
   ): ResultadoEjecucion {
     if (scenario.outcome === "confirmado") {
       const ref = scenario.referencia_proveedor ?? fallbackRefProveedor ?? this.nextProviderReference();
-      const comision: Monto = {
+      // OQ-17: el confirm conserva la comisión cotizada; no la recalcula ni la deja en cero.
+      const comision: Monto = comisionCotizada ?? {
         unidades_menores: scenario.comision_unidades_menores ?? 0,
         exponente: solicitud.monto.exponente,
         moneda: solicitud.monto.moneda,
@@ -735,6 +791,7 @@ export class MockBeloAdapter implements BeloAdapter {
     referenciaExterna: string;
     referenciaProveedor: string | null;
     estadoResultado: string;
+    motivoRechazoFinal?: MotivoRechazoProveedor | null;
     requestHash: string;
     solicitud: unknown;
     respuesta: unknown;
@@ -751,12 +808,13 @@ export class MockBeloAdapter implements BeloAdapter {
           referencia_externa,
           referencia_proveedor,
           estado_resultado,
+          motivo_rechazo_final,
           request_hash,
           solicitud_json,
           respuesta_json,
           creada_en,
           actualizada_en
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         params.claveIdempotencia,
@@ -767,6 +825,7 @@ export class MockBeloAdapter implements BeloAdapter {
         params.referenciaExterna,
         params.referenciaProveedor,
         params.estadoResultado,
+        params.motivoRechazoFinal ?? null,
         params.requestHash,
         JSON.stringify(params.solicitud),
         JSON.stringify(params.respuesta),
@@ -785,26 +844,24 @@ export class MockBeloAdapter implements BeloAdapter {
       consulta.billetera_id,
     ]);
 
+    // Si llega referencia_proveedor se busca solo por ella: nunca se responde con otra operación que
+    // comparta referencia_externa. Sin referencia del proveedor, se busca por referencia_externa.
+    const providerRef = consulta.referencia_proveedor ?? null;
     const row = this.db
       .prepare(
-        `SELECT estado_resultado, referencia_proveedor, solicitud_json, respuesta_json
+        `SELECT rowid AS fila, estado_resultado, motivo_rechazo_final, referencia_proveedor,
+                solicitud_json, respuesta_json
          FROM ejecuciones_belo
          WHERE billetera_id = ?
-           AND (
-             (? IS NOT NULL AND referencia_proveedor = ?)
-             OR referencia_externa = ?
-           )
+           AND ${providerRef !== null ? "referencia_proveedor = ?" : "referencia_externa = ?"}
          ORDER BY CASE WHEN fase = 'confirmar' THEN 0 ELSE 1 END, creada_en DESC
          LIMIT 1`
       )
-      .get(
-        consulta.billetera_id,
-        consulta.referencia_proveedor ?? null,
-        consulta.referencia_proveedor ?? null,
-        consulta.referencia_externa
-      ) as
+      .get(consulta.billetera_id, providerRef ?? consulta.referencia_externa) as
       | {
+          fila: number;
           estado_resultado: string;
+          motivo_rechazo_final: string | null;
           referencia_proveedor: string | null;
           solicitud_json: string;
           respuesta_json: string;
@@ -877,9 +934,10 @@ export class MockBeloAdapter implements BeloAdapter {
       row.estado_resultado === "rechazado_tras_incierto"
     ) {
       const motivoRechazo =
-        respuestaOriginal?.tipo_mensaje === "resultado_ejecucion"
+        (row.motivo_rechazo_final as MotivoRechazoProveedor | null) ??
+        (respuestaOriginal?.tipo_mensaje === "resultado_ejecucion"
           ? (respuestaOriginal.motivo_rechazo ?? "operacion_invalida")
-          : "operacion_invalida";
+          : "operacion_invalida");
       const foundRejected: RespuestaConsulta = {
         schema_version: "1.1.0",
         tipo_mensaje: "respuesta_consulta",
@@ -902,6 +960,35 @@ export class MockBeloAdapter implements BeloAdapter {
         respuestaOriginal?.tipo_mensaje === "resultado_ejecucion"
           ? (respuestaOriginal.expira_en ?? null)
           : null;
+
+      // Un pendiente cuyo plazo venció pasa de forma persistente a rechazado por vencimiento.
+      if (expiraEn !== null && Date.parse(expiraEn) <= Date.parse(nowIso)) {
+        withImmediateTransaction(this.db, () => {
+          this.db
+            .prepare(
+              `UPDATE ejecuciones_belo
+               SET estado_resultado = 'rechazado',
+                   motivo_rechazo_final = 'aprobacion_proveedor_vencida',
+                   actualizada_en = ?
+               WHERE rowid = ?
+                 AND estado_resultado IN ('pendiente_proveedor', 'pendiente_tras_incierto')`
+            )
+            .run(nowIso, row.fila);
+        });
+        const expiredPending: RespuestaConsulta = {
+          schema_version: "1.1.0",
+          tipo_mensaje: "respuesta_consulta",
+          referencia_externa: consulta.referencia_externa,
+          hallazgo: "encontrada_rechazada",
+          motivo_rechazo: "aprobacion_proveedor_vencida",
+          referencia_proveedor: row.referencia_proveedor,
+          monto: solicitudOriginal?.monto ?? null,
+          consultado_en: nowIso,
+        };
+        this.contracts.assertValid("ejecucion", expiredPending);
+        return expiredPending;
+      }
+
       const foundPending: RespuestaConsulta = {
         schema_version: "1.1.0",
         tipo_mensaje: "respuesta_consulta",
