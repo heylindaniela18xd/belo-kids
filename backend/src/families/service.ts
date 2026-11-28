@@ -5,7 +5,8 @@ import type { ErrorObject, Options as AjvOptions, ValidateFunction } from "ajv";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
 import { AuditChainService } from "../audit/service.ts";
-import type { ContractRegistry } from "../contracts/registry.ts";
+import { resolveRepoRootFromModuleDir } from "../config/env.ts";
+import { sha256Hex, type ContractRegistry } from "../contracts/registry.ts";
 import type { PlantillaEdad, Politica, ReglaPolitica } from "../contracts/types.ts";
 import { withImmediateTransaction } from "../db/sqlite.ts";
 import {
@@ -17,6 +18,38 @@ import {
   type PermisoCotutor,
 } from "./authorization.ts";
 import { buildTemplatePolicy } from "./policy-templates.ts";
+
+/** Documento legal de TyC vigente que el servidor reconoce para un país y versión. */
+export interface DocumentoTyc {
+  pais: PaisTyc;
+  version_documento: string;
+  hash_documento_sha256: string;
+}
+
+const TYC_TEXTOS_PATH = ["docs", "tyc", "02-textos-borrador-por-pais.md"] as const;
+
+/**
+ * Calcula el catálogo de documentos `v1.0.0-{PAIS}`: el hash es el SHA-256 de la sección de cada país en
+ * `docs/tyc/02-textos-borrador-por-pais.md` (desde su encabezado `## N. Recorrido Completo: ... (`XX`)`
+ * hasta el siguiente encabezado de nivel 2).
+ */
+export function buildTycCatalogFromDocs(repoRoot: string): DocumentoTyc[] {
+  const texto = readFileSync(path.resolve(repoRoot, ...TYC_TEXTOS_PATH), "utf8").replace(/\r\n/g, "\n");
+  const secciones = texto.split(/^(?=## )/m);
+  const catalogo: DocumentoTyc[] = [];
+  for (const pais of ["AR", "BR", "MX", "CO"] as const) {
+    const seccion = secciones.find((s) => s.startsWith("## ") && s.split("\n")[0].includes(`(\`${pais}\`)`));
+    if (!seccion) {
+      throw new Error(`No se encontró la sección de TyC para ${pais} en ${TYC_TEXTOS_PATH.join("/")}.`);
+    }
+    catalogo.push({
+      pais,
+      version_documento: `v1.0.0-${pais}`,
+      hash_documento_sha256: sha256Hex(seccion.trimEnd()),
+    });
+  }
+  return catalogo;
+}
 
 interface Ajv2020Instance {
   compile(schema: object): ValidateFunction;
@@ -104,7 +137,9 @@ CREATE TABLE IF NOT EXISTS borradores_politica_pombo (
   instruccion_natural TEXT NOT NULL,
   reglas_propuestas_json TEXT NOT NULL,
   creado_en TEXT NOT NULL,
-  confirmado INTEGER NOT NULL DEFAULT 0 CHECK (confirmado IN (0, 1))
+  confirmado INTEGER NOT NULL DEFAULT 0 CHECK (confirmado IN (0, 1)),
+  politica_version_base INTEGER NOT NULL,
+  politica_version_resultante INTEGER
 );
 `;
 
@@ -160,23 +195,60 @@ export class FamiliesService {
   private readonly contracts: ContractRegistry;
   private readonly audit: AuditChainService;
   private readonly validateTycSchema: ValidateFunction;
+  private readonly tycCatalog: ReadonlyMap<string, DocumentoTyc>;
 
   constructor(options: {
     db: DatabaseSync;
     contracts: ContractRegistry;
     repoRoot?: string;
+    /** Versiones adicionales de TyC publicadas (p. ej. una v1.1.0) además de las de `docs/tyc`. */
+    documentosTycAdicionales?: ReadonlyArray<DocumentoTyc>;
   }) {
     this.db = options.db;
     this.contracts = options.contracts;
     this.audit = new AuditChainService(this.db, this.contracts);
     this.db.exec(FAMILIES_EXTRA_SQLITE_DDL);
 
-    const repoRoot = options.repoRoot ?? process.cwd();
+    const repoRoot = options.repoRoot ?? resolveRepoRootFromModuleDir(import.meta.dirname);
     const tycSchemaPath = path.resolve(repoRoot, "docs", "tyc", "aceptacion-tyc.schema.json");
     const tycSchema = JSON.parse(readFileSync(tycSchemaPath, "utf8")) as object;
     const ajv = new Ajv2020({ strict: true, strictRequired: false, allErrors: true });
     addFormats(ajv);
     this.validateTycSchema = ajv.compile(tycSchema);
+
+    const catalogo = [
+      ...buildTycCatalogFromDocs(repoRoot),
+      ...(options.documentosTycAdicionales ?? []),
+    ];
+    this.tycCatalog = new Map(catalogo.map((d) => [`${d.pais}:${d.version_documento}`, d]));
+  }
+
+  /** País de la familia y versión de TyC que el servidor exige hoy, con el hash del texto legal. */
+  public obtenerDocumentoTycVigente(familiaId: string): DocumentoTyc {
+    const row = this.db
+      .prepare(
+        `SELECT f.pais AS pais, c.version_tyc_requerida AS version
+         FROM familias f LEFT JOIN config_familia c ON c.familia_id = f.familia_id
+         WHERE f.familia_id = ?`
+      )
+      .get(familiaId) as { pais: PaisTyc; version: string | null } | undefined;
+    if (!row) {
+      throw new DomainError({
+        codigo: "billetera_no_encontrada",
+        httpStatus: 404,
+        mensaje: "La familia indicada no existe.",
+      });
+    }
+    const version = row.version ?? `v1.0.0-${row.pais}`;
+    const documento = this.tycCatalog.get(`${row.pais}:${version}`);
+    if (!documento) {
+      throw new DomainError({
+        codigo: "error_interno",
+        httpStatus: 500,
+        mensaje: `No hay un documento de TyC publicado para ${row.pais} ${version}.`,
+      });
+    }
+    return documento;
   }
 
   public resolveActorSession(usuarioId: string): ActorSession {
@@ -413,6 +485,35 @@ export class FamiliesService {
       });
     }
 
+    // El servidor fija país, versión y hash esperados: no se aceptan los que trae el registro.
+    const vigente = this.obtenerDocumentoTycVigente(actor.familia_id);
+    if (
+      registro.pais !== vigente.pais ||
+      registro.version_documento !== vigente.version_documento ||
+      registro.hash_documento_sha256 !== vigente.hash_documento_sha256
+    ) {
+      throw new DomainError({
+        codigo: "validacion_esquema",
+        httpStatus: 422,
+        mensaje: `La aceptación debe corresponder al documento vigente de la familia (${vigente.pais} ${vigente.version_documento}) y a su hash SHA-256.`,
+        detalle: {
+          pais_esperado: vigente.pais,
+          version_esperada: vigente.version_documento,
+        },
+      });
+    }
+
+    const hijoRow = this.db
+      .prepare("SELECT familia_id, rol FROM usuarios WHERE usuario_id = ?")
+      .get(registro.hijo_id) as { familia_id: string; rol: string } | undefined;
+    if (!hijoRow || hijoRow.familia_id !== actor.familia_id || hijoRow.rol !== "hijo") {
+      throw new DomainError({
+        codigo: "billetera_no_encontrada",
+        httpStatus: 404,
+        mensaje: "El perfil Kids de la aceptación no existe en la familia.",
+      });
+    }
+
     const requiredBlocks = REQUIRED_BLOCKS_BY_COUNTRY[registro.pais];
     const acceptedIds = new Set(
       registro.bloques_aceptados.filter((b) => b.aceptado === true).map((b) => b.bloque_id)
@@ -460,21 +561,22 @@ export class FamiliesService {
           JSON.stringify(registro)
         );
 
-      this.db
-        .prepare(
-          `INSERT INTO config_familia (familia_id, ttl_aprobacion_segundos, version_tyc_requerida)
-           VALUES (?, 1800, ?)
-           ON CONFLICT(familia_id) DO UPDATE SET
-             version_tyc_requerida = excluded.version_tyc_requerida`
-        )
-        .run(actor.familia_id, registro.version_documento);
-
       return registro;
     });
   }
 
   public exigirNuevaVersionTyc(actor: ActorSession, nuevaVersionDocumento: string): void {
     assertIsTitular(actor, "actualizar la versión requerida de Términos y Condiciones");
+    const familia = this.db
+      .prepare("SELECT pais FROM familias WHERE familia_id = ?")
+      .get(actor.familia_id) as { pais: PaisTyc } | undefined;
+    if (!familia || !this.tycCatalog.has(`${familia.pais}:${nuevaVersionDocumento}`)) {
+      throw new DomainError({
+        codigo: "validacion_esquema",
+        httpStatus: 422,
+        mensaje: `La versión ${nuevaVersionDocumento} no es un documento de TyC publicado para el país de la familia.`,
+      });
+    }
     withImmediateTransaction(this.db, () => {
       this.db
         .prepare(
@@ -643,6 +745,8 @@ export class FamiliesService {
           JSON.stringify(nuevaPolitica)
         );
 
+      this.sincronizarLimitesDelSaldoInTx(nuevaPolitica, params.actualizada_en);
+
       this.audit.appendInTx({
         evento_id: params.evento_auditoria_id,
         ts: params.actualizada_en,
@@ -668,6 +772,43 @@ export class FamiliesService {
   }
 
   /**
+   * Copia a `saldo.periodos` los límites diario, semanal y mensual de la política nueva, para que el
+   * saldo que lee el motor de reglas no quede en desacuerdo con la política vigente.
+   */
+  private sincronizarLimitesDelSaldoInTx(politica: Politica, actualizadaEn: string): void {
+    const wallet = this.db
+      .prepare("SELECT periodos_json, version FROM billeteras WHERE billetera_id = ?")
+      .get(politica.billetera_id) as { periodos_json: string; version: number } | undefined;
+    if (!wallet) {
+      return;
+    }
+    const limitePorPeriodo = { dia: "limite_diario", semana: "limite_semanal", mes: "limite_mensual" } as const;
+    const periodos = JSON.parse(wallet.periodos_json) as Array<{ tipo: "dia" | "semana" | "mes"; limite: number | null }>;
+    const actualizados = periodos.map((p) => {
+      const regla = politica.reglas.find((r) => r.activa && r.tipo === limitePorPeriodo[p.tipo]);
+      const limite = regla && "max" in regla ? regla.max.unidades_menores : null;
+      return { ...p, limite };
+    });
+    if (JSON.stringify(actualizados) === wallet.periodos_json) {
+      return;
+    }
+    const res = this.db
+      .prepare(
+        `UPDATE billeteras SET periodos_json = ?, version = version + 1, as_of = ?
+         WHERE billetera_id = ? AND version = ?`
+      )
+      .run(JSON.stringify(actualizados), actualizadaEn, politica.billetera_id, wallet.version);
+    if (res.changes !== 1) {
+      throw new DomainError({
+        codigo: "saldo_cambiado",
+        httpStatus: 409,
+        mensaje: "El saldo cambió mientras se actualizaban los límites de la política.",
+        reintentable: true,
+      });
+    }
+  }
+
+  /**
    * OQ-15: Pombo nunca guarda una política directamente; solo prepara un borrador
    * a partir de lenguaje natural para que el padre o cotutor con permiso lo confirme.
    */
@@ -679,11 +820,22 @@ export class FamiliesService {
     reglas_propuestas: ReglaPolitica[];
     creado_en: string;
   }): { borrador_id: string; confirmado: false; reglas_propuestas: ReglaPolitica[] } {
+    const base = this.db
+      .prepare("SELECT MAX(version) AS version FROM politicas WHERE billetera_id = ?")
+      .get(params.billetera_id) as { version: number | null } | undefined;
+    if (!base || base.version === null) {
+      throw new DomainError({
+        codigo: "billetera_no_encontrada",
+        httpStatus: 404,
+        mensaje: "La billetera del borrador no existe.",
+      });
+    }
     this.db
       .prepare(
         `INSERT INTO borradores_politica_pombo (
-          borrador_id, familia_id, billetera_id, instruccion_natural, reglas_propuestas_json, creado_en, confirmado
-        ) VALUES (?, ?, ?, ?, ?, ?, 0)`
+          borrador_id, familia_id, billetera_id, instruccion_natural, reglas_propuestas_json, creado_en,
+          confirmado, politica_version_base
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
       )
       .run(
         params.borrador_id,
@@ -691,7 +843,8 @@ export class FamiliesService {
         params.billetera_id,
         params.instruccion_natural,
         JSON.stringify(params.reglas_propuestas),
-        params.creado_en
+        params.creado_en,
+        base.version
       );
 
     return {
@@ -713,12 +866,20 @@ export class FamiliesService {
     assertCanEditPolicy(actor);
     const row = this.db
       .prepare(
-        `SELECT familia_id, billetera_id, reglas_propuestas_json
+        `SELECT familia_id, billetera_id, reglas_propuestas_json, confirmado,
+                politica_version_base, politica_version_resultante
          FROM borradores_politica_pombo
          WHERE borrador_id = ?`
       )
       .get(params.borrador_id) as
-      | { familia_id: string; billetera_id: string; reglas_propuestas_json: string }
+      | {
+          familia_id: string;
+          billetera_id: string;
+          reglas_propuestas_json: string;
+          confirmado: number;
+          politica_version_base: number;
+          politica_version_resultante: number | null;
+        }
       | undefined;
 
     if (!row) {
@@ -732,18 +893,47 @@ export class FamiliesService {
     assertSameFamilyOrNotFound(actor, row.familia_id, row.billetera_id);
     const reglas = JSON.parse(row.reglas_propuestas_json) as ReglaPolitica[];
 
-    return withImmediateTransaction(this.db, () => {
-      this.db
-        .prepare("UPDATE borradores_politica_pombo SET confirmado = 1 WHERE borrador_id = ?")
-        .run(params.borrador_id);
+    // Reintento: el borrador ya confirmado devuelve la política que produjo, sin crear otra versión.
+    if (row.confirmado === 1 && row.politica_version_resultante !== null) {
+      const previa = this.db
+        .prepare("SELECT payload_json FROM politicas WHERE billetera_id = ? AND version = ?")
+        .get(row.billetera_id, row.politica_version_resultante) as { payload_json: string };
+      return JSON.parse(previa.payload_json) as Politica;
+    }
 
-      return this.actualizarPolitica(actor, {
+    return withImmediateTransaction(this.db, () => {
+      const actual = this.obtenerPoliticaVigente(actor, row.billetera_id);
+      if (actual.version !== row.politica_version_base) {
+        throw new DomainError({
+          codigo: "hash_no_coincide",
+          httpStatus: 409,
+          mensaje: `La política cambió desde que Pombo preparó el borrador (versión base ${row.politica_version_base}, vigente ${actual.version}); hay que preparar un borrador nuevo.`,
+        });
+      }
+
+      const politica = this.actualizarPolitica(actor, {
         billetera_id: row.billetera_id,
         reglas,
         evento_auditoria_id: params.evento_auditoria_id,
         correlacion_id: params.correlacion_id,
         actualizada_en: params.confirmado_en,
       });
+
+      const marcado = this.db
+        .prepare(
+          `UPDATE borradores_politica_pombo
+           SET confirmado = 1, politica_version_resultante = ?
+           WHERE borrador_id = ? AND confirmado = 0`
+        )
+        .run(politica.version, params.borrador_id);
+      if (marcado.changes !== 1) {
+        throw new DomainError({
+          codigo: "hash_no_coincide",
+          httpStatus: 409,
+          mensaje: "El borrador ya fue confirmado por otra solicitud.",
+        });
+      }
+      return politica;
     });
   }
 }

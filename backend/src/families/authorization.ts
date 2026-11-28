@@ -20,6 +20,9 @@ export type CodigoErrorDominio =
   | "billetera_congelada"
   | "saldo_cambiado"
   | "saldo_insuficiente"
+  | "idempotency_key_requerida"
+  | "idempotency_key_reuse"
+  | "hash_no_coincide"
   | "error_interno";
 
 export interface ErrorEnvelope {

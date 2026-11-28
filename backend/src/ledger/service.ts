@@ -8,7 +8,10 @@ import type {
   ReservaActiva,
   Saldo,
 } from "../contracts/types.ts";
-import { withImmediateTransaction } from "../db/sqlite.ts";
+import { IdempotencyConflictError,
+  executeIdempotent,
+  withImmediateTransaction } from "../db/sqlite.ts";
+import { buildCurrentPeriods, localCalendarBounds, rotatePeriods } from "./periods.ts";
 import {
   DomainError,
   assertCanDownloadAnnualTaxReport,
@@ -106,36 +109,38 @@ export interface PomboWalletReadSnapshot {
   ultimos_movimientos: WalletMovementItem[];
 }
 
-function buildDefaultPeriods(zonaHoraria: string, limiteSemanal: number | null): PeriodoSaldo[] {
-  return [
-    {
-      tipo: "dia",
-      zona_horaria: zonaHoraria,
-      desde: "2026-11-27T03:00:00.000Z",
-      hasta: "2026-11-28T03:00:00.000Z",
-      gastado: 0,
-      reservado: 0,
-      limite: null,
-    },
-    {
-      tipo: "semana",
-      zona_horaria: zonaHoraria,
-      desde: "2026-11-23T03:00:00.000Z",
-      hasta: "2026-11-30T03:00:00.000Z",
-      gastado: 0,
-      reservado: 0,
-      limite: limiteSemanal,
-    },
-    {
-      tipo: "mes",
-      zona_horaria: zonaHoraria,
-      desde: "2026-11-01T03:00:00.000Z",
-      hasta: "2026-12-01T03:00:00.000Z",
-      gastado: 0,
-      reservado: 0,
-      limite: null,
-    },
-  ];
+export const LEDGER_SQLITE_DDL = `
+CREATE TABLE IF NOT EXISTS saldo_historial (
+  billetera_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  as_of TEXT NOT NULL,
+  total INTEGER NOT NULL,
+  reservado INTEGER NOT NULL,
+  ahorrado_en_metas INTEGER NOT NULL,
+  disponible INTEGER NOT NULL,
+  PRIMARY KEY (billetera_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_saldo_historial_as_of ON saldo_historial(billetera_id, as_of);
+`;
+
+function sumActiveReservations(saldo: Saldo): number {
+  return saldo.reservas_activas.reduce((acc, r) => acc + r.unidades_menores, 0);
+}
+
+/** Traduce un conflicto de idempotencia (misma clave, contenido distinto) al error del contrato. */
+function withIdempotencyErrors<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof IdempotencyConflictError) {
+      throw new DomainError({
+        codigo: "idempotency_key_reuse",
+        httpStatus: 422,
+        mensaje: "La misma clave de idempotencia ya se usó con un contenido distinto.",
+      });
+    }
+    throw error;
+  }
 }
 
 function assertBalanceInvariants(saldo: Saldo): void {
@@ -172,6 +177,59 @@ export class LedgerService {
     this.contracts = options.contracts;
     this.families = options.families;
     this.audit = new AuditChainService(this.db, this.contracts);
+    this.db.exec(LEDGER_SQLITE_DDL);
+  }
+
+  private insertSnapshotInTx(saldo: Saldo): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO saldo_historial (
+          billetera_id, version, as_of, total, reservado, ahorrado_en_metas, disponible
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        saldo.billetera_id,
+        saldo.version,
+        saldo.as_of,
+        saldo.total,
+        saldo.reservado,
+        saldo.ahorrado_en_metas,
+        saldo.disponible
+      );
+  }
+
+  /** Estado contable al cierre (`as_of < hasta`): último registro del historial o el estado actual. */
+  private closingBalanceBefore(
+    row: ReturnType<LedgerService["getWalletRowOrNotFound"]>,
+    hastaIso: string
+  ): { disponible: number; ahorrado_en_metas: number } {
+    const snapshot = this.db
+      .prepare(
+        `SELECT as_of, disponible, ahorrado_en_metas FROM saldo_historial
+         WHERE billetera_id = ? AND as_of < ?
+         ORDER BY as_of DESC, version DESC
+         LIMIT 1`
+      )
+      .get(row.billetera_id, hastaIso) as
+      | { as_of: string; disponible: number; ahorrado_en_metas: number }
+      | undefined;
+    const candidates = [
+      ...(snapshot ? [snapshot] : []),
+      ...(Date.parse(row.as_of) < Date.parse(hastaIso)
+        ? [{ as_of: row.as_of, disponible: row.disponible, ahorrado_en_metas: row.ahorrado_en_metas }]
+        : []),
+    ].sort((a, b) => Date.parse(b.as_of) - Date.parse(a.as_of));
+    const latest = candidates[0];
+    return latest
+      ? { disponible: latest.disponible, ahorrado_en_metas: latest.ahorrado_en_metas }
+      : { disponible: 0, ahorrado_en_metas: 0 };
+  }
+
+  private familyTimeZone(familiaId: string): string {
+    const row = this.db
+      .prepare("SELECT zona_horaria FROM familias WHERE familia_id = ?")
+      .get(familiaId) as { zona_horaria: string };
+    return row.zona_horaria;
   }
 
   public crearBilleteraParaHijo(
@@ -232,11 +290,10 @@ export class LedgerService {
       });
       this.contracts.assertValid("politica", politica);
 
-      const reglaSemanal = politica.reglas.find((r) => r.tipo === "limite_semanal");
-      const limiteSemanal =
-        reglaSemanal && reglaSemanal.tipo === "limite_semanal"
-          ? reglaSemanal.max.unidades_menores
-          : null;
+      const limiteDe = (tipo: "limite_diario" | "limite_semanal" | "limite_mensual") => {
+        const regla = politica.reglas.find((r) => r.activa && r.tipo === tipo);
+        return regla && "max" in regla ? regla.max.unidades_menores : null;
+      };
 
       const totalInicial = input.saldo_inicial_unidades_menores ?? 0;
       const ahorradoInicial = input.meta_inicial?.acumulado_inicial_unidades_menores ?? 0;
@@ -254,7 +311,11 @@ export class LedgerService {
         ahorrado_en_metas: ahorradoInicial,
         disponible: disponibleInicial,
         reservas_activas: [],
-        periodos: buildDefaultPeriods(familyRow.zona_horaria, limiteSemanal),
+        periodos: buildCurrentPeriods(input.creada_en, familyRow.zona_horaria, {
+          dia: limiteDe("limite_diario"),
+          semana: limiteDe("limite_semanal"),
+          mes: limiteDe("limite_mensual"),
+        }),
         version: 1,
         as_of: input.creada_en,
         fuente: "ledger",
@@ -290,6 +351,7 @@ export class LedgerService {
           saldo.fuente,
           saldo.conciliado_con_proveedor_en
         );
+      this.insertSnapshotInTx(saldo);
 
       if (input.meta_inicial) {
         this.db
@@ -431,10 +493,18 @@ export class LedgerService {
     return saldo;
   }
 
-  public obtenerSaldo(actor: ActorSession, billeteraId: string): Saldo {
+  /**
+   * Con `nowIso`, los períodos vencidos se devuelven ya rotados (gastado del período actual), para que el
+   * motor de reglas no reciba acumulados de un día, semana o mes anterior. No modifica la base.
+   */
+  public obtenerSaldo(actor: ActorSession, billeteraId: string, nowIso?: string): Saldo {
     const row = this.getWalletRowOrNotFound(billeteraId);
     assertCanReadWalletAndMovements(actor, row.familia_id, row.hijo_usuario_id, billeteraId);
-    return this.hydrateSaldo(row);
+    const saldo = this.hydrateSaldo(row);
+    if (!nowIso) {
+      return saldo;
+    }
+    return { ...saldo, periodos: rotatePeriods(saldo.periodos, nowIso, sumActiveReservations(saldo)) };
   }
 
   public listarMovimientos(actor: ActorSession, billeteraId: string): WalletMovementItem[] {
@@ -460,23 +530,38 @@ export class LedgerService {
     const row = this.getWalletRowOrNotFound(billeteraId);
     assertCanDownloadMonthlyStatement(actor, row.familia_id, billeteraId);
 
+    const match = /^(\d{4})-(\d{2})$/.exec(periodoMes);
+    if (!match || Number(match[2]) < 1 || Number(match[2]) > 12) {
+      throw new DomainError({
+        codigo: "validacion_esquema",
+        httpStatus: 422,
+        mensaje: "El período del extracto debe tener el formato AAAA-MM.",
+      });
+    }
+    const { desde, hasta } = localCalendarBounds(
+      Number(match[1]),
+      Number(match[2]),
+      this.familyTimeZone(row.familia_id)
+    );
+
     const movimientos = this.db
       .prepare(
         `SELECT movimiento_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
          FROM movimientos_historial
-         WHERE billetera_id = ? AND substr(ts, 1, 7) = ?
+         WHERE billetera_id = ? AND ts >= ? AND ts < ?
          ORDER BY ts ASC`
       )
-      .all(billeteraId, periodoMes) as unknown as WalletMovementItem[];
+      .all(billeteraId, desde, hasta) as unknown as WalletMovementItem[];
 
+    const cierre = this.closingBalanceBefore(row, hasta);
     return {
       billetera_id: row.billetera_id,
       familia_id: row.familia_id,
       periodo_mes: periodoMes,
       moneda: row.moneda,
       exponente: row.exponente,
-      disponible_cierre: row.disponible,
-      ahorrado_en_metas_cierre: row.ahorrado_en_metas,
+      disponible_cierre: cierre.disponible,
+      ahorrado_en_metas_cierre: cierre.ahorrado_en_metas,
       movimientos,
     };
   }
@@ -489,14 +574,15 @@ export class LedgerService {
     const row = this.getWalletRowOrNotFound(billeteraId);
     assertCanDownloadAnnualTaxReport(actor, row.familia_id, billeteraId);
 
+    const { desde, hasta } = localCalendarBounds(anioFiscal, null, this.familyTimeZone(row.familia_id));
     const movimientos = this.db
       .prepare(
         `SELECT movimiento_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
          FROM movimientos_historial
-         WHERE billetera_id = ? AND substr(ts, 1, 4) = ?
+         WHERE billetera_id = ? AND ts >= ? AND ts < ?
          ORDER BY ts ASC`
       )
-      .all(billeteraId, String(anioFiscal)) as unknown as WalletMovementItem[];
+      .all(billeteraId, desde, hasta) as unknown as WalletMovementItem[];
 
     const totalMesadas = movimientos
       .filter((m) => m.tipo === "mesada")
@@ -518,7 +604,7 @@ export class LedgerService {
       total_mesadas_unidades_menores: totalMesadas,
       total_compras_unidades_menores: totalCompras,
       total_ahorrado_metas_unidades_menores: totalAhorrado,
-      saldo_cierre_unidades_menores: row.disponible,
+      saldo_cierre_unidades_menores: this.closingBalanceBefore(row, hasta).disponible,
       cantidad_movimientos: movimientos.length,
     };
   }
@@ -569,6 +655,7 @@ export class LedgerService {
       });
     }
 
+    this.insertSnapshotInTx(updated);
     return updated;
   }
 
@@ -581,9 +668,53 @@ export class LedgerService {
     correlacion_id: string;
     now_iso: string;
   }): Saldo {
+    // Una sola reserva por propuesta: el reintento devuelve el resultado original aunque la versión
+    // esperada ya no sea la actual; otro importe para la misma propuesta es un conflicto.
+    return withIdempotencyErrors(() =>
+      executeIdempotent(
+        this.db,
+        {
+          scope: "ledger.reserva",
+          idempotencyKey: `${params.billetera_id}:${params.propuesta_id}`,
+          requestPayload: {
+            billetera_id: params.billetera_id,
+            propuesta_id: params.propuesta_id,
+            unidades_menores: params.unidades_menores,
+          },
+          nowIso: params.now_iso,
+        },
+        () => this.reservarFondosInTx(params)
+      ).result
+    );
+  }
+
+  private reservarFondosInTx(params: {
+    billetera_id: string;
+    propuesta_id: string;
+    unidades_menores: number;
+    saldo_version_esperada: number;
+    evento_auditoria_id: string;
+    correlacion_id: string;
+    now_iso: string;
+  }): Saldo {
+    if (!Number.isInteger(params.unidades_menores) || params.unidades_menores <= 0) {
+      throw new DomainError({
+        codigo: "validacion_esquema",
+        httpStatus: 422,
+        mensaje: "El importe a reservar debe ser un entero positivo.",
+      });
+    }
     return withImmediateTransaction(this.db, () => {
       const row = this.getWalletRowOrNotFound(params.billetera_id);
       const current = this.hydrateSaldo(row);
+
+      if (current.reservas_activas.some((r) => r.propuesta_id === params.propuesta_id)) {
+        throw new DomainError({
+          codigo: "idempotency_key_reuse",
+          httpStatus: 422,
+          mensaje: `Ya existe una reserva activa para propuesta_id='${params.propuesta_id}'.`,
+        });
+      }
 
       if (current.version !== params.saldo_version_esperada) {
         throw new DomainError({
@@ -622,7 +753,11 @@ export class LedgerService {
 
       const nuevoReservado = current.reservado + params.unidades_menores;
       const nuevoDisponible = current.total - nuevoReservado - current.ahorrado_en_metas;
-      const nuevosPeriodos = current.periodos.map((p) => ({
+      const nuevosPeriodos = rotatePeriods(
+        current.periodos,
+        params.now_iso,
+        sumActiveReservations(current)
+      ).map((p) => ({
         ...p,
         reservado: p.reservado + params.unidades_menores,
       }));
@@ -674,6 +809,36 @@ export class LedgerService {
     correlacion_id: string;
     now_iso: string;
   }): Saldo {
+    return withIdempotencyErrors(() =>
+      executeIdempotent(
+        this.db,
+        {
+          scope: "ledger.confirmar_reserva",
+          idempotencyKey: `${params.billetera_id}:${params.propuesta_id}`,
+          requestPayload: {
+            billetera_id: params.billetera_id,
+            propuesta_id: params.propuesta_id,
+            tipo_movimiento: params.tipo_movimiento,
+            referencia_proveedor: params.referencia_proveedor,
+          },
+          nowIso: params.now_iso,
+        },
+        () => this.confirmarReservaInTx(params)
+      ).result
+    );
+  }
+
+  private confirmarReservaInTx(params: {
+    billetera_id: string;
+    propuesta_id: string;
+    movimiento_id: string;
+    tipo_movimiento: "compra" | "transferencia_p2p";
+    etiqueta: string;
+    referencia_proveedor: string;
+    evento_auditoria_id: string;
+    correlacion_id: string;
+    now_iso: string;
+  }): Saldo {
     return withImmediateTransaction(this.db, () => {
       const row = this.getWalletRowOrNotFound(params.billetera_id);
       const current = this.hydrateSaldo(row);
@@ -694,7 +859,11 @@ export class LedgerService {
       const nuevoReservado = current.reservado - reserva.unidades_menores;
       const nuevoDisponible = nuevoTotal - nuevoReservado - current.ahorrado_en_metas;
 
-      const nuevosPeriodos = current.periodos.map((p) => ({
+      const nuevosPeriodos = rotatePeriods(
+        current.periodos,
+        params.now_iso,
+        sumActiveReservations(current)
+      ).map((p) => ({
         ...p,
         gastado: p.gastado + reserva.unidades_menores,
         reservado: Math.max(0, p.reservado - reserva.unidades_menores),
@@ -762,6 +931,27 @@ export class LedgerService {
     correlacion_id: string;
     now_iso: string;
   }): Saldo {
+    return withIdempotencyErrors(() =>
+      executeIdempotent(
+        this.db,
+        {
+          scope: "ledger.liberar_reserva",
+          idempotencyKey: `${params.billetera_id}:${params.propuesta_id}`,
+          requestPayload: { billetera_id: params.billetera_id, propuesta_id: params.propuesta_id },
+          nowIso: params.now_iso,
+        },
+        () => this.liberarReservaInTx(params)
+      ).result
+    );
+  }
+
+  private liberarReservaInTx(params: {
+    billetera_id: string;
+    propuesta_id: string;
+    evento_auditoria_id: string;
+    correlacion_id: string;
+    now_iso: string;
+  }): Saldo {
     return withImmediateTransaction(this.db, () => {
       const row = this.getWalletRowOrNotFound(params.billetera_id);
       const current = this.hydrateSaldo(row);
@@ -776,7 +966,11 @@ export class LedgerService {
       );
       const nuevoReservado = current.reservado - reserva.unidades_menores;
       const nuevoDisponible = current.total - nuevoReservado - current.ahorrado_en_metas;
-      const nuevosPeriodos = current.periodos.map((p) => ({
+      const nuevosPeriodos = rotatePeriods(
+        current.periodos,
+        params.now_iso,
+        sumActiveReservations(current)
+      ).map((p) => ({
         ...p,
         reservado: Math.max(0, p.reservado - reserva.unidades_menores),
       }));
@@ -921,6 +1115,8 @@ export class LedgerService {
     actor: ActorSession,
     params: {
       billetera_id: string;
+      /** Clave estable de la mesada (p. ej. `mesada-{billetera}-{AAAA-MM-DD}`): el reintento no acredita dos veces. */
+      clave_idempotencia: string;
       propuesta_id: string;
       unidades_menores: number;
       movimiento_mesada_id: string;
@@ -943,7 +1139,54 @@ export class LedgerService {
         mensaje: "El importe de la mesada debe ser un entero positivo.",
       });
     }
+    if (typeof params.clave_idempotencia !== "string" || params.clave_idempotencia.trim() === "") {
+      throw new DomainError({
+        codigo: "idempotency_key_requerida",
+        httpStatus: 400,
+        mensaje: "Acreditar una mesada exige una clave de idempotencia estable.",
+      });
+    }
+    // La pertenencia a la familia se comprueba antes de la deduplicación: un reintento nunca devuelve
+    // el resultado guardado de una billetera ajena.
+    const walletRow = this.getWalletRowOrNotFound(params.billetera_id);
+    assertSameFamilyOrNotFound(actor, walletRow.familia_id, params.billetera_id);
 
+    return withIdempotencyErrors(() =>
+      executeIdempotent(
+        this.db,
+        {
+          scope: "ledger.mesada",
+          idempotencyKey: `${params.billetera_id}:${params.clave_idempotencia}`,
+          requestPayload: {
+            billetera_id: params.billetera_id,
+            unidades_menores: params.unidades_menores,
+          },
+          nowIso: params.now_iso,
+        },
+        () => this.acreditarMesadaInTx(actor, params)
+      ).result
+    );
+  }
+
+  private acreditarMesadaInTx(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      clave_idempotencia: string;
+      propuesta_id: string;
+      unidades_menores: number;
+      movimiento_mesada_id: string;
+      movimiento_ahorro_id?: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): {
+    saldo: Saldo;
+    separado_a_meta_unidades_menores: number;
+    disponible_agregado_unidades_menores: number;
+    meta_id: string | null;
+  } {
     return withImmediateTransaction(this.db, () => {
       const row = this.getWalletRowOrNotFound(params.billetera_id);
       assertSameFamilyOrNotFound(actor, row.familia_id, params.billetera_id);
@@ -992,6 +1235,7 @@ export class LedgerService {
         total: nuevoTotal,
         ahorrado_en_metas: nuevoAhorradoMetas,
         disponible: nuevoDisponible,
+        periodos: rotatePeriods(current.periodos, params.now_iso, sumActiveReservations(current)),
         version: current.version + 1,
         as_of: params.now_iso,
       };

@@ -10,6 +10,23 @@ export interface AuditChainVerificationResult {
   reason: string | null;
 }
 
+const AUDIT_SIGNED_COLUMNS = [
+  "evento_id",
+  "familia_id",
+  "billetera_id",
+  "propuesta_id",
+  "correlacion_id",
+  "secuencia",
+  "ts",
+  "accion",
+  "hash_previo",
+  "hash",
+] as const;
+
+type AuditEventRow = {
+  [K in (typeof AUDIT_SIGNED_COLUMNS)[number]]: string | number | null;
+} & { payload_json: string; secuencia: number };
+
 export class AuditChainService {
   private readonly db: DatabaseSync;
   private readonly contracts: ContractRegistry;
@@ -37,11 +54,34 @@ export class AuditChainService {
   }
 
   public verifyFamilyAuditChain(familiaId: string): AuditChainVerificationResult {
-    const events = this.listFamilyEvents(familiaId);
+    const rows = this.db
+      .prepare(
+        `SELECT evento_id, familia_id, billetera_id, propuesta_id, correlacion_id, secuencia, ts,
+                accion, hash_previo, hash, payload_json
+         FROM eventos_auditoria
+         WHERE familia_id = ?
+         ORDER BY secuencia ASC`
+      )
+      .all(familiaId) as unknown as AuditEventRow[];
+    const events = rows.map((row) => JSON.parse(row.payload_json) as EventoAuditoria);
 
     for (let i = 0; i < events.length; i += 1) {
       const event = events[i];
       const expectedSequence = i + 1;
+
+      // Las columnas SQL duplicadas deben coincidir con el evento firmado: si alguien altera
+      // `accion`, `ts`, `hash` o `billetera_id` en la fila, la cadena deja de ser válida.
+      const mismatchedColumn = AUDIT_SIGNED_COLUMNS.find(
+        (column) => (rows[i][column] ?? null) !== (event[column] ?? null)
+      );
+      if (mismatchedColumn) {
+        return {
+          valid: false,
+          totalEvents: events.length,
+          brokenAtSecuencia: rows[i].secuencia,
+          reason: `La columna '${mismatchedColumn}' no coincide con el evento firmado en secuencia ${rows[i].secuencia}.`,
+        };
+      }
 
       if (event.secuencia !== expectedSequence) {
         return {
