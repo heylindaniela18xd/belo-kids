@@ -1,0 +1,19 @@
+{
+  "name": "belo-kids-pombo-video",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio src/index.jsx",
+    "check": "node scripts/check-rigs.cjs",
+    "list": "remotion compositions src/index.jsx",
+    "render": "remotion render src/index.jsx",
+    "muestrario": "remotion render src/index.jsx Pombo-Muestrario out/pombo-muestrario.mp4",
+    "still": "remotion still src/index.jsx"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.547",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "remotion": "4.0.547",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "width": 1312,
+  "height": 1199,
+  "layers": [
+    {
+      "name": "sombra",
+      "file": "sombra.png",
+      "x": 298,
+      "y": 981,
+      "pivotX": 354,
+      "pivotY": 79
+    },
+    {
+      "name": "cola",
+      "file": "cola.png",
+      "x": 769,
+      "y": 640,
+      "pivotX": 45,
+      "pivotY": 290
+    },
+    {
+      "name": "mochila",
+      "file": "mochila.png",
+      "x": 271,
+      "y": 646,
+      "pivotX": 156,
+      "pivotY": 110
+    },
+    {
+      "name": "torso",
+      "file": "torso.png",
+      "x": 41,
+      "y": 23,
+      "pivotX": 595,
+      "pivotY": 831
+    },
+    {
+      "name": "pata-izquierda",
+      "file": "pata-izquierda.png",
+      "x": 440,
+      "y": 907,
+      "pivotX": 85,
+      "pivotY": 5
+    },
+    {
+      "name": "pata-derecha",
+      "file": "pata-derecha.png",
+      "x": 629,
+      "y": 912,
+      "pivotX": 100,
+      "pivotY": 4
+    },
+    {
+      "name": "cabeza",
+      "file": "cabeza.png",
+      "x": 286,
+      "y": 187,
+      "pivotX": 368,
+      "pivotY": 511
+    },
+    {
+      "name": "gorra",
+      "file": "gorra.png",
+      "x": 250,
+      "y": 139,
+      "pivotX": 306,
+      "pivotY": 261,
+      "parent": "cabeza"
+    },
+    {
+      "name": "brazo-izquierdo",
+      "file": "brazo-izquierdo.png",
+      "x": 423,
+      "y": 698,
+      "pivotX": 66,
+      "pivotY": 18
+    },
+    {
+      "name": "brazo-derecho",
+      "file": "brazo-derecho.png",
+      "x": 636,
+      "y": 706,
+      "pivotX": 142,
+      "pivotY": 14
+    },
+    {
+      "name": "acento",
+      "file": "acento.png",
+      "x": 895,
+      "y": 127,
+      "pivotX": 79,
+      "pivotY": 193
+    }
+  ]
+}

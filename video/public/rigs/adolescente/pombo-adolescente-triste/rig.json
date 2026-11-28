@@ -1,0 +1,87 @@
+{
+  "width": 1310,
+  "height": 1200,
+  "layers": [
+    {
+      "name": "sombra",
+      "file": "sombra.png",
+      "x": 277,
+      "y": 1004,
+      "pivotX": 378,
+      "pivotY": 54
+    },
+    {
+      "name": "torso",
+      "file": "torso.png",
+      "x": 25,
+      "y": 41,
+      "pivotX": 637,
+      "pivotY": 761
+    },
+    {
+      "name": "cola",
+      "file": "cola.png",
+      "x": 191,
+      "y": 678,
+      "pivotX": 254,
+      "pivotY": 255
+    },
+    {
+      "name": "brazo-derecho",
+      "file": "brazo-derecho.png",
+      "x": 652,
+      "y": 747,
+      "pivotX": 95,
+      "pivotY": 59
+    },
+    {
+      "name": "brazo-izquierdo",
+      "file": "brazo-izquierdo.png",
+      "x": 422,
+      "y": 732,
+      "pivotX": 73,
+      "pivotY": 70
+    },
+    {
+      "name": "pata-derecha",
+      "file": "pata-derecha.png",
+      "x": 675,
+      "y": 963,
+      "pivotX": 65,
+      "pivotY": 26
+    },
+    {
+      "name": "pata-izquierda",
+      "file": "pata-izquierda.png",
+      "x": 427,
+      "y": 960,
+      "pivotX": 77,
+      "pivotY": 29
+    },
+    {
+      "name": "cabeza",
+      "file": "cabeza.png",
+      "x": 325,
+      "y": 209,
+      "pivotX": 323,
+      "pivotY": 498
+    },
+    {
+      "name": "lagrima",
+      "file": "lagrima.png",
+      "x": 772,
+      "y": 638,
+      "pivotX": 21,
+      "pivotY": 7,
+      "parent": "cabeza"
+    },
+    {
+      "name": "destellos",
+      "file": "destellos.png",
+      "x": 837,
+      "y": 79,
+      "pivotX": 51,
+      "pivotY": 209
+    }
+  ]
+}

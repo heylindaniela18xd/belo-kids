@@ -1,0 +1,88 @@
+{
+  "width": 1246,
+  "height": 1263,
+  "layers": [
+    {
+      "name": "sombra",
+      "file": "sombra.png",
+      "x": 125,
+      "y": 1083,
+      "pivotX": 498,
+      "pivotY": 73
+    },
+    {
+      "name": "torso",
+      "file": "torso.png",
+      "x": 0,
+      "y": 22,
+      "pivotX": 629,
+      "pivotY": 741
+    },
+    {
+      "name": "cola",
+      "file": "cola.png",
+      "x": 13,
+      "y": 582,
+      "pivotX": 345,
+      "pivotY": 281
+    },
+    {
+      "name": "pata-derecha",
+      "file": "pata-derecha.png",
+      "x": 887,
+      "y": 1049,
+      "pivotX": 94,
+      "pivotY": 19
+    },
+    {
+      "name": "pata-izquierda",
+      "file": "pata-izquierda.png",
+      "x": 250,
+      "y": 1028,
+      "pivotX": 114,
+      "pivotY": 34
+    },
+    {
+      "name": "escudo",
+      "file": "escudo.png",
+      "x": 454,
+      "y": 605,
+      "pivotX": 325,
+      "pivotY": 220
+    },
+    {
+      "name": "cabeza",
+      "file": "cabeza.png",
+      "x": 222,
+      "y": 29,
+      "pivotX": 432,
+      "pivotY": 628
+    },
+    {
+      "name": "brazo-derecho",
+      "file": "brazo-derecho.png",
+      "x": 878,
+      "y": 628,
+      "pivotX": 81,
+      "pivotY": 76,
+      "parent": "escudo"
+    },
+    {
+      "name": "brazo-izquierdo",
+      "file": "brazo-izquierdo.png",
+      "x": 449,
+      "y": 757,
+      "pivotX": 0,
+      "pivotY": 93,
+      "parent": "escudo"
+    },
+    {
+      "name": "rayos",
+      "file": "rayos.png",
+      "x": 997,
+      "y": 438,
+      "pivotX": 9,
+      "pivotY": 207
+    }
+  ]
+}

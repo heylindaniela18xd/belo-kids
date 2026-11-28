@@ -1,0 +1,111 @@
+{
+  "width": 1310,
+  "height": 1200,
+  "layers": [
+    {
+      "name": "sombra",
+      "file": "sombra.png",
+      "x": 213,
+      "y": 1016,
+      "pivotX": 442,
+      "pivotY": 84
+    },
+    {
+      "name": "torso",
+      "file": "torso.png",
+      "x": 80,
+      "y": 21,
+      "pivotX": 582,
+      "pivotY": 781
+    },
+    {
+      "name": "cola",
+      "file": "cola.png",
+      "x": 142,
+      "y": 609,
+      "pivotX": 251,
+      "pivotY": 341
+    },
+    {
+      "name": "cabeza",
+      "file": "cabeza.png",
+      "x": 321,
+      "y": 198,
+      "pivotX": 324,
+      "pivotY": 503
+    },
+    {
+      "name": "libros",
+      "file": "libros.png",
+      "x": 839,
+      "y": 869,
+      "pivotX": 127,
+      "pivotY": 172
+    },
+    {
+      "name": "libro-abierto",
+      "file": "libro-abierto.png",
+      "x": 288,
+      "y": 864,
+      "pivotX": 315,
+      "pivotY": 76
+    },
+    {
+      "name": "portalapices",
+      "file": "portalapices.png",
+      "x": 915,
+      "y": 687,
+      "pivotX": 67,
+      "pivotY": 161
+    },
+    {
+      "name": "pata-derecha",
+      "file": "pata-derecha.png",
+      "x": 684,
+      "y": 956,
+      "pivotX": 89,
+      "pivotY": 26
+    },
+    {
+      "name": "pata-izquierda",
+      "file": "pata-izquierda.png",
+      "x": 368,
+      "y": 956,
+      "pivotX": 87,
+      "pivotY": 26
+    },
+    {
+      "name": "brazo-derecho",
+      "file": "brazo-derecho.png",
+      "x": 688,
+      "y": 812,
+      "pivotX": 121,
+      "pivotY": 0
+    },
+    {
+      "name": "brazo-izquierdo",
+      "file": "brazo-izquierdo.png",
+      "x": 357,
+      "y": 766,
+      "pivotX": 52,
+      "pivotY": 36
+    },
+    {
+      "name": "lapiz",
+      "file": "lapiz.png",
+      "x": 432,
+      "y": 707,
+      "pivotX": 56,
+      "pivotY": 102,
+      "parent": "brazo-izquierdo"
+    },
+    {
+      "name": "destellos",
+      "file": "destellos.png",
+      "x": 829,
+      "y": 48,
+      "pivotX": 62,
+      "pivotY": 240
+    }
+  ]
+}

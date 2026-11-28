@@ -1,0 +1,78 @@
+{
+  "width": 1310,
+  "height": 1200,
+  "layers": [
+    {
+      "name": "sombra",
+      "file": "sombra.png",
+      "x": 169,
+      "y": 856,
+      "pivotX": 486,
+      "pivotY": 77
+    },
+    {
+      "name": "torso",
+      "file": "torso.png",
+      "x": 0,
+      "y": 86,
+      "pivotX": 662,
+      "pivotY": 716
+    },
+    {
+      "name": "cola",
+      "file": "cola.png",
+      "x": 170,
+      "y": 505,
+      "pivotX": 344,
+      "pivotY": 310
+    },
+    {
+      "name": "cabeza",
+      "file": "cabeza.png",
+      "x": 481,
+      "y": 370,
+      "pivotX": 259,
+      "pivotY": 436
+    },
+    {
+      "name": "pata-derecha",
+      "file": "pata-derecha.png",
+      "x": 779,
+      "y": 832,
+      "pivotX": 89,
+      "pivotY": 16
+    },
+    {
+      "name": "pata-izquierda",
+      "file": "pata-izquierda.png",
+      "x": 531,
+      "y": 815,
+      "pivotX": 88,
+      "pivotY": 30
+    },
+    {
+      "name": "sueno-1",
+      "file": "sueno-1.png",
+      "x": 820,
+      "y": 326,
+      "pivotX": 32,
+      "pivotY": 44
+    },
+    {
+      "name": "sueno-2",
+      "file": "sueno-2.png",
+      "x": 865,
+      "y": 257,
+      "pivotX": 55,
+      "pivotY": 64
+    },
+    {
+      "name": "sueno-3",
+      "file": "sueno-3.png",
+      "x": 929,
+      "y": 173,
+      "pivotX": 76,
+      "pivotY": 89
+    }
+  ]
+}

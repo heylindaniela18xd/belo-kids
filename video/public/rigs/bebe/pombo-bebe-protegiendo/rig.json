@@ -1,0 +1,165 @@
+{
+  "width": 1310,
+  "height": 1200,
+  "layers": [
+    {
+      "name": "sombra",
+      "file": "sombra.png",
+      "x": 0,
+      "y": 81,
+      "pivotX": 655,
+      "pivotY": 969
+    },
+    {
+      "name": "cola",
+      "file": "cola.png",
+      "x": 129,
+      "y": 547,
+      "pivotX": 356,
+      "pivotY": 231,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "cuerpo",
+      "file": "cuerpo.png",
+      "x": 379,
+      "y": 663,
+      "pivotX": 232,
+      "pivotY": 328
+    },
+    {
+      "name": "pierna-izquierda",
+      "file": "pierna-izquierda.png",
+      "x": 323,
+      "y": 846,
+      "pivotX": 155,
+      "pivotY": 62,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "pierna-derecha",
+      "file": "pierna-derecha.png",
+      "x": 647,
+      "y": 930,
+      "pivotX": 91,
+      "pivotY": 28,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "brazo-izquierdo",
+      "file": "brazo-izquierdo.png",
+      "x": 501,
+      "y": 691,
+      "pivotX": 52,
+      "pivotY": 46,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "oreja-izquierda",
+      "file": "oreja-izquierda.png",
+      "x": 252,
+      "y": 146,
+      "pivotX": 98,
+      "pivotY": 250,
+      "parent": "cabeza"
+    },
+    {
+      "name": "oreja-derecha",
+      "file": "oreja-derecha.png",
+      "x": 664,
+      "y": 82,
+      "pivotX": 184,
+      "pivotY": 237,
+      "parent": "cabeza"
+    },
+    {
+      "name": "cabeza",
+      "file": "cabeza.png",
+      "x": 214,
+      "y": 102,
+      "pivotX": 395,
+      "pivotY": 588,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "ojo-izquierdo",
+      "file": "ojo-izquierdo.png",
+      "x": 380,
+      "y": 438,
+      "pivotX": 113,
+      "pivotY": 95,
+      "parent": "cabeza"
+    },
+    {
+      "name": "ojo-derecho",
+      "file": "ojo-derecho.png",
+      "x": 655,
+      "y": 381,
+      "pivotX": 107,
+      "pivotY": 113,
+      "parent": "cabeza"
+    },
+    {
+      "name": "ceja-izquierda",
+      "file": "ceja-izquierda.png",
+      "x": 416,
+      "y": 415,
+      "pivotX": 81,
+      "pivotY": 41,
+      "parent": "cabeza"
+    },
+    {
+      "name": "ceja-derecha",
+      "file": "ceja-derecha.png",
+      "x": 660,
+      "y": 363,
+      "pivotX": 77,
+      "pivotY": 57,
+      "parent": "cabeza"
+    },
+    {
+      "name": "chupete",
+      "file": "chupete.png",
+      "x": 550,
+      "y": 539,
+      "pivotX": 90,
+      "pivotY": 54,
+      "parent": "cabeza"
+    },
+    {
+      "name": "escudo",
+      "file": "escudo.png",
+      "x": 636,
+      "y": 506,
+      "pivotX": 239,
+      "pivotY": 277,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "mano-izquierda",
+      "file": "mano-izquierda.png",
+      "x": 610,
+      "y": 693,
+      "pivotX": 64,
+      "pivotY": 58,
+      "parent": "escudo"
+    },
+    {
+      "name": "mano-derecha",
+      "file": "mano-derecha.png",
+      "x": 1034,
+      "y": 701,
+      "pivotX": 47,
+      "pivotY": 68,
+      "parent": "escudo"
+    },
+    {
+      "name": "efecto-derecho",
+      "file": "efecto-derecho.png",
+      "x": 951,
+      "y": 366,
+      "pivotX": 30,
+      "pivotY": 173
+    }
+  ]
+}

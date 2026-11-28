@@ -1,0 +1,94 @@
+{
+  "width": 1310,
+  "height": 1200,
+  "layers": [
+    {
+      "name": "sombra",
+      "file": "sombra.png",
+      "x": 275,
+      "y": 1004,
+      "pivotX": 380,
+      "pivotY": 51
+    },
+    {
+      "name": "torso",
+      "file": "torso.png",
+      "x": 0,
+      "y": 57,
+      "pivotX": 662,
+      "pivotY": 745
+    },
+    {
+      "name": "cola",
+      "file": "cola.png",
+      "x": 157,
+      "y": 697,
+      "pivotX": 285,
+      "pivotY": 256
+    },
+    {
+      "name": "pata-derecha",
+      "file": "pata-derecha.png",
+      "x": 679,
+      "y": 927,
+      "pivotX": 97,
+      "pivotY": 16
+    },
+    {
+      "name": "pata-izquierda",
+      "file": "pata-izquierda.png",
+      "x": 403,
+      "y": 920,
+      "pivotX": 98,
+      "pivotY": 23
+    },
+    {
+      "name": "brazo-derecho",
+      "file": "brazo-derecho.png",
+      "x": 763,
+      "y": 541,
+      "pivotX": -6,
+      "pivotY": 258
+    },
+    {
+      "name": "brazo-izquierdo",
+      "file": "brazo-izquierdo.png",
+      "x": 232,
+      "y": 532,
+      "pivotX": 220,
+      "pivotY": 247
+    },
+    {
+      "name": "cabeza",
+      "file": "cabeza.png",
+      "x": 317,
+      "y": 196,
+      "pivotX": 361,
+      "pivotY": 515
+    },
+    {
+      "name": "rayos-derecha",
+      "file": "rayos-derecha.png",
+      "x": 921,
+      "y": 370,
+      "pivotX": 16,
+      "pivotY": 95
+    },
+    {
+      "name": "rayos",
+      "file": "rayos.png",
+      "x": 189,
+      "y": 365,
+      "pivotX": 119,
+      "pivotY": 100
+    },
+    {
+      "name": "destellos",
+      "file": "destellos.png",
+      "x": 809,
+      "y": 65,
+      "pivotX": 65,
+      "pivotY": 243
+    }
+  ]
+}

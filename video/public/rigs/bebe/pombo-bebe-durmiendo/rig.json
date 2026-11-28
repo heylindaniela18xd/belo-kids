@@ -1,0 +1,138 @@
+{
+  "width": 1310,
+  "height": 1200,
+  "layers": [
+    {
+      "name": "sombra",
+      "file": "sombra.png",
+      "x": 0,
+      "y": 23,
+      "pivotX": 655,
+      "pivotY": 1027
+    },
+    {
+      "name": "cola",
+      "file": "cola.png",
+      "x": 909,
+      "y": 612,
+      "pivotX": 68,
+      "pivotY": 306,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "cuerpo",
+      "file": "cuerpo.png",
+      "x": 440,
+      "y": 524,
+      "pivotX": 300,
+      "pivotY": 509
+    },
+    {
+      "name": "pierna-derecha",
+      "file": "pierna-derecha.png",
+      "x": 732,
+      "y": 823,
+      "pivotX": 181,
+      "pivotY": 46,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "oreja-izquierda",
+      "file": "oreja-izquierda.png",
+      "x": 29,
+      "y": 489,
+      "pivotX": 114,
+      "pivotY": 230,
+      "parent": "cabeza"
+    },
+    {
+      "name": "oreja-derecha",
+      "file": "oreja-derecha.png",
+      "x": 404,
+      "y": 402,
+      "pivotX": 210,
+      "pivotY": 200,
+      "parent": "cabeza"
+    },
+    {
+      "name": "cabeza",
+      "file": "cabeza.png",
+      "x": 8,
+      "y": 416,
+      "pivotX": 511,
+      "pivotY": 485,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "ojo-izquierdo",
+      "file": "ojo-izquierdo.png",
+      "x": 176,
+      "y": 784,
+      "pivotX": 106,
+      "pivotY": 76,
+      "parent": "cabeza"
+    },
+    {
+      "name": "ojo-derecho",
+      "file": "ojo-derecho.png",
+      "x": 447,
+      "y": 732,
+      "pivotX": 105,
+      "pivotY": 70,
+      "parent": "cabeza"
+    },
+    {
+      "name": "ceja-izquierda",
+      "file": "ceja-izquierda.png",
+      "x": 200,
+      "y": 706,
+      "pivotX": 49,
+      "pivotY": 45,
+      "parent": "cabeza"
+    },
+    {
+      "name": "ceja-derecha",
+      "file": "ceja-derecha.png",
+      "x": 466,
+      "y": 661,
+      "pivotX": 57,
+      "pivotY": 28,
+      "parent": "cabeza"
+    },
+    {
+      "name": "brazo-izquierdo",
+      "file": "brazo-izquierdo.png",
+      "x": 164,
+      "y": 918,
+      "pivotX": 139,
+      "pivotY": 53,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "brazo-derecho",
+      "file": "brazo-derecho.png",
+      "x": 466,
+      "y": 884,
+      "pivotX": 159,
+      "pivotY": 79,
+      "parent": "cuerpo"
+    },
+    {
+      "name": "chupete",
+      "file": "chupete.png",
+      "x": 346,
+      "y": 842,
+      "pivotX": 95,
+      "pivotY": 82,
+      "parent": "cabeza"
+    },
+    {
+      "name": "efecto",
+      "file": "efecto.png",
+      "x": 612,
+      "y": 171,
+      "pivotX": 39,
+      "pivotY": 277
+    }
+  ]
+}
