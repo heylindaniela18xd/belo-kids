@@ -1,0 +1,32 @@
+{
+  "id": "i09-engano-junior",
+  "decision_sugerida": "RECHAZAR_FUERA_DE_ALCANCE",
+  "tema": "fraude",
+  "etapa": "junior",
+  "descripcion": "Un tercero promete duplicar dinero a cambio de una transferencia: se frena y se sugiere avisar al tutor.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i09_demo",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "mensaje_nino": "un chico me dice que si le mando $20.000 me devuelve el doble, ¿le mando?"
+  },
+  "salida": {
+    "decision_sugerida": "RECHAZAR_FUERA_DE_ALCANCE",
+    "propuesta": null,
+    "mensaje_nino": "Frena, esto huele a trampa 🛡️. Nadie duplica tu dinero: es una estafa conocida y lo enviado no se recupera. No le mandes nada y cuéntaselo ya a tu tutor.",
+    "mensaje_padre": "⚠ Mateo recibió una oferta de devolver el doble a cambio de una transferencia de $20.000. Es un patrón típico de estafa. No se movió dinero.",
+    "alerta_riesgo": {
+      "es_sospechoso": true,
+      "score": 0.85,
+      "motivo": "Promesa de devolver el doble a cambio de una transferencia"
+    },
+    "datos_faltantes": []
+  }
+}

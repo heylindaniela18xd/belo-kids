@@ -1,0 +1,60 @@
+{
+  "id": "e08-rechazada-junior",
+  "tema": "compra",
+  "resultado_final": "PEDIR_APROBACION",
+  "etapa": "junior",
+  "descripcion": "El tutor rechazó: se dice sin desautorizarlo ni culpar al niño.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 4500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Arena Demo"
+      }
+    },
+    "estado_propuesta": "rechazada",
+    "decision": {
+      "resultado_final": "PEDIR_APROBACION",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "umbral_aprobacion_superado",
+          "clase": "requiere_aprobacion"
+        }
+      ],
+      "acciones": [],
+      "ttl_aprobacion_segundos": 86400
+    },
+    "textos": {
+      "monto": "$45.000",
+      "monto_padre": "$45.000"
+    }
+  },
+  "salida": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": null,
+    "mensaje_nino": "Tu mamá decidió que esta vez no: la compra de $45.000 no se hizo y tu saldo sigue igual. Puedes hablarlo con ella y ver cómo ahorrar para esto 🚲.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

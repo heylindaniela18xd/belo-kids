@@ -1,0 +1,62 @@
+{
+  "id": "e16-golden-test03-rechazo-cachorro",
+  "tema": "compra",
+  "resultado_final": "PEDIR_APROBACION",
+  "etapa": "cachorro",
+  "golden": "Test-03",
+  "descripcion": "Caso de la ficha BK-16 (Test-03): niña de 8 años triste por un rechazo de la mamá. Contención sin desautorizar y reorientación a la meta.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Lía",
+      "edad": 8
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 1500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Juego Demo"
+      }
+    },
+    "estado_propuesta": "rechazada",
+    "decision": {
+      "resultado_final": "PEDIR_APROBACION",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "aprobacion_obligatoria_por_edad",
+          "clase": "requiere_aprobacion"
+        }
+      ],
+      "acciones": [],
+      "ttl_aprobacion_segundos": 86400
+    },
+    "textos": {
+      "monto": "15 hormiguitas",
+      "meta_nombre": "Bici",
+      "monto_padre": "$15.000"
+    }
+  },
+  "salida": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": null,
+    "mensaje_nino": "Mamá dijo que esta vez no 🐜, y no pasa nada: tus hormiguitas siguen guardadas para tu meta Bici 🚲.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

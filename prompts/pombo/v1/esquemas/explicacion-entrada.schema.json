@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://prompts.belo-kids.invalid/pombo/v1/explicacion-entrada.schema.json",
+  "title": "Entrada de la plantilla de explicación v1",
+  "description": "Lo que el backend envía a Pombo dentro de <entrada>. Es una vista filtrada de propuesta.schema.json y decision.schema.json de BK-6: sin riesgo.score, riesgo.senales, motivos[].detalle, identificadores ni hashes. textos lleva las cifras ya escritas para mostrar; son la única fuente de números de la salida. La respuesta es PomboOutput (pombo-output.schema.json) con un mensaje para el niño y, si corresponde, otro para el tutor.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "etapa_pombo",
+    "nino",
+    "propuesta",
+    "estado_propuesta",
+    "decision",
+    "textos"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "etapa_pombo": {
+      "enum": [
+        "cachorro",
+        "junior",
+        "urbano"
+      ]
+    },
+    "nino": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nombre",
+        "edad"
+      ],
+      "properties": {
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "edad": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 17
+        }
+      }
+    },
+    "tutor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tratamiento"
+      ],
+      "properties": {
+        "tratamiento": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        }
+      }
+    },
+    "propuesta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tipo",
+        "categoria",
+        "recurrente",
+        "monto"
+      ],
+      "properties": {
+        "tipo": {
+          "enum": [
+            "compra",
+            "suscripcion",
+            "transferencia_p2p",
+            "ahorro_meta",
+            "mesada"
+          ]
+        },
+        "categoria": {
+          "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/categoria"
+        },
+        "recurrente": {
+          "type": "boolean"
+        },
+        "monto": {
+          "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/monto"
+        },
+        "comercio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "nombre"
+          ],
+          "properties": {
+            "nombre": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          }
+        },
+        "contraparte": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "nombre"
+          ],
+          "properties": {
+            "nombre": {
+              "type": "string",
+              "maxLength": 80
+            }
+          }
+        }
+      }
+    },
+    "estado_propuesta": {
+      "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/estado_propuesta"
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resultado_final",
+        "momento",
+        "motivos",
+        "acciones"
+      ],
+      "properties": {
+        "resultado_final": {
+          "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/resultado_decision"
+        },
+        "momento": {
+          "enum": [
+            "evaluacion_inicial",
+            "reevaluacion_post_aprobacion"
+          ]
+        },
+        "motivos": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "codigo",
+              "clase"
+            ],
+            "properties": {
+              "codigo": {
+                "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/codigo_motivo"
+              },
+              "clase": {
+                "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/clase_motivo"
+              }
+            }
+          }
+        },
+        "acciones": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "congelar_billetera",
+              "alertar_padre",
+              "alertar_ambos",
+              "revision_padres"
+            ]
+          }
+        },
+        "ttl_aprobacion_segundos": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "saldo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "estado_billetera",
+        "disponible"
+      ],
+      "properties": {
+        "estado_billetera": {
+          "enum": [
+            "activa",
+            "congelada"
+          ]
+        },
+        "disponible": {
+          "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/monto"
+        }
+      }
+    },
+    "textos": {
+      "type": "object",
+      "required": [
+        "monto",
+        "monto_padre"
+      ],
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "description": "Cifras y datos preformateados por el backend. Las claves sin sufijo son para el niño, con su etapa (por ejemplo \"5 hormiguitas\" en cachorro). Las claves terminadas en _padre son para el tutor y van siempre en moneda (por ejemplo \"$5.000\"). Claves conocidas: monto, monto_padre, saldo_disponible, saldo_disponible_padre, umbral, saldo_restante, faltante, monto_meta, meta_nombre, meta_progreso, meta_ahorrado, proxima_mesada, hora_reapertura, ttl, cobros_cantidad, cobros_monto, cobros_ventana, total_acumulado, presupuesto_consumido."
+    }
+  }
+}

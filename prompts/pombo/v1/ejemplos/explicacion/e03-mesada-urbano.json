@@ -1,0 +1,64 @@
+{
+  "id": "e03-mesada-urbano",
+  "tema": "mesada",
+  "resultado_final": "PERMITIR",
+  "etapa": "urbano",
+  "descripcion": "Mesada en tono sobrio y orientado a presupuesto.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Valentina",
+      "edad": 15
+    },
+    "propuesta": {
+      "tipo": "mesada",
+      "categoria": "otros",
+      "recurrente": true,
+      "monto": {
+        "unidades_menores": 10000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "estado_propuesta": "ejecutada",
+    "decision": {
+      "resultado_final": "PERMITIR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "cumple_reglas",
+          "clase": "informativo"
+        }
+      ],
+      "acciones": []
+    },
+    "saldo": {
+      "estado_billetera": "activa",
+      "disponible": {
+        "unidades_menores": 8000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "$100.000",
+      "porcentaje_meta": "20%",
+      "monto_meta": "$20.000",
+      "saldo_disponible": "$80.000",
+      "monto_padre": "$100.000"
+    }
+  },
+  "salida": {
+    "decision_sugerida": "PERMITIR",
+    "propuesta": null,
+    "mensaje_nino": "Mesada acreditada: $100.000. El 20% ($20.000) se asignó a tu meta de ahorro. Te quedan $80.000 para el presupuesto del mes.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

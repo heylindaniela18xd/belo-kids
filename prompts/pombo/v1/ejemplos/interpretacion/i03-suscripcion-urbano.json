@@ -1,0 +1,42 @@
+{
+  "id": "i03-suscripcion-urbano",
+  "decision_sugerida": "PEDIR_APROBACION",
+  "tema": "compra",
+  "etapa": "urbano",
+  "descripcion": "Urbano pide una suscripción mensual: tipo suscripcion y recurrente true.",
+  "comprobacion": {
+    "importe_en_pesos": 6000
+  },
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i03_demo",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Valentina",
+      "edad": 15
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "mensaje_nino": "me quiero suscribir a PassJuego Demo, $6.000 por mes"
+  },
+  "salida": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": {
+      "monto": 6000,
+      "comercio": "PassJuego Demo",
+      "categoria": "juegos",
+      "concepto": "Suscripción mensual a PassJuego Demo",
+      "tipo": "suscripcion",
+      "recurrente": true
+    },
+    "mensaje_nino": "Solicitud de suscripción armada 💡. Se va a evaluar con las reglas de tu cuenta, y las suscripciones nuevas suelen pasar por tu tutor.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

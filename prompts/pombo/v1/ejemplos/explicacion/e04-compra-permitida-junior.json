@@ -1,0 +1,65 @@
+{
+  "id": "e04-compra-permitida-junior",
+  "tema": "compra",
+  "resultado_final": "PERMITIR",
+  "etapa": "junior",
+  "descripcion": "Compra chica dentro de las reglas, ya ejecutada.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "comida",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 350000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Panadería Demo"
+      }
+    },
+    "estado_propuesta": "ejecutada",
+    "decision": {
+      "resultado_final": "PERMITIR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "cumple_reglas",
+          "clase": "informativo"
+        }
+      ],
+      "acciones": []
+    },
+    "saldo": {
+      "estado_billetera": "activa",
+      "disponible": {
+        "unidades_menores": 3650000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "$3.500",
+      "saldo_disponible": "$36.500",
+      "monto_padre": "$3.500"
+    }
+  },
+  "salida": {
+    "decision_sugerida": "PERMITIR",
+    "propuesta": null,
+    "mensaje_nino": "Compra lista: pagaste $3.500 en Panadería Demo. Te quedan $36.500 disponibles para la semana 🐜. Cada compra chica suma, y está bueno saber cuánto va quedando.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

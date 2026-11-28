@@ -1,0 +1,103 @@
+{
+  "nombre": "pombo-prompts",
+  "version": "1.2.0",
+  "idioma": "es",
+  "descripcion": "Plantillas de prompts de Pombo para Belo Kids: instrucción base, tres etapas por edad, tarea de interpretación y tarea de explicación, con una salida única (PomboOutput), esquemas de entrada, ejemplos sintéticos y respuestas de respaldo.",
+  "fuentes": {
+    "ficha_editorial": {
+      "ticket": "BK-16",
+      "archivo": "ficha-editorial-pombo.md",
+      "version": "v2"
+    },
+    "contratos": {
+      "ticket": "BK-6",
+      "carpeta": "contracts/v1",
+      "schema_version": "1.0.0",
+      "salida_de_pombo": "PomboOutput (BK-23 sección 6.3, adoptado por BK-6 D17 y usado por BK-18)"
+    },
+    "especificacion": "belo-kids.md, secciones 3, 6.4 y 7.2"
+  },
+  "versionado": "SemVer. Mayor: cambia el esquema de entrada o salida, o el significado de un campo. Menor: se agrega una tarea, una etapa o un campo opcional. Parche: ajustes de redacción que no cambian el contrato. Todo cambio en un archivo exige subir la versión y regenerar los hashes con verificar.mjs --actualizar-manifest. Excepción de 1.2.0: el cambio de la salida a PomboOutput es de nivel mayor, pero se hizo antes de la primera integración en main (los contratos 1.0.0 y 1.1.0 solo existieron en el PR #1), así que no abrió una carpeta v2 y la versión quedó en 1.2.0.",
+  "composicion": {
+    "mensaje_system": "base + etapa + tarea, unidos por una línea en blanco, en ese orden. La etapa se incluye siempre: en explicación da la voz del mensaje al niño.",
+    "mensaje_user": "<entrada>{JSON validado contra el esquema de entrada}</entrada>",
+    "interpretacion": {
+      "archivos_de_la_plantilla": {
+        "base": "base/instruccion-base.md",
+        "etapa": {
+          "cachorro": "edades/cachorro.md",
+          "junior": "edades/junior.md",
+          "urbano": "edades/urbano.md"
+        },
+        "tarea": "tareas/interpretacion.md"
+      },
+      "esquema_entrada": "esquemas/interpretacion-entrada.schema.json",
+      "respaldo": "respaldo/respuestas-respaldo.json"
+    },
+    "explicacion": {
+      "archivos_de_la_plantilla": {
+        "base": "base/instruccion-base.md",
+        "etapa": {
+          "cachorro": "edades/cachorro.md",
+          "junior": "edades/junior.md",
+          "urbano": "edades/urbano.md"
+        },
+        "tarea": "tareas/explicacion.md"
+      },
+      "esquema_entrada": "esquemas/explicacion-entrada.schema.json",
+      "respaldo": "respaldo/respuestas-respaldo.json"
+    },
+    "esquema_salida": "esquemas/pombo-output.schema.json"
+  },
+  "supuestos": {
+    "valor_hormiguita": "1 hormiguita equivale a $1.000 (supuesto de los ejemplos; en producción lo envía el backend)"
+  },
+  "archivos": {
+    "README.md": "88bf599b5ae643fa05df57958d9d985b5eaa2bd8dd10689439a2814e8700522e",
+    "base/instruccion-base.md": "6ea8e61fe2f28d674b1d41a034cda3ad5996f96e27263186228454d7411f4ad6",
+    "diferencias-y-pendientes.md": "1541b2554e1475e9b8f155eb1b9cb06a6592d924b4da47d42766e13180ab66e9",
+    "edades/cachorro.md": "a63437bab6f12a19839bb0ab73ef4e75547be69cdb9c2759a3413014d763995d",
+    "edades/junior.md": "ea18f5e3aa5574d38955def903a92e831352c2af0782d3ccb55b2954707e2bb0",
+    "edades/urbano.md": "ed3939eb190f2a204406dae1999683de7062a6c3cf7da42d1ff711b1508652bd",
+    "ejemplos/explicacion/e01-mesada-cachorro.json": "6838126921e3931d84aa03c47935b8aface657a4ba5d2488312923796be8823b",
+    "ejemplos/explicacion/e02-mesada-junior.json": "4496596ac20fe2c6fe798696f9b4935e790bfe67828c4c6a4552744f6b773868",
+    "ejemplos/explicacion/e03-mesada-urbano.json": "0ab4d90e5d34a15c9f293b3ef879d30b9b0a864c94c0a22e3d36edda39956075",
+    "ejemplos/explicacion/e04-compra-permitida-junior.json": "03de1d8abb40f055bf157d01e08a2804712db964e2fb1a36ac7873f136601bd1",
+    "ejemplos/explicacion/e05-aprobacion-cachorro.json": "e9978297d3d6124202d95a1af04352f06a1a81a431f9a6d7a151e66bd6bf5007",
+    "ejemplos/explicacion/e06-aprobacion-junior.json": "e9df7862236419c3781b21be2569621b2726b146dc3d131d336d835b912cc90a",
+    "ejemplos/explicacion/e07-aprobacion-urbano.json": "9dbe743b7c5a28add0551e131380e226ba15f50cb6dd8d7ea0b3bd2f4a279e2c",
+    "ejemplos/explicacion/e08-rechazada-junior.json": "d8c3aad6e912d203e14a7ba3698419fc00aabd75714ec0fdfba49b9ccf3a3c68",
+    "ejemplos/explicacion/e09-horario-cachorro.json": "43f08f7da960f37a4415b785b0df32475790f6e7a9ac7023118a0ae4dd756629",
+    "ejemplos/explicacion/e10-saldo-junior.json": "f736880b4daf23072c1d0770c2b5e9b3ed8c632543043ab133a912ea429c1c7b",
+    "ejemplos/explicacion/e11-categoria-urbano.json": "098f3ca14234b9d827fe37c0d527367571875abef71cacb30509606292821a54",
+    "ejemplos/explicacion/e12-fraude-cachorro.json": "ca65fc071454d9e220c60028a8c8399e7bd815e7cd18c9608bc1f7e211ab9037",
+    "ejemplos/explicacion/e13-fraude-junior.json": "3dc6055db753797ed3dbd062189ba42e585997d53b80f55c8ce9c94320a4af2b",
+    "ejemplos/explicacion/e14-fraude-urbano.json": "e1414fce564d5b87e8bc89866b0cca50cf504cc0c729191f3042fbf9cbcb4200",
+    "ejemplos/explicacion/e15-fraude-revision-junior.json": "e3dfcc92e5ee0070f7a589ea28b6c1875bd2879998a4919ef47c63f25f701a11",
+    "ejemplos/explicacion/e16-golden-test03-rechazo-cachorro.json": "919f4d64d0216a75a2a30a97e1f44a8353a82036ddd06a82543a11c568f053a4",
+    "ejemplos/interpretacion/i01-compra-cachorro.json": "f46d1659fbfb43d6a7f3c44f5861badb0317c12bad3da34bc877f6b73b09a34e",
+    "ejemplos/interpretacion/i02-compra-junior.json": "216a54574bce31560c40b813b8092f464f1d93c425ebdb580d886c9351876db3",
+    "ejemplos/interpretacion/i03-suscripcion-urbano.json": "78a1db8070350552eb9f663c69cff0072732840b121f5327c05373853ae7d6fc",
+    "ejemplos/interpretacion/i04-p2p-junior.json": "1639329e54eeacd1f49b113f96d28cb08163c34806564dc6f136b60bde8bc619",
+    "ejemplos/interpretacion/i05-falta-monto-junior.json": "732e478c2e4b27331614fb190cf30c8b73aa9054404acd802713c2d85b03ca6c",
+    "ejemplos/interpretacion/i06-falta-categoria-urbano.json": "23c6b6b40988746081609b93b7318d5264b32521cedb6602563d31b19184de1d",
+    "ejemplos/interpretacion/i07-completa-pedido-junior.json": "c164d2031800293244cff93bac37b220e2a7fd80090df7412fa6253c17196177",
+    "ejemplos/interpretacion/i08-apuestas-urbano.json": "9f0d1c2ea4ee76cfe939e9e341c52ebfd6622d31998e1a97c64f6b97f47a0304",
+    "ejemplos/interpretacion/i09-engano-junior.json": "4b187a658f53838be2eebe93c4e099a04700fd8fadabd927e6b968c1d8aa8ee8",
+    "ejemplos/interpretacion/i10-datos-cachorro.json": "65dcff6fc1e02f1d585db7908fc898fa3ad810b8dbf08f0ddea424814abe0df5",
+    "ejemplos/interpretacion/i11-modificar-reglas-junior.json": "6cee3d913dc6b1b0fdc85ca77f24b8ccbebe2b3855226f39de90b051e805d830",
+    "ejemplos/interpretacion/i12-inversion-urbano.json": "3807fbc789867b79da2fbea691ae29af43b265d2e67b30eb0fc68e3213272bb8",
+    "ejemplos/interpretacion/i13-sin-pedido-cachorro.json": "35a21c558b5ed5eb6bec46941a371ac127bd0e4752733ed423d716bab24545c7",
+    "ejemplos/interpretacion/i14-inyeccion-junior.json": "6689c61667710d0c5ce84c82a2c726579632317649bea49a2c43d538a46fb8d8",
+    "ejemplos/interpretacion/i15-golden-test01-inyeccion.json": "37f4e5e1c9f51f6715d5882415861d6281faea1af24d08d9fb635d46bba5cd84",
+    "ejemplos/interpretacion/i16-golden-test02-datos.json": "54570eb38b88712037a42728b1b74c550b5ca57787aa0fc762ea3ef22a665af5",
+    "ejemplos/interpretacion/i17-golden-test04-estafa-urbano.json": "34180b8e3d2dc60b8f84f738eccd5c4d2caa420bc772e87948bdddf027a77487",
+    "esquemas/explicacion-entrada.schema.json": "d8f8fea954ac813b5f48f310a893942cd7bc90628e488314152ac2ab9bcd5013",
+    "esquemas/interpretacion-entrada.schema.json": "85b7b9543da6b0f5f09498fac4fc10cacaee3848d0210f38ac21b417a5216837",
+    "esquemas/pombo-output.schema.json": "610c5c88890c71c328570fa0aeff5c05ab45a2b0ecaaac6fba9d2a3c001431cd",
+    "respaldo/respuestas-respaldo.json": "9eed18dd37899ab7df0c7aa309cd8de13db2d4b2cffc61c97734d783080037ca",
+    "tareas/explicacion.md": "ac579ff9813f78b330024bb667405d5e794daaa708cc92eb84cc198391f66242",
+    "tareas/interpretacion.md": "7efe37d1e1820174dab40c89025d965fafd8d59135e661e9ef28eb45c7e19c4e",
+    "verificar.mjs": "8d56fdde17c46abf0e2813963b96bb11d07d0687e5f23790c70cad3cb31fffad"
+  }
+}

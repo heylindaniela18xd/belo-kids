@@ -1,0 +1,70 @@
+{
+  "id": "e12-fraude-cachorro",
+  "tema": "fraude",
+  "resultado_final": "BLOQUEAR",
+  "etapa": "cachorro",
+  "descripcion": "Cobros sospechosos: sin cifras de riesgo para el niño pequeño.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "otros",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 100000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Tienda Demo"
+      }
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "riesgo_alto",
+          "clase": "riesgo"
+        }
+      ],
+      "acciones": [
+        "congelar_billetera",
+        "alertar_ambos"
+      ]
+    },
+    "saldo": {
+      "estado_billetera": "congelada",
+      "disponible": {
+        "unidades_menores": 3650000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    },
+    "textos": {
+      "monto": "1 hormiguita",
+      "monto_padre": "$1.000"
+    }
+  },
+  "salida": {
+    "decision_sugerida": "BLOQUEAR",
+    "propuesta": null,
+    "mensaje_nino": "Pausamos tu billetera un ratito para cuidarte 🛑, y tus hormiguitas siguen igual 🐜. Ya le avisamos a mamá.",
+    "mensaje_padre": "⚠ Se pausó la billetera de Sofi por un cobro sospechoso de $1.000. La operación quedó bloqueada. Revisa la actividad en la app Belo.",
+    "alerta_riesgo": {
+      "es_sospechoso": true,
+      "score": 0.9,
+      "motivo": "Cobros sospechosos que el motor detuvo"
+    },
+    "datos_faltantes": []
+  }
+}

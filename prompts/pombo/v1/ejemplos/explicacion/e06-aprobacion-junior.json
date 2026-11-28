@@ -1,0 +1,71 @@
+{
+  "id": "e06-aprobacion-junior",
+  "tema": "compra",
+  "resultado_final": "PEDIR_APROBACION",
+  "etapa": "junior",
+  "descripcion": "Compra que supera el umbral automático.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 4500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Arena Demo"
+      }
+    },
+    "estado_propuesta": "pendiente_aprobacion",
+    "decision": {
+      "resultado_final": "PEDIR_APROBACION",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "umbral_aprobacion_superado",
+          "clase": "requiere_aprobacion"
+        }
+      ],
+      "acciones": [],
+      "ttl_aprobacion_segundos": 86400
+    },
+    "textos": {
+      "monto": "$45.000",
+      "umbral": "$30.000",
+      "ttl": "24 horas",
+      "saldo_disponible_padre": "$120.000",
+      "monto_padre": "$45.000"
+    },
+    "saldo": {
+      "estado_billetera": "activa",
+      "disponible": {
+        "unidades_menores": 12000000,
+        "exponente": 2,
+        "moneda": "ARS"
+      }
+    }
+  },
+  "salida": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": null,
+    "mensaje_nino": "Este pase cuesta $45.000 y supera tu límite automático de $30.000 ⏳. Tu pedido ya está con tu mamá, con todos los datos. Todavía no se sabe qué dirá, y tu saldo no cambia mientras tanto.",
+    "mensaje_padre": "Mateo pidió $45.000 en Arena Demo (juegos). Supera el umbral automático de $30.000. Saldo disponible: $120.000. Decide en la app Belo: aprobar o rechazar. Tienes 24 horas.",
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

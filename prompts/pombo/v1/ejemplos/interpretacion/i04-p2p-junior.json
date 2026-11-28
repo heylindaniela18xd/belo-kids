@@ -1,0 +1,56 @@
+{
+  "id": "i04-p2p-junior",
+  "decision_sugerida": "PEDIR_APROBACION",
+  "tema": "transferencia",
+  "etapa": "junior",
+  "descripcion": "Transferencia a una persona de la agenda: tipo transferencia_p2p, comercio null y contraparte copiada de contactos_conocidos.",
+  "comprobacion": {
+    "importe_en_pesos": 5000
+  },
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i04_demo",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "mensaje_nino": "pásale $5.000 a Lucía",
+    "contactos_conocidos": [
+      {
+        "contacto_id": "contacto_lucia_demo",
+        "nombre": "Lucía Demo"
+      },
+      {
+        "contacto_id": "contacto_abuela_demo",
+        "nombre": "Abuela Demo"
+      }
+    ]
+  },
+  "salida": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": {
+      "monto": 5000,
+      "comercio": null,
+      "categoria": "otros",
+      "concepto": "Transferencia a Lucía Demo",
+      "tipo": "transferencia_p2p",
+      "recurrente": false,
+      "contraparte": {
+        "contacto_id": "contacto_lucia_demo",
+        "nombre": "Lucía Demo"
+      }
+    },
+    "mensaje_nino": "Armé tu pedido para Lucía Demo 💡. Se revisa con las reglas y tu tutor puede verlo. Todavía no se movió nada.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

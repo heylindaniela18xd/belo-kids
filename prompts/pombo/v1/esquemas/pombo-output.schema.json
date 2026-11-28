@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/pombo-output.schema.json",
+  "title": "PomboOutput v1",
+  "description": "Salida única de Pombo (BK-23 sección 6.3, adoptada por D17) para las tareas de interpretación, explicación y revisión de cobro. Es la frontera F2: el orquestador la valida y la traduce según 04-contratos.md sección 2.1. Excepción a las reglas de versión: no lleva schema_version porque la produce el modelo; la versión la fija el prompt (manifest de prompts/pombo) y el orquestador la registra en el payload de auditoría. Esta copia es la fuente de verdad; las copias de evals/pombo y prompts/pombo se reemplazan cuando cambia.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decision_sugerida", "propuesta", "mensaje_nino", "mensaje_padre", "alerta_riesgo", "datos_faltantes"],
+  "properties": {
+    "decision_sugerida": {
+      "enum": ["PERMITIR", "PEDIR_APROBACION", "BLOQUEAR", "PEDIR_DATOS", "INFORMATIVA", "RECHAZAR_FUERA_DE_ALCANCE"],
+      "description": "Solo se audita. El motor de reglas no la lee."
+    },
+    "propuesta": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["monto", "comercio", "categoria", "concepto"],
+          "properties": {
+            "monto": { "type": "number", "exclusiveMinimum": 0, "description": "Unidades mayores (pesos), con hasta tantos decimales como el exponente de la billetera. El orquestador la convierte a unidades menores." },
+            "comercio": { "type": ["string", "null"], "maxLength": 80 },
+            "categoria": { "$ref": "comun.schema.json#/$defs/categoria" },
+            "concepto": { "type": "string", "maxLength": 120 },
+            "tipo": {
+              "enum": ["compra", "suscripcion", "transferencia_p2p"],
+              "description": "Opcional, agregado por BK-6 a la forma de BK-23. Sin él, el tipo es compra. Pombo nunca propone mesada ni ahorro_meta (los arma el planificador)."
+            },
+            "recurrente": { "type": "boolean", "description": "Opcional. Sin él, false; suscripcion implica true." },
+            "contraparte": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["contacto_id"],
+              "description": "Opcional y obligatoria con tipo transferencia_p2p. contacto_id sale de la agenda que el backend le pasa a Pombo; Pombo no inventa destinatarios.",
+              "properties": {
+                "contacto_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" },
+                "nombre": { "type": "string", "maxLength": 80 }
+              }
+            }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "tipo": { "const": "transferencia_p2p" } }, "required": ["tipo"] },
+              "then": { "required": ["contraparte"] },
+              "else": { "not": { "required": ["contraparte"] } }
+            }
+          ]
+        }
+      ]
+    },
+    "mensaje_nino": { "type": ["string", "null"], "maxLength": 600 },
+    "mensaje_padre": { "type": ["string", "null"], "maxLength": 400 },
+    "alerta_riesgo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["es_sospechoso", "score", "motivo"],
+      "properties": {
+        "es_sospechoso": { "type": "boolean" },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "motivo": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "datos_faltantes": { "type": "array", "items": { "type": "string" } }
+  }
+}

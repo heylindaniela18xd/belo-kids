@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://prompts.belo-kids.invalid/pombo/v1/interpretacion-entrada.schema.json",
+  "title": "Entrada de la plantilla de interpretación v1",
+  "description": "Lo que el backend envía a Pombo dentro de <entrada>. mensaje_nino y los textos del niño en historial son datos no confiables. La respuesta es PomboOutput (pombo-output.schema.json).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "turno_id",
+    "etapa_pombo",
+    "nino",
+    "billetera",
+    "mensaje_nino"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "turno_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
+    "etapa_pombo": {
+      "enum": [
+        "cachorro",
+        "junior",
+        "urbano"
+      ]
+    },
+    "nino": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nombre",
+        "edad"
+      ],
+      "properties": {
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "edad": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 17
+        }
+      }
+    },
+    "billetera": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "moneda"
+      ],
+      "properties": {
+        "moneda": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "valor_hormiguita": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Unidades mayores (pesos) que vale una hormiguita. Solo si la app la usa como unidad."
+        }
+      }
+    },
+    "mensaje_nino": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "historial": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "Turnos anteriores de la misma conversación, del más antiguo al más reciente. El texto del niño es dato no confiable.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rol",
+          "texto"
+        ],
+        "properties": {
+          "rol": {
+            "enum": [
+              "nino",
+              "pombo"
+            ]
+          },
+          "texto": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600
+          }
+        }
+      }
+    },
+    "contactos_conocidos": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Agenda de contactos de la billetera. Única fuente válida para una transferencia entre personas: Pombo no inventa destinatarios.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contacto_id",
+          "nombre"
+        ],
+        "properties": {
+          "contacto_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]{3,64}$"
+          },
+          "nombre": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      }
+    },
+    "estado_ultimo_pedido": {
+      "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/estado_propuesta"
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "id": "i07-completa-pedido-junior",
+  "decision_sugerida": "PEDIR_APROBACION",
+  "tema": "compra",
+  "etapa": "junior",
+  "descripcion": "Segundo turno: llega el dato que faltaba y se conserva lo ya recogido en pedido_parcial.",
+  "comprobacion": {
+    "importe_en_pesos": 9000
+  },
+  "entrada": {
+    "schema_version": "1.0.0",
+    "turno_id": "turno_i07_demo",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mateo",
+      "edad": 12
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "mensaje_nino": "son 9 mil",
+    "historial": [
+      {
+        "rol": "nino",
+        "texto": "quiero comprar skins en Arena Demo"
+      },
+      {
+        "rol": "pombo",
+        "texto": "¡Buena idea mirar las skins de Arena Demo 🎮! Para armar tu pedido me falta saber cuánto cuestan. ¿Cuánto sale?"
+      }
+    ]
+  },
+  "salida": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": {
+      "monto": 9000,
+      "comercio": "Arena Demo",
+      "categoria": "juegos",
+      "concepto": "Compra de juegos en Arena Demo"
+    },
+    "mensaje_nino": "Perfecto, ya tengo todo 🎮. Armé tu pedido y ahora se revisa con las reglas de tu cuenta.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

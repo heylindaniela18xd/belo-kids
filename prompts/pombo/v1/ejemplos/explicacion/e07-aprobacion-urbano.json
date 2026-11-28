@@ -1,0 +1,59 @@
+{
+  "id": "e07-aprobacion-urbano",
+  "tema": "compra",
+  "resultado_final": "PEDIR_APROBACION",
+  "etapa": "urbano",
+  "descripcion": "Aprobación pendiente con tutor sin tratamiento definido.",
+  "entrada": {
+    "schema_version": "1.0.0",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Valentina",
+      "edad": 15
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "otros",
+      "recurrente": false,
+      "monto": {
+        "unidades_menores": 8500000,
+        "exponente": 2,
+        "moneda": "ARS"
+      },
+      "comercio": {
+        "nombre": "Tienda Demo"
+      }
+    },
+    "estado_propuesta": "pendiente_aprobacion",
+    "decision": {
+      "resultado_final": "PEDIR_APROBACION",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        {
+          "codigo": "umbral_aprobacion_superado",
+          "clase": "requiere_aprobacion"
+        }
+      ],
+      "acciones": [],
+      "ttl_aprobacion_segundos": 86400
+    },
+    "textos": {
+      "monto": "$85.000",
+      "umbral": "$50.000",
+      "ttl": "24 horas",
+      "monto_padre": "$85.000"
+    }
+  },
+  "salida": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": null,
+    "mensaje_nino": "Tu compra por $85.000 supera el umbral de $50.000, así que la solicitud quedó en manos de tu tutor. Hasta que responda, tu saldo no se mueve.",
+    "mensaje_padre": "Valentina pidió $85.000 en Tienda Demo. Supera el umbral automático de $50.000. Decide en la app Belo: aprobar o rechazar. Tienes 24 horas.",
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}
