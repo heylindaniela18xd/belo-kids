@@ -4,7 +4,7 @@
   "resultado_final": "BLOQUEAR",
   "etapa": "junior",
   "destinatario": "padre",
-  "descripcion": "Alerta de riesgo al tutor con ⚠️, hechos y sin puntaje.",
+  "descripcion": "Alerta de riesgo al tutor con ⚠️, hechos y sin puntaje. Incluye la acción revision_padres de BK-6 D16.",
   "entrada": {
     "schema_version": "1.0.0",
     "destinatario": "padre",
@@ -38,7 +38,8 @@
       ],
       "acciones": [
         "congelar_billetera",
-        "alertar_ambos"
+        "alertar_ambos",
+        "revision_padres"
       ]
     },
     "saldo": {
@@ -59,6 +60,6 @@
   "salida": {
     "schema_version": "1.0.0",
     "destinatario": "padre",
-    "mensaje": "⚠️ Se congeló la billetera de Mateo como medida preventiva. Se detectaron 4 cobros de Tienda Demo por $3.200 en total en 10 minutos (riesgo alto). La operación de $800 no se ejecutó. Revisa los cobros en la app Belo."
+    "mensaje": "⚠️ Se congeló la billetera de Mateo como medida preventiva. Se detectaron 4 cobros de Tienda Demo por $3.200 en total en 10 minutos (riesgo alto). La operación de $800 no se ejecutó y quedó para que la revises en la app Belo."
   }
 }

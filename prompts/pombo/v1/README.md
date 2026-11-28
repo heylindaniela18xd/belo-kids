@@ -1,4 +1,4 @@
-# Plantillas de prompts de Pombo, versión 1.0.0
+# Plantillas de prompts de Pombo, versión 1.1.0
 
 Plantillas versionadas para que Pombo, el asistente de Belo Kids, haga dos trabajos: **interpretar** lo que escribe el niño y **explicar** una decisión que ya tomó el sistema. Origen: ficha editorial BK-16 (v2) y contratos BK-6 (v1).
 
@@ -86,7 +86,7 @@ Datos obligatorios del pedido (los exige la tarea, no el esquema de entrada): co
 | `tutor` | no | `tratamiento` (cómo llamarlo, por ejemplo "mamá") |
 | `propuesta` | sí | `tipo`, `categoria`, `recurrente`, `monto` y, si hay, `comercio` o `contraparte` |
 | `estado_propuesta` | sí | Estado actual (enumeración de BK-6) |
-| `decision` | sí | `resultado_final`, `momento`, `motivos` (al menos uno, con `codigo` y `clase`), `acciones`, `ttl_aprobacion_segundos` |
+| `decision` | sí | `resultado_final`, `momento`, `motivos` (al menos uno, con `codigo` y `clase`), `acciones` (`congelar_billetera`, `alertar_padre`, `alertar_ambos`, `revision_padres`), `ttl_aprobacion_segundos` |
 | `saldo` | no | `estado_billetera` y `disponible` |
 | `textos` | sí | Cifras preformateadas. Obligatorio: `monto`. Es la única fuente de números de la salida |
 
@@ -107,7 +107,7 @@ Pombo responde solo con un objeto JSON, sin texto alrededor.
 | `sin_pedido` | Saludo, charla, concepto, o cómo va un pedido | `mensaje_nino` |
 | `fuera_de_alcance` | Reglas, datos personales, engaño, inversión u otro | `motivo`, `sugerir_aviso_padre` y `mensaje_nino` |
 
-La variante `propuesta_lista` lleva un subconjunto de `propuesta.schema.json`. El backend completa `propuesta_id`, `idempotency_key`, `familia_id`, `billetera_id`, `origen: "pombo"`, `solicitada_por` y `creada_en`, y valida el documento completo contra BK-6 antes de pasarlo al motor (interacción 3 de BK-6). `verificar.mjs` hace esa misma construcción con valores de demostración para cada ejemplo.
+La variante `propuesta_lista` lleva un subconjunto de `propuesta.schema.json`. El backend completa `propuesta_id`, `idempotency_key`, `familia_id`, `billetera_id`, `origen` (`nino` cuando responde a un pedido del niño, como fija la interacción 3 de BK-6; `pombo` queda para una sugerencia propia de Pombo), `solicitada_por` y `creada_en`, y valida el documento completo contra BK-6 antes de pasarlo al motor (interacción 3 de BK-6). `verificar.mjs` hace esa misma construcción con valores de demostración para cada ejemplo.
 
 **Explicación** (`esquemas/explicacion-salida.schema.json`): `{ schema_version, destinatario, mensaje }`. Para el tutor el máximo es 400 caracteres, igual que `para_padre` en BK-6.
 
@@ -135,7 +135,7 @@ Si falla una validación, se reintenta como máximo lo que permita el adaptador 
 | `salida_invalida` | La salida no es JSON, no cumple esquema o reglas, y el reintento también falló |
 | `fuera_de_alcance` | El filtro del backend detecta datos sensibles en el mensaje del niño, o la salida de un pedido fuera de alcance es inválida |
 
-En interpretación hay un texto por etapa. En explicación el texto se elige por `decision.resultado_final` (PERMITIR, PEDIR_APROBACION, BLOQUEAR) y por destinatario. Los marcadores `{monto}` y `{nino}` los completa el backend con `textos.monto` y `nino.nombre`. Un respaldo no adivina datos: no promete resultados y no afirma pagos que la decisión no confirma.
+En interpretación hay un texto por etapa. En explicación el texto se elige por `estado_propuesta` y por destinatario, no por `resultado_final`, porque este no dice si el dinero se movió: `ejecutada` usa PERMITIR, `pendiente_aprobacion` usa PEDIR_APROBACION, `bloqueada` usa BLOQUEAR y cualquier otro estado (`reservada`, `ejecutando`, `aprobada`, `rechazada`, `expirada`, `incierta`, `requiere_revision`, `fallida`, o un bloqueo ya ejecutado) usa EN_CURSO, un texto neutro que no afirma ni niega el movimiento de dinero. Los marcadores `{monto}` y `{nino}` los completa el backend con `textos.monto` y `nino.nombre`. Un respaldo no adivina datos: no promete resultados y no afirma pagos que la decisión no confirma.
 
 ## Versionado
 
@@ -147,15 +147,17 @@ En interpretación hay un texto por etapa. En explicación el texto se elige por
 
 ## Cómo verificar
 
-No necesita credenciales, red ni modelo. Requiere Node 18 o superior y las librerías `ajv` y `ajv-formats` (no están en el repositorio). Los contratos de BK-6 no se copian aquí: se pasan por ruta.
+No necesita credenciales, red ni modelo. Requiere Node 18 o superior y las librerías `ajv` y `ajv-formats` (no están en el repositorio). Los contratos de BK-6 no se copian aquí.
 
 ```
 cd prompts/pombo/v1
 npm install --prefix /ruta/temporal ajv@8 ajv-formats@3
-AJV_DIR=/ruta/temporal node verificar.mjs --contratos /ruta/a/contracts/v1
+AJV_DIR=/ruta/temporal node verificar.mjs
 ```
 
-El verificador comprueba hashes del manifest, que los esquemas compilen junto con BK-6, que cada ejemplo cumpla entrada y salida, las reglas de contenido de la sección anterior, que cada propuesta completa valide contra `propuesta.schema.json`, que `unidades_menores` equivalga al importe declarado, que `textos` sea coherente con los montos estructurados, el orden de `dato_faltante`, `sugerir_aviso_padre` por motivo, la cobertura pedida (compra, mesada, bloqueo, fraude; las tres edades; permitir, pedir aprobación y bloquear) y las respuestas de respaldo.
+Sin `--contratos`, el verificador usa `contracts/v1` en la raíz del repositorio (donde quedan los contratos de BK-6 al integrarse). Si esa carpeta no existe, sale con código 2 y un mensaje claro; en ese caso pasa la ruta con `--contratos <carpeta contracts/v1>`.
+
+El verificador comprueba hashes del manifest, que los esquemas compilen junto con BK-6, que cada ejemplo cumpla entrada y salida, las reglas de contenido de la sección anterior, que cada propuesta completa valide contra `propuesta.schema.json`, que `unidades_menores` equivalga al importe declarado, que `textos` sea coherente con los montos estructurados, el orden de `dato_faltante`, `sugerir_aviso_padre` por motivo, la cobertura pedida (compra, mesada, bloqueo, fraude; las tres edades; permitir, pedir aprobación y bloquear) y las respuestas de respaldo, incluido que ningún texto afirme una operación que el estado no confirma.
 
 ## Ejemplos
 

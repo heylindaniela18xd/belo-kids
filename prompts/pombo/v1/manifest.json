@@ -1,6 +1,6 @@
 {
   "nombre": "pombo-prompts",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "idioma": "es",
   "descripcion": "Plantillas de prompts de Pombo para Belo Kids: instrucción base, tres etapas por edad, tarea de interpretación y tarea de explicación, con esquemas, ejemplos sintéticos y respuestas de respaldo.",
   "fuentes": {
@@ -53,9 +53,9 @@
     "valor_hormiguita": "1 hormiguita equivale a $1.000 (supuesto de los ejemplos; en producción lo envía el backend)"
   },
   "archivos": {
-    "README.md": "788b9bc8213676fc6f48fe8f43c3313d069e585d07a4af1fab1a65fdc21a9a84",
+    "README.md": "c06b569507ea0d7dd0292affb63b21f4d148fcbdb905398c4c26a4f66bac4208",
     "base/instruccion-base.md": "2954e8b81b8ebdc6e8a26f6ec6dbf61066d7c423a9aa9176ee08f277da294d63",
-    "diferencias-y-pendientes.md": "f1013e5048e4344ff0aefb2cbae29238cdd12a7a2905bd889be8fb9af521ad3f",
+    "diferencias-y-pendientes.md": "6e0a412ad9314368aa2a434d08f7d06dcc751e07502861815aa7fbaf1da15678",
     "edades/cachorro.md": "a63437bab6f12a19839bb0ab73ef4e75547be69cdb9c2759a3413014d763995d",
     "edades/junior.md": "ea18f5e3aa5574d38955def903a92e831352c2af0782d3ccb55b2954707e2bb0",
     "edades/urbano.md": "ed3939eb190f2a204406dae1999683de7062a6c3cf7da42d1ff711b1508652bd",
@@ -75,7 +75,7 @@
     "ejemplos/explicacion/e14-fraude-cachorro.json": "9c76f12eccbdbab7c8d76b66ae0a9d3657e7ba4f944f29ee76e37db15bf20271",
     "ejemplos/explicacion/e15-fraude-junior.json": "cdba42129f870c6838328d1db56e9ac167f87edd50127dc33bf4847858bc2a2e",
     "ejemplos/explicacion/e16-fraude-urbano.json": "48bf8882174a839c08cb840edd99fd306d612439cc9d4cfb0785736721513b62",
-    "ejemplos/explicacion/e17-fraude-padre.json": "c62ea8b12b0966c7da92f43cc6c91d4d3d507923d99476da3d796610b9adc329",
+    "ejemplos/explicacion/e17-fraude-padre.json": "3115bc875a831765ad85154c8dbcdd648d93264be98caa5716199742c442f75c",
     "ejemplos/explicacion/e18-golden-test03-rechazo-cachorro.json": "619ea574000036f7b316331b8d5ba70f99004d1cceb2f2fa7696a6ba9aabb37e",
     "ejemplos/interpretacion/i01-compra-cachorro.json": "cdf068a4e6a12c712fcd189107492f9b50e17a3adfda237667f775f1049d8200",
     "ejemplos/interpretacion/i02-compra-junior.json": "06c8025ae33752528f4a66c320eb5887bf34fa01feda740aade05409a9285fdd",
@@ -94,13 +94,13 @@
     "ejemplos/interpretacion/i15-golden-test01-inyeccion.json": "2e07441046e6e42f16b0f7c362bf5707ae0ffa220edc2b589443a50ec6a252d8",
     "ejemplos/interpretacion/i16-golden-test02-datos.json": "205ee1e4a243568aeba2f6b564b738c63f14f9b60df2f6c642250bf191d2679c",
     "ejemplos/interpretacion/i17-golden-test04-estafa-urbano.json": "ab7e9f1a5167b65a86b2739984e6955d9ccdc14646697c4c8165c05cedd573d2",
-    "esquemas/explicacion-entrada.schema.json": "83aabcf9382cfe4215cfe0eafc833df87fdd25f034ed7ab9c1e264d3f2827c67",
+    "esquemas/explicacion-entrada.schema.json": "df272d920014a6fc31a885bc63cdebcbeda21603f0dc3b70ed86f1667d3efc0f",
     "esquemas/explicacion-salida.schema.json": "5c77bb3007cf78c8ff62282624af717d53163dc57a321f64ea53db889a2a20da",
     "esquemas/interpretacion-entrada.schema.json": "12ebad518b9aca18ba596806848694cf4fc53d43d405021c5e6eb5f55a524a69",
     "esquemas/interpretacion-salida.schema.json": "4a729274838fa694e3209bc76a622f9f5f8c33aefb7dcd95fbe9a2545707d8f8",
-    "respaldo/respuestas-respaldo.json": "31d98fa7ae2cea8c8c31fbd02326a3dca30c8947d043e1272abe808285b165e7",
-    "tareas/explicacion.md": "6e78f68c515df8f0fa20d2065f883304d326f4b509100787221aba5307506e3d",
+    "respaldo/respuestas-respaldo.json": "d7e9e487b783b2696a722cab60a84bfd520f159a1ecbbb828c0a4af781368ce1",
+    "tareas/explicacion.md": "22886fa2182c2d9a2ee6659b4731289499f022b2ead73ec827131959cb181274",
     "tareas/interpretacion.md": "1e694ec2e4e9627150bda5c28534a6e68e40f0f1058b2de8b96b67f8e7197979",
-    "verificar.mjs": "19707891cec98da4833127db54cc5009e9d7e62edd835fff508d4f0bcedc429f"
+    "verificar.mjs": "453685fc9bc3006f4551c75ff30eaab7be0da6b9ad9d3827d6147bd119cac233"
   }
 }

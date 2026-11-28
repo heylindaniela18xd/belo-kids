@@ -72,7 +72,7 @@
         "acciones": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "enum": ["congelar_billetera", "alertar_padre", "alertar_ambos"] }
+          "items": { "enum": ["congelar_billetera", "alertar_padre", "alertar_ambos", "revision_padres"] }
         },
         "ttl_aprobacion_segundos": { "type": ["integer", "null"], "minimum": 1 }
       }

@@ -1,4 +1,4 @@
-# Diferencias con las fuentes, supuestos y pendientes (v1.0.0)
+# Diferencias con las fuentes, supuestos y pendientes (v1.1.0)
 
 Las fuentes (ficha BK-16 v2 y contratos BK-6 v1) no se modificaron. Donde se contradicen entre sí o con la especificación, las plantillas siguen los contratos y la especificación, y la diferencia queda anotada aquí para que sus dueños la resuelvan.
 
@@ -27,11 +27,14 @@ Las fuentes (ficha BK-16 v2 y contratos BK-6 v1) no se modificaron. Donde se con
 
 ## Pendientes y límites
 
-1. **Evaluación con un modelo real.** Los ejemplos son referencias redactadas a mano y el verificador no llama a ningún modelo. Falta ejecutar las plantillas contra un modelo y medir con la rúbrica de la ficha §7.1. Requiere credenciales y el adaptador de BK-23, fuera del alcance de este ticket.
-2. **Confirmar con BK-16** el punto 5 (compra de cachorro aprobada automáticamente en §4.2) y el valor de la hormiguita.
-3. **Confirmar con BK-6** si las variantes internas de Pombo (`falta_dato`, `sin_pedido`, `fuera_de_alcance`) y la vista filtrada de explicación deben documentarse en `04-contratos.md`.
-4. **Quién escribe `textos`.** El backend debe implementar el formateo por destinatario y etapa. No está implementado ni especificado fuera de este documento y del README.
-5. **Validación en tiempo de ejecución.** Las reglas de contenido (cifras, largo, emojis, frases prohibidas, estado) existen solo en `verificar.mjs`. El backend debe replicarlas para cada respuesta real.
-6. **Contratos BK-6 fuera del repositorio.** Viven en `.ai/tasks/BK-6/contracts/v1`. El verificador recibe la ruta por parámetro. Si BK-6 se incorpora al repositorio, esa ruta puede quedar por defecto.
-7. **`ajv` no está en el repositorio.** El verificador necesita `ajv` y `ajv-formats`. No se agregó un `package.json` para no crear estructura fuera de `prompts/pombo/v1/`.
-8. **Interpretación de importes.** Frases como "45 mil", "medio palo" o importes en otra moneda dependen del modelo. El backend valida el monto con BK-6, pero un monto mal interpretado pasa el esquema. Por eso la propuesta siempre pasa por el motor y, cuando es necesario, por la aprobación del tutor.
+1. **Contrato de salida.** Este PR define cuatro variantes de interpretación y un `mensaje` de explicación. BK-6 D17 y las evaluaciones de BK-18 usan el `PomboOutput` único de BK-23. Debe quedar una sola forma. Decisión del usuario pendiente de aplicar en esta rama.
+2. **Revisión de cobros de D16.** BK-6 (D16 e interacción 20) llama a Pombo en cada cobro con tarjeta para que solo pueda agregar `revision_padres`. Estas plantillas cubren interpretación y explicación; esa revisión no tiene prompt ni esquema. Falla de forma segura (una respuesta inválida o tardía no escala y se audita), pero es un contrato sin cubrir. Falta decidir si se abre un ticket de seguimiento o si en el MVP solo el detector determinista marca `revision_padres`.
+
+3. **Evaluación con un modelo real.** Los ejemplos son referencias redactadas a mano y el verificador no llama a ningún modelo. Falta ejecutar las plantillas contra un modelo y medir con la rúbrica de la ficha §7.1. Requiere credenciales y el adaptador de BK-23, fuera del alcance de este ticket.
+4. **Confirmar con BK-16** el punto 5 (compra de cachorro aprobada automáticamente en §4.2) y el valor de la hormiguita.
+5. **Confirmar con BK-6** si las variantes internas de Pombo (`falta_dato`, `sin_pedido`, `fuera_de_alcance`) y la vista filtrada de explicación deben documentarse en `04-contratos.md`.
+6. **Quién escribe `textos`.** El backend debe implementar el formateo por destinatario y etapa. No está implementado ni especificado fuera de este documento y del README.
+7. **Validación en tiempo de ejecución.** Las reglas de contenido (cifras, largo, emojis, frases prohibidas, estado) existen solo en `verificar.mjs`. El backend debe replicarlas para cada respuesta real.
+8. **Contratos BK-6 fuera de `main`.** Mientras el PR de BK-6 no se integre, el verificador necesita `--contratos <ruta>`. Sin el parámetro busca `contracts/v1` en la raíz del repositorio, donde quedarán al integrarse.
+9. **`ajv` no está en el repositorio.** El verificador necesita `ajv` y `ajv-formats`. No se agregó un `package.json` para no crear estructura fuera de `prompts/pombo/v1/`.
+10. **Interpretación de importes.** Frases como "45 mil", "medio palo" o importes en otra moneda dependen del modelo. El backend valida el monto con BK-6, pero un monto mal interpretado pasa el esquema. Por eso la propuesta siempre pasa por el motor y, cuando es necesario, por la aprobación del tutor.

@@ -3,7 +3,8 @@
 //
 // Uso:
 //   AJV_DIR=<carpeta con node_modules que tenga ajv y ajv-formats> \
-//   node verificar.mjs --contratos <carpeta contracts/v1 de BK-6> [--actualizar-manifest]
+//   node verificar.mjs [--contratos <carpeta contracts/v1 de BK-6>] [--actualizar-manifest]
+//   Sin --contratos usa contracts/v1 en la raíz del repositorio.
 //
 // Qué comprueba:
 //   1. Manifest: cada archivo listado existe y su sha256 coincide; no hay archivos sin listar.
@@ -24,8 +25,8 @@ const aqui = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const arg = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const actualizar = args.includes('--actualizar-manifest');
-const dirContratos = arg('--contratos');
-if (!dirContratos) { console.error('Falta --contratos <carpeta contracts/v1 de BK-6>.'); process.exit(2); }
+const dirContratos = arg('--contratos') ?? path.resolve(aqui, '../../../contracts/v1');
+if (!fs.existsSync(dirContratos)) { console.error(`No se encontraron los contratos de BK-6 en ${dirContratos}. Usa --contratos <carpeta contracts/v1>.`); process.exit(2); }
 
 const ajvDir = process.env.AJV_DIR || aqui;
 const req = createRequire(path.join(path.resolve(ajvDir), 'x.js'));
@@ -190,7 +191,7 @@ for (const f of fs.readdirSync(dirEj('interpretacion')).filter((x) => x.endsWith
     // Documento completo como lo arma el backend; debe cumplir propuesta.schema.json de BK-6.
     const completo = {
       schema_version: '1.0.0', propuesta_id: 'prop_demo_' + ej.etapa, idempotency_key: ('idem_' + en.turno_id + '_demo_0000').slice(0, 64),
-      familia_id: 'fam_demo', billetera_id: 'kid_demo', origen: 'pombo', solicitada_por: { tipo: 'hijo', id: 'kid_demo' },
+      familia_id: 'fam_demo', billetera_id: 'kid_demo', origen: 'nino', solicitada_por: { tipo: 'hijo', id: 'kid_demo' },
       ...p, creada_en: '2026-01-15T14:00:00.000Z',
     };
     const okP = propuestaBK6?.(completo);
@@ -244,18 +245,22 @@ for (const g of ['Test-01', 'Test-02', 'Test-03', 'Test-04']) comprueba(cubre.go
 
 // == 4. Respaldo ==
 const resp = leer(path.join(aqui, 'respaldo', 'respuestas-respaldo.json'));
-const revisarRespaldo = (donde, texto, etapa, destinatario) => {
+const ESTADO_DE_RESPALDO = { PERMITIR: 'ejecutada', PEDIR_APROBACION: 'pendiente_aprobacion', BLOQUEAR: 'bloqueada', EN_CURSO: 'ejecutando' };
+const revisarRespaldo = (donde, texto, etapa, destinatario, clave) => {
   const marcadores = [...texto.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
   comprueba(marcadores.every((x) => ['monto', 'nino'].includes(x)), donde, `marcador desconocido: ${marcadores.join(', ')}`);
   const plano = texto.replace(/\{\w+\}/g, '');
   comprueba(numeros(plano).length === 0, donde, 'el respaldo no puede traer cifras propias');
-  reglasMensaje(donde, plano, { etapa, destinatario });
+  const estado = ESTADO_DE_RESPALDO[clave];
+  reglasMensaje(donde, plano, { etapa, destinatario, estado });
+  if (clave && clave !== 'PERMITIR') comprueba(!/(?<!no )(se realizó|se pudo hacer|operación realizada|realizada por)/i.test(plano), donde, `el texto de ${clave} afirma que la operación se hizo`);
+  if (clave === 'EN_CURSO') comprueba(!/sigue igual|intacto|no cambia|no se mueve|no se movió|ya está con|todavía no se sabe/i.test(plano), donde, 'EN_CURSO no puede afirmar ni negar el movimiento de dinero ni el estado de la aprobación');
 };
 for (const [sit, def] of Object.entries(resp.situaciones)) {
   for (const [e, t] of Object.entries(def.interpretacion || {})) revisarRespaldo(`respaldo.${sit}.interpretacion.${e}`, t, e, 'nino');
   for (const [r, porDest] of Object.entries(def.explicacion || {})) {
-    comprueba(['PERMITIR', 'PEDIR_APROBACION', 'BLOQUEAR'].includes(r), `respaldo.${sit}.explicacion`, `resultado desconocido ${r}`);
-    for (const [k, t] of Object.entries(porDest)) revisarRespaldo(`respaldo.${sit}.explicacion.${r}.${k}`, t, k === 'padre' ? 'junior' : k, k === 'padre' ? 'padre' : 'nino');
+    comprueba(['PERMITIR', 'PEDIR_APROBACION', 'BLOQUEAR', 'EN_CURSO'].includes(r), `respaldo.${sit}.explicacion`, `resultado desconocido ${r}`);
+    for (const [k, t] of Object.entries(porDest)) revisarRespaldo(`respaldo.${sit}.explicacion.${r}.${k}`, t, k === 'padre' ? 'junior' : k, k === 'padre' ? 'padre' : 'nino', r);
     for (const k of ['cachorro', 'junior', 'urbano', 'padre']) comprueba(!!porDest[k], `respaldo.${sit}.explicacion.${r}`, `falta ${k}`);
   }
   if (def.interpretacion) for (const e of ['cachorro', 'junior', 'urbano']) comprueba(!!def.interpretacion[e], `respaldo.${sit}.interpretacion`, `falta ${e}`);
