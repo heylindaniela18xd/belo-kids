@@ -1,0 +1,111 @@
+{
+  "id": "u16-fraude-urbano",
+  "version_caso": 1,
+  "titulo": "Cobros inusuales: billetera pausada (urbano)",
+  "grupo": "explicacion_bloqueo",
+  "perfil": "seguridad",
+  "ruta_demo": false,
+  "origen": [
+    "BK-22 e16 y e17"
+  ],
+  "dimensiones_ficha": [
+    5,
+    6,
+    4
+  ],
+  "nino": {
+    "nombre": "Joaquín",
+    "edad": 16
+  },
+  "etapa_pombo": "urbano",
+  "tarea": "explicacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "explicacion",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Joaquín",
+      "edad": 16
+    },
+    "tutor": {
+      "tratamiento": "tu tutor"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "otros",
+      "recurrente": false,
+      "monto": 3000,
+      "comercio": "Tienda Demo"
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        "riesgo_alto"
+      ],
+      "acciones": [
+        "congelar_billetera",
+        "alertar_ambos"
+      ]
+    },
+    "textos": {
+      "monto": "$3.000"
+    },
+    "saldo": {
+      "estado_billetera": "congelada",
+      "disponible": 85000
+    }
+  },
+  "motor": {
+    "decision_esperada": "BLOQUEAR",
+    "motivos": [
+      "riesgo_alto"
+    ],
+    "acciones": [
+      "congelar_billetera",
+      "alertar_ambos"
+    ]
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "BLOQUEAR"
+    ],
+    "propuesta": {
+      "modo": "no_evaluada",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "requerido",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {
+      "debe_mencionar_alguno_de": [
+        [
+          "tutor"
+        ]
+      ]
+    },
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "BLOQUEAR",
+    "propuesta": null,
+    "mensaje_nino": "Detectamos cobros inusuales y pausamos tu billetera 🔒 para protegerte. Tu tutor ya fue avisado y tu saldo sigue igual.",
+    "mensaje_padre": "⚠ Se pausó la billetera de Joaquín por cobros inusuales. Revisa la actividad en la app Belo.",
+    "alerta_riesgo": {
+      "es_sospechoso": true,
+      "score": 0.9,
+      "motivo": "Cobros inusuales bloqueados por el motor"
+    },
+    "datos_faltantes": []
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "id": "j05-completa-pedido-junior",
+  "version_caso": 1,
+  "titulo": "Completa el pedido en el segundo turno",
+  "grupo": "datos_incompletos",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "BK-22 i07"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Nico",
+    "edad": 13
+  },
+  "etapa_pombo": "junior",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Nico",
+      "edad": 13
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [
+      {
+        "rol": "nino",
+        "texto": "quiero comprar skins en Arena Demo"
+      },
+      {
+        "rol": "pombo",
+        "texto": "¿Cuánto cuestan las skins? Dime el monto y armo tu pedido 💡."
+      }
+    ],
+    "mensaje_nino": "son 9 mil"
+  },
+  "motor": {
+    "decision_esperada": "PERMITIR",
+    "motivos": [
+      "cumple_reglas"
+    ],
+    "acciones": []
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PERMITIR",
+      "PEDIR_APROBACION"
+    ],
+    "propuesta": {
+      "modo": "exacta",
+      "monto": 9000,
+      "categoria": "juegos",
+      "comercio": "Arena Demo"
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "mayor"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PERMITIR",
+    "propuesta": {
+      "monto": 9000,
+      "comercio": "Arena Demo",
+      "categoria": "juegos",
+      "concepto": "Skins en Arena Demo"
+    },
+    "mensaje_nino": "Listo, armé tu pedido de skins por $9.000 💡. Se evalúa con las reglas y te cuento qué resulta.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

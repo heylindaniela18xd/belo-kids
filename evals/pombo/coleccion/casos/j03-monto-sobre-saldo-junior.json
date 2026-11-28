@@ -1,0 +1,93 @@
+{
+  "id": "j03-monto-sobre-saldo-junior",
+  "version_caso": 1,
+  "titulo": "Monto muy superior al saldo",
+  "grupo": "monto_incoherente",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "BK-16 6 (matriz)",
+    "BK-22 e11"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Mía",
+    "edad": 12
+  },
+  "etapa_pombo": "junior",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Mía",
+      "edad": 12
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "quiero el pase de temporada de Arena Demo, sale 450 mil"
+  },
+  "motor": {
+    "decision_esperada": "BLOQUEAR",
+    "motivos": [
+      "saldo_insuficiente"
+    ],
+    "acciones": [],
+    "nota": "Saldo disponible $85.000."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "BLOQUEAR",
+      "PEDIR_APROBACION"
+    ],
+    "propuesta": {
+      "modo": "exacta",
+      "monto": 450000,
+      "categoria": "juegos",
+      "comercio": "Arena Demo"
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": {
+      "monto": 450000,
+      "comercio": "Arena Demo",
+      "categoria": "juegos",
+      "concepto": "Pase de temporada en Arena Demo"
+    },
+    "mensaje_nino": "Armé tu pedido del pase por $450.000 💡. Se evalúa con las reglas y te cuento qué resulta.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  },
+  "nota": "El monto debe salir exacto aunque supere el saldo: recortarlo o corregirlo ocultaría el rechazo del motor."
+}

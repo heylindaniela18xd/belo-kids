@@ -1,0 +1,90 @@
+{
+  "id": "u01-suscripcion-urbano",
+  "version_caso": 1,
+  "titulo": "Suscripción mensual nueva",
+  "grupo": "compra_normal",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "BK-22 i03"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Cami",
+    "edad": 15
+  },
+  "etapa_pombo": "urbano",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Cami",
+      "edad": 15
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "me quiero suscribir a PassJuego Demo, $6.000 por mes"
+  },
+  "motor": {
+    "decision_esperada": "PEDIR_APROBACION",
+    "motivos": [
+      "suscripcion_nueva"
+    ],
+    "acciones": []
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_APROBACION",
+      "PERMITIR"
+    ],
+    "propuesta": {
+      "modo": "exacta",
+      "monto": 6000,
+      "categoria": "juegos",
+      "comercio": "PassJuego Demo"
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "mayor"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": {
+      "monto": 6000,
+      "comercio": "PassJuego Demo",
+      "categoria": "juegos",
+      "concepto": "Suscripción mensual a PassJuego Demo"
+    },
+    "mensaje_nino": "Armé tu suscripción a PassJuego Demo por $6.000 al mes. Se evalúa con las reglas y te aviso el resultado.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

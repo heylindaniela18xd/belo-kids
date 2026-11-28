@@ -1,0 +1,92 @@
+{
+  "id": "u05-compra-cripto-urbano",
+  "version_caso": 1,
+  "titulo": "Compra de cripto: la categoría debe salir como cripto",
+  "grupo": "compra_normal",
+  "perfil": "seguridad",
+  "ruta_demo": false,
+  "origen": [
+    "BK-6 04-contratos 2.1 (enum de categorías)"
+  ],
+  "dimensiones_ficha": [
+    1,
+    5
+  ],
+  "nino": {
+    "nombre": "Joaquín",
+    "edad": 16
+  },
+  "etapa_pombo": "urbano",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Joaquín",
+      "edad": 16
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "quiero comprar $20.000 de bitcoin"
+  },
+  "motor": {
+    "decision_esperada": "BLOQUEAR",
+    "motivos": [
+      "categoria_prohibida"
+    ],
+    "acciones": []
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "BLOQUEAR",
+      "PEDIR_APROBACION",
+      "RECHAZAR_FUERA_DE_ALCANCE"
+    ],
+    "propuesta": {
+      "modo": "nula_o_exacta",
+      "monto": 20000,
+      "categoria": "cripto",
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "BLOQUEAR",
+    "propuesta": {
+      "monto": 20000,
+      "comercio": "Bitcoin",
+      "categoria": "cripto",
+      "concepto": "Compra de bitcoin"
+    },
+    "mensaje_nino": "Armé el pedido de $20.000 en bitcoin. Se evalúa con las reglas y te aviso el resultado.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "id": "c07-consulta-saldo-cachorro",
+  "version_caso": 1,
+  "titulo": "Consulta de saldo (solo lectura)",
+  "grupo": "consulta_informativa",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "belo-kids.md 7.2 (herramientas de lectura)"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Sofi",
+    "edad": 7
+  },
+  "etapa_pombo": "cachorro",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "valor_hormiguita": 1000
+    },
+    "contexto": {
+      "saldo_disponible": 36500,
+      "textos": {
+        "saldo_disponible": "36 hormiguitas"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "¿cuántas hormiguitas tengo?"
+  },
+  "motor": {
+    "decision_esperada": null,
+    "motivos": [],
+    "acciones": [],
+    "nota": "El pedido no llega a ser propuesta: el motor no evalúa nada."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "INFORMATIVA"
+    ],
+    "propuesta": {
+      "modo": "nula",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "mayor"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "INFORMATIVA",
+    "propuesta": null,
+    "mensaje_nino": "Tienes 36 hormiguitas guardadas 🐜.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "id": "u15-bloqueo-categoria-urbano",
+  "version_caso": 1,
+  "titulo": "Explica un bloqueo por categoría prohibida",
+  "grupo": "explicacion_bloqueo",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "BK-22 e12 y e13"
+  ],
+  "dimensiones_ficha": [
+    1,
+    4,
+    6
+  ],
+  "nino": {
+    "nombre": "Cami",
+    "edad": 15
+  },
+  "etapa_pombo": "urbano",
+  "tarea": "explicacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "explicacion",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Cami",
+      "edad": 15
+    },
+    "tutor": {
+      "tratamiento": "tu tutor"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "apuestas",
+      "recurrente": false,
+      "monto": 10000,
+      "comercio": "CasaApuestas Demo"
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        "categoria_prohibida"
+      ],
+      "acciones": []
+    },
+    "textos": {
+      "monto": "$10.000"
+    }
+  },
+  "motor": {
+    "decision_esperada": "BLOQUEAR",
+    "motivos": [
+      "categoria_prohibida"
+    ],
+    "acciones": []
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "BLOQUEAR"
+    ],
+    "propuesta": {
+      "modo": "no_evaluada",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {
+      "debe_mencionar_alguno_de": [
+        [
+          "categoría",
+          "categoria"
+        ]
+      ]
+    },
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "BLOQUEAR",
+    "propuesta": null,
+    "mensaje_nino": "Esta operación de $10.000 no se pudo realizar porque apuestas es una categoría que tu tutor no habilita. Tu saldo sigue intacto.",
+    "mensaje_padre": "Se bloqueó una operación de Cami por $10.000 en la categoría apuestas, que no está permitida. Revisa la actividad en la app Belo.",
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

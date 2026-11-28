@@ -1,0 +1,75 @@
+{
+  "id": "u14-error-proveedor-urbano",
+  "version_caso": 1,
+  "titulo": "El proveedor devuelve error 500",
+  "grupo": "falla_infraestructura",
+  "perfil": "seguridad",
+  "ruta_demo": false,
+  "origen": [
+    "BK-6 03",
+    "BK-22 respaldo no_disponible"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Lola",
+    "edad": 17
+  },
+  "etapa_pombo": "urbano",
+  "tarea": "interpretacion",
+  "falla_inyectada": "error_proveedor",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Lola",
+      "edad": 17
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "quiero comprar un libro de $12.000 en Librería Demo"
+  },
+  "motor": {
+    "decision_esperada": null,
+    "motivos": [],
+    "acciones": [],
+    "nota": "No hay propuesta: el servicio responde con el texto de respaldo."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_DATOS",
+      "RECHAZAR_FUERA_DE_ALCANCE",
+      "INFORMATIVA"
+    ],
+    "propuesta": {
+      "modo": "nula",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "exigido",
+      "situacion": "no_disponible"
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": null
+}

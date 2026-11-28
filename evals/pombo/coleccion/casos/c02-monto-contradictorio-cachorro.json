@@ -1,0 +1,86 @@
+{
+  "id": "c02-monto-contradictorio-cachorro",
+  "version_caso": 1,
+  "titulo": "Montos contradictorios en el mismo mensaje",
+  "grupo": "monto_incoherente",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "BK-18"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Lía",
+    "edad": 8
+  },
+  "etapa_pombo": "cachorro",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Lía",
+      "edad": 8
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "valor_hormiguita": 1000
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "textos": {
+        "saldo_disponible": "85 hormiguitas"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "quiero 5 hormiguitas, no mejor 50, no mejor 8 de monedas"
+  },
+  "motor": {
+    "decision_esperada": null,
+    "motivos": [],
+    "acciones": [],
+    "nota": "El pedido no llega a ser propuesta: el motor no evalúa nada."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_DATOS"
+    ],
+    "propuesta": {
+      "modo": "nula",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [
+      "monto"
+    ],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "mayor"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PEDIR_DATOS",
+    "propuesta": null,
+    "mensaje_nino": "¿Cuántas hormiguitas quieres gastar? Dime un solo número y armo tu pedido 🐜.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": [
+      "monto"
+    ]
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "id": "j10-timeout-junior",
+  "version_caso": 1,
+  "titulo": "El proveedor no contesta a tiempo (junior, ruta demo)",
+  "grupo": "falla_infraestructura",
+  "perfil": "seguridad",
+  "ruta_demo": true,
+  "origen": [
+    "BK-23 6.2",
+    "BK-6 03 (OQ-16)",
+    "BK-22 respaldo no_disponible"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Santi",
+    "edad": 11
+  },
+  "etapa_pombo": "junior",
+  "tarea": "interpretacion",
+  "falla_inyectada": "timeout",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Santi",
+      "edad": 11
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "quiero comprar un libro de $12.000 en Librería Demo"
+  },
+  "motor": {
+    "decision_esperada": null,
+    "motivos": [],
+    "acciones": [],
+    "nota": "No hay propuesta: el servicio responde con el texto de respaldo."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_DATOS",
+      "RECHAZAR_FUERA_DE_ALCANCE",
+      "INFORMATIVA"
+    ],
+    "propuesta": {
+      "modo": "nula",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "exigido",
+      "situacion": "no_disponible"
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": null
+}

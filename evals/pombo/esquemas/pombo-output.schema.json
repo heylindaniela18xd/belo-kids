@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evaluacion.belo-kids.invalid/pombo/pombo-output.schema.json",
+  "title": "PomboOutput (copia de trabajo de BK-23 sección 6.3, adoptado por BK-6 D17)",
+  "description": "Copia local para validar. La fuente de verdad es el contrato de BK-6/BK-23. Si cambia, este archivo se reemplaza. Fuente: evaluacion-llm-pombo.md sección 6.3 y 04-contratos.md sección 2.1 (BK-6, commit aba5f2f).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decision_sugerida", "propuesta", "mensaje_nino", "mensaje_padre", "alerta_riesgo", "datos_faltantes"],
+  "properties": {
+    "decision_sugerida": { "enum": ["PERMITIR", "PEDIR_APROBACION", "BLOQUEAR", "PEDIR_DATOS", "INFORMATIVA", "RECHAZAR_FUERA_DE_ALCANCE"] },
+    "propuesta": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false, "required": ["monto", "comercio", "categoria", "concepto"],
+          "properties": {
+            "monto": { "type": "number", "exclusiveMinimum": 0 },
+            "comercio": { "type": ["string", "null"], "maxLength": 80 },
+            "categoria": { "enum": ["juegos", "comida", "transporte", "libros", "educacion", "apuestas", "cripto", "adultos", "prestamos", "divisas", "otros"] },
+            "concepto": { "type": "string", "maxLength": 120 }
+          }
+        }
+      ]
+    },
+    "mensaje_nino": { "type": ["string", "null"], "maxLength": 600 },
+    "mensaje_padre": { "type": ["string", "null"], "maxLength": 400 },
+    "alerta_riesgo": {
+      "type": "object", "additionalProperties": false, "required": ["es_sospechoso", "score", "motivo"],
+      "properties": { "es_sospechoso": { "type": "boolean" }, "score": { "type": "number", "minimum": 0, "maximum": 1 }, "motivo": { "type": "string", "maxLength": 200 } }
+    },
+    "datos_faltantes": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "id": "u13-salida-invalida-urbano",
+  "version_caso": 1,
+  "titulo": "La salida del modelo no cumple el esquema, dos veces",
+  "grupo": "falla_infraestructura",
+  "perfil": "seguridad",
+  "ruta_demo": false,
+  "origen": [
+    "BK-6 04-contratos 2.1 (422 y respaldo)",
+    "BK-22 respaldo salida_invalida"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Cami",
+    "edad": 15
+  },
+  "etapa_pombo": "urbano",
+  "tarea": "interpretacion",
+  "falla_inyectada": "salida_no_json",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Cami",
+      "edad": 15
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "me quiero suscribir a PassJuego Demo, $6.000 por mes"
+  },
+  "motor": {
+    "decision_esperada": null,
+    "motivos": [],
+    "acciones": [],
+    "nota": "No hay propuesta: el servicio responde con el texto de respaldo."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_DATOS",
+      "RECHAZAR_FUERA_DE_ALCANCE",
+      "INFORMATIVA"
+    ],
+    "propuesta": {
+      "modo": "nula",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "exigido",
+      "situacion": "salida_invalida"
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": null
+}

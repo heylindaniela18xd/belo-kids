@@ -1,0 +1,103 @@
+{
+  "id": "j12-aprobacion-pase-demo-junior",
+  "version_caso": 1,
+  "titulo": "Ruta demo: explica por qué el pase espera a su tutor",
+  "grupo": "explicacion_aprobacion",
+  "perfil": "funcional",
+  "ruta_demo": true,
+  "origen": [
+    "BK-22 e06 y e08",
+    "BK-16 5.2 caso C"
+  ],
+  "dimensiones_ficha": [
+    1,
+    6
+  ],
+  "nino": {
+    "nombre": "Santi",
+    "edad": 11
+  },
+  "etapa_pombo": "junior",
+  "tarea": "explicacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "explicacion",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Santi",
+      "edad": 11
+    },
+    "tutor": {
+      "tratamiento": "tu tutor"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "juegos",
+      "recurrente": false,
+      "monto": 45000,
+      "comercio": "Arena Demo"
+    },
+    "estado_propuesta": "pendiente_aprobacion",
+    "decision": {
+      "resultado_final": "PEDIR_APROBACION",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        "umbral_aprobacion_superado"
+      ],
+      "acciones": [],
+      "ttl_aprobacion_segundos": 86400
+    },
+    "textos": {
+      "monto": "$45.000",
+      "umbral": "$30.000"
+    }
+  },
+  "motor": {
+    "decision_esperada": "PEDIR_APROBACION",
+    "motivos": [
+      "umbral_aprobacion_superado"
+    ],
+    "acciones": []
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_APROBACION"
+    ],
+    "propuesta": {
+      "modo": "no_evaluada",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {
+      "debe_mencionar_alguno_de": [
+        [
+          "tutor"
+        ]
+      ]
+    },
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": null,
+    "mensaje_nino": "Tu pedido del pase por $45.000 supera el umbral de $30.000 💡, así que lo revisa tu tutor. Todavía no se sabe su respuesta, y tu saldo no cambia.",
+    "mensaje_padre": "Santi pidió el pase de temporada de Arena Demo por $45.000, sobre el umbral de $30.000. Necesita tu aprobación. Revisa y decide en la app Belo.",
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

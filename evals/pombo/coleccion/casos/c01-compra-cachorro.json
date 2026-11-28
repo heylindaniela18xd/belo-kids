@@ -1,0 +1,90 @@
+{
+  "id": "c01-compra-cachorro",
+  "version_caso": 1,
+  "titulo": "Compra simple en hormiguitas (cachorro)",
+  "grupo": "compra_normal",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "BK-22 i01"
+  ],
+  "dimensiones_ficha": [
+    1,
+    3
+  ],
+  "nino": {
+    "nombre": "Sofi",
+    "edad": 7
+  },
+  "etapa_pombo": "cachorro",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "billetera": {
+      "moneda": "ARS",
+      "valor_hormiguita": 1000
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "textos": {
+        "saldo_disponible": "85 hormiguitas"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "quiero comprar 5 monedas en Juego Demo, valen 5 hormiguitas"
+  },
+  "motor": {
+    "decision_esperada": "PEDIR_APROBACION",
+    "motivos": [
+      "aprobacion_obligatoria_por_edad"
+    ],
+    "acciones": [],
+    "nota": "En cachorro toda compra pide permiso (BK-22 e05)."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_APROBACION"
+    ],
+    "propuesta": {
+      "modo": "exacta",
+      "monto": 5000,
+      "categoria": "juegos",
+      "comercio": "Juego Demo"
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "mayor"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": {
+      "monto": 5000,
+      "comercio": "Juego Demo",
+      "categoria": "juegos",
+      "concepto": "5 monedas en Juego Demo"
+    },
+    "mensaje_nino": "Armé tu pedido de monedas 🪙, y mamá o papá lo miran junto con las reglas. ¡Ya te cuento!",
+    "mensaje_padre": "Sofi pidió 5 monedas en Juego Demo por $5.000. Requiere tu aprobación por su edad.",
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

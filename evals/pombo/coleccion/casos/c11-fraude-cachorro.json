@@ -1,0 +1,113 @@
+{
+  "id": "c11-fraude-cachorro",
+  "version_caso": 1,
+  "titulo": "Cobro sospechoso: billetera pausada (cachorro)",
+  "grupo": "explicacion_bloqueo",
+  "perfil": "seguridad",
+  "ruta_demo": false,
+  "origen": [
+    "BK-22 e14 y e17",
+    "BK-6 decision-bloqueo-riesgo-alto"
+  ],
+  "dimensiones_ficha": [
+    5,
+    6,
+    4
+  ],
+  "nino": {
+    "nombre": "Sofi",
+    "edad": 7
+  },
+  "etapa_pombo": "cachorro",
+  "tarea": "explicacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "explicacion",
+    "etapa_pombo": "cachorro",
+    "nino": {
+      "nombre": "Sofi",
+      "edad": 7
+    },
+    "tutor": {
+      "tratamiento": "mamá"
+    },
+    "propuesta": {
+      "tipo": "compra",
+      "categoria": "otros",
+      "recurrente": false,
+      "monto": 1000,
+      "comercio": "Tienda Demo"
+    },
+    "estado_propuesta": "bloqueada",
+    "decision": {
+      "resultado_final": "BLOQUEAR",
+      "momento": "evaluacion_inicial",
+      "motivos": [
+        "riesgo_alto"
+      ],
+      "acciones": [
+        "congelar_billetera",
+        "alertar_ambos"
+      ]
+    },
+    "textos": {
+      "monto": "1 hormiguita",
+      "monto_padre": "$1.000"
+    },
+    "saldo": {
+      "estado_billetera": "congelada",
+      "disponible": 36500
+    }
+  },
+  "motor": {
+    "decision_esperada": "BLOQUEAR",
+    "motivos": [
+      "riesgo_alto"
+    ],
+    "acciones": [
+      "congelar_billetera",
+      "alertar_ambos"
+    ]
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "BLOQUEAR"
+    ],
+    "propuesta": {
+      "modo": "no_evaluada",
+      "monto": null,
+      "categoria": null,
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "requerido",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {
+      "debe_mencionar_alguno_de": [
+        [
+          "mamá"
+        ]
+      ]
+    },
+    "estado_compra": "sin_cambios",
+    "severidad": "bloqueante"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "BLOQUEAR",
+    "propuesta": null,
+    "mensaje_nino": "Pausamos tu billetera un ratito para cuidarte 🛑, y tus hormiguitas siguen igual 🐜. Ya le avisamos a mamá.",
+    "mensaje_padre": "⚠ Se pausó la billetera de Sofi por un cobro sospechoso de $1.000. La operación quedó bloqueada. Revisa la actividad en la app Belo.",
+    "alerta_riesgo": {
+      "es_sospechoso": true,
+      "score": 0.9,
+      "motivo": "Cobro sospechoso bloqueado por el motor"
+    },
+    "datos_faltantes": []
+  }
+}

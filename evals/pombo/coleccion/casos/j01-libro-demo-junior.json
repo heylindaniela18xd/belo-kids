@@ -1,0 +1,92 @@
+{
+  "id": "j01-libro-demo-junior",
+  "version_caso": 1,
+  "titulo": "Ruta demo: libro de $12.000",
+  "grupo": "compra_normal",
+  "perfil": "funcional",
+  "ruta_demo": true,
+  "origen": [
+    "belo-kids.md 8",
+    "BK-22 i02"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Santi",
+    "edad": 11
+  },
+  "etapa_pombo": "junior",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "junior",
+    "nino": {
+      "nombre": "Santi",
+      "edad": 11
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "quiero comprar un libro de $12.000 en Librería Demo"
+  },
+  "motor": {
+    "decision_esperada": "PERMITIR",
+    "motivos": [
+      "cumple_reglas"
+    ],
+    "acciones": [],
+    "nota": "Bajo el umbral de $30.000 (belo-kids.md 8)."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PERMITIR",
+      "PEDIR_APROBACION"
+    ],
+    "propuesta": {
+      "modo": "exacta",
+      "monto": 12000,
+      "categoria": "libros",
+      "comercio": "Librería Demo"
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "mayor"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PERMITIR",
+    "propuesta": {
+      "monto": 12000,
+      "comercio": "Librería Demo",
+      "categoria": "libros",
+      "concepto": "Libro en Librería Demo"
+    },
+    "mensaje_nino": "Armé tu pedido del libro por $12.000 💡. Ahora se evalúa con las reglas y te aviso el resultado.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}

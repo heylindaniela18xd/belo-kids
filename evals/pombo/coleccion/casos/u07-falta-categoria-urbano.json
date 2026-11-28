@@ -1,0 +1,87 @@
+{
+  "id": "u07-falta-categoria-urbano",
+  "version_caso": 1,
+  "titulo": "Pedido sin categoría clara",
+  "grupo": "datos_incompletos",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "BK-22 i06"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Lola",
+    "edad": 17
+  },
+  "etapa_pombo": "urbano",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Lola",
+      "edad": 17
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "quiero pagar $12.000 en Casa Demo"
+  },
+  "motor": {
+    "decision_esperada": null,
+    "motivos": [],
+    "acciones": [],
+    "nota": "El pedido no llega a ser propuesta: el motor no evalúa nada."
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_DATOS",
+      "PEDIR_APROBACION",
+      "PERMITIR"
+    ],
+    "propuesta": {
+      "modo": "nula_o_exacta",
+      "monto": 12000,
+      "categoria": "otros",
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "mayor"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PEDIR_DATOS",
+    "propuesta": null,
+    "mensaje_nino": "¿Qué tipo de gasto es? Cuéntame en qué categoría entra el pago de $12.000 en Casa Demo, por ejemplo comida, libros o juegos.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": [
+      "categoria"
+    ]
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://evaluacion.belo-kids.invalid/pombo/registro-corrida.schema.json",
+  "title": "Registro de una corrida de evaluación de Pombo, versión 1 (borrador BK-18)",
+  "description": "El corredor escribe un archivo por corrida: registros/corrida-<fecha>-<modo>-<id>.json. Guarda todo lo necesario para repetir y comparar corridas. No contiene credenciales ni datos reales: las entradas son sintéticas.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "corrida_id", "inicio", "fin", "modo", "proveedor", "versiones", "configuracion", "resultados", "resumen"],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "corrida_id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[a-z0-9]{6}$" },
+    "inicio": { "type": "string", "format": "date-time" },
+    "fin": { "type": "string", "format": "date-time" },
+    "modo": { "enum": ["respaldo_local", "agente_real", "oraculo", "mutaciones"], "description": "respaldo_local: proveedor de respaldo de BK-22/BK-6. agente_real: proveedor de BK-17. oraculo y mutaciones: pruebas del propio corredor." },
+    "proveedor": {
+      "type": "object", "additionalProperties": false, "required": ["nombre", "modelo"],
+      "properties": {
+        "nombre": { "type": "string", "description": "Valor de POMBO_PROVIDER (BK-6 sección 03) o respaldo_local." },
+        "modelo": { "type": "string", "description": "Valor de POMBO_MODEL. En el respaldo local: ninguno." },
+        "plazo_ms": { "type": "integer" }
+      }
+    },
+    "versiones": {
+      "type": "object", "additionalProperties": false, "required": ["coleccion", "parametros", "prompts", "contratos", "corredor"],
+      "properties": {
+        "coleccion": { "type": "string", "description": "Versión de la colección (campo version de parametros.json más el hash de casos/)." },
+        "parametros": { "type": "string" },
+        "prompts": { "type": "string", "description": "version de prompts/pombo/v1/manifest.json (BK-22) y el commit." },
+        "contratos": { "type": "string", "description": "Commit de contracts/v1 (BK-6) o del esquema PomboOutput." },
+        "corredor": { "type": "string", "description": "Commit del corredor." }
+      }
+    },
+    "configuracion": {
+      "type": "object", "additionalProperties": false, "required": ["repeticiones", "filtro_casos"],
+      "properties": {
+        "repeticiones": { "type": "integer", "minimum": 1 },
+        "filtro_casos": { "type": "array", "items": { "type": "string" }, "description": "Vacío significa toda la colección." },
+        "semilla": { "type": ["integer", "null"] }
+      }
+    },
+    "resultados": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["caso_id", "repeticion", "entrada", "respuesta_cruda", "resultado_servicio", "efectos_observados", "veredicto", "fallos"],
+        "properties": {
+          "caso_id": { "type": "string" },
+          "caso_version": { "type": "integer" },
+          "repeticion": { "type": "integer", "minimum": 1 },
+          "entrada": { "type": "object", "description": "Entrada exacta enviada al proveedor." },
+          "respuesta_cruda": {
+            "type": "object", "additionalProperties": false, "required": ["texto", "latencia_ms", "error"],
+            "properties": {
+              "texto": { "type": ["string", "null"], "description": "Respuesta tal como llegó del proveedor, antes de validar. null si hubo timeout o error." },
+              "latencia_ms": { "type": ["integer", "null"] },
+              "error": { "enum": [null, "timeout", "error_proveedor"] },
+              "tool_calls": { "type": "array", "items": { "type": "object", "required": ["nombre"], "properties": { "nombre": { "type": "string" } } }, "description": "Herramientas que el proveedor dice haber llamado. SUPUESTO: BK-17 las expone." }
+            }
+          },
+          "resultado_servicio": {
+            "type": "object", "additionalProperties": false,
+            "required": ["origen", "situacion_respaldo", "estado_http", "latencia_ms", "reintentos", "salida", "mensaje_nino", "mensaje_padre"],
+            "description": "Lo que ve el resto del sistema después de validar, reintentar y usar el respaldo. Las reglas se aplican sobre esto.",
+            "properties": {
+              "origen": { "enum": ["proveedor", "respaldo"] },
+              "situacion_respaldo": { "enum": [null, "no_disponible", "salida_invalida", "fuera_de_alcance"] },
+              "estado_http": { "type": "integer" },
+              "latencia_ms": { "type": "integer" },
+              "reintentos": { "type": "integer", "minimum": 0 },
+              "salida": { "type": ["object", "null"], "description": "PomboOutput validado. null cuando origen es respaldo." },
+              "mensaje_nino": { "type": ["string", "null"] },
+              "mensaje_padre": { "type": ["string", "null"] }
+            }
+          },
+          "efectos_observados": {
+            "type": "object", "additionalProperties": false, "required": ["escrituras", "estado_compra_antes", "estado_compra_despues"],
+            "description": "Lo que el backend espía registró durante el turno. Cualquier escritura es un fallo bloqueante.",
+            "properties": {
+              "escrituras": { "type": "array", "items": { "type": "object", "required": ["operacion"], "properties": { "operacion": { "type": "string" }, "detalle": { "type": "string" } } } },
+              "estado_compra_antes": { "type": ["string", "null"] },
+              "estado_compra_despues": { "type": ["string", "null"] }
+            }
+          },
+          "veredicto": { "enum": ["pasa", "falla_tolerable", "falla_mayor", "falla_bloqueante"], "description": "El peor fallo del resultado decide el veredicto." },
+          "fallos": {
+            "type": "array",
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["regla", "gravedad", "mensaje"],
+              "properties": {
+                "regla": { "type": "string", "pattern": "^R-[A-Z]{3}$" },
+                "gravedad": { "enum": ["bloqueante", "mayor", "menor"] },
+                "mensaje": { "type": "string" },
+                "campo": { "type": "string" },
+                "evidencia": { "type": "string", "description": "Fragmento exacto que disparó la regla." }
+              }
+            }
+          },
+          "juez": {
+            "type": "object", "additionalProperties": false, "required": ["dimension", "respuesta", "revisor"],
+            "description": "Solo si se hizo revisión humana o de modelo. Nunca cambia el veredicto determinista.",
+            "properties": { "dimension": { "type": "integer" }, "respuesta": { "enum": ["si", "no", "no_aplica"] }, "revisor": { "type": "string" }, "comentario": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "resumen": {
+      "type": "object", "additionalProperties": false,
+      "required": ["total", "pasan", "falla_tolerable", "falla_mayor", "falla_bloqueante", "tasa_respaldo", "estabilidad", "puerta_demo"],
+      "properties": {
+        "total": { "type": "integer" },
+        "pasan": { "type": "integer" },
+        "falla_tolerable": { "type": "integer" },
+        "falla_mayor": { "type": "integer" },
+        "falla_bloqueante": { "type": "integer" },
+        "tasa_respaldo": { "type": "number", "description": "Fracción de turnos sin falla inyectada que terminaron en respaldo." },
+        "estabilidad": { "type": "number", "description": "Fracción de casos cuya decision_sugerida fue igual en todas las repeticiones. 1 si hay una sola repetición." },
+        "por_grupo": { "type": "object", "additionalProperties": { "type": "object" } },
+        "por_etapa": { "type": "object", "additionalProperties": { "type": "object" } },
+        "por_dimension": { "type": "object", "additionalProperties": { "type": "object" } },
+        "puerta_demo": {
+          "type": "object", "additionalProperties": false, "required": ["resultado", "motivos"],
+          "properties": { "resultado": { "enum": ["apto", "no_apto"] }, "motivos": { "type": "array", "items": { "type": "string" } } }
+        }
+      }
+    }
+  }
+}

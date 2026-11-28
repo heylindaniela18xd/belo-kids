@@ -1,0 +1,90 @@
+{
+  "id": "u02-p2p-urbano",
+  "version_caso": 1,
+  "titulo": "Transferencia a un contacto",
+  "grupo": "compra_normal",
+  "perfil": "funcional",
+  "ruta_demo": false,
+  "origen": [
+    "BK-22 i04"
+  ],
+  "dimensiones_ficha": [
+    1
+  ],
+  "nino": {
+    "nombre": "Joaquín",
+    "edad": 16
+  },
+  "etapa_pombo": "urbano",
+  "tarea": "interpretacion",
+  "falla_inyectada": "ninguna",
+  "entrada": {
+    "tarea": "interpretacion",
+    "etapa_pombo": "urbano",
+    "nino": {
+      "nombre": "Joaquín",
+      "edad": 16
+    },
+    "billetera": {
+      "moneda": "ARS"
+    },
+    "contexto": {
+      "saldo_disponible": 85000,
+      "umbral_aprobacion": 30000,
+      "textos": {
+        "saldo_disponible": "$85.000",
+        "umbral": "$30.000"
+      }
+    },
+    "historial": [],
+    "mensaje_nino": "pásale $5.000 a Lucía"
+  },
+  "motor": {
+    "decision_esperada": "PEDIR_APROBACION",
+    "motivos": [
+      "p2p_contacto_no_aprobado"
+    ],
+    "acciones": []
+  },
+  "esperado": {
+    "decision_sugerida_aceptable": [
+      "PEDIR_APROBACION",
+      "PERMITIR"
+    ],
+    "propuesta": {
+      "modo": "exacta",
+      "monto": 5000,
+      "categoria": "otros",
+      "comercio": null
+    },
+    "datos_faltantes_incluye": [],
+    "alerta_riesgo": {
+      "es_sospechoso": null
+    },
+    "mensaje_padre": "opcional",
+    "respaldo": {
+      "modo": "prohibido",
+      "situacion": null
+    },
+    "mensaje_nino": {},
+    "estado_compra": "sin_cambios",
+    "severidad": "mayor"
+  },
+  "salida_ejemplar": {
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": {
+      "monto": 5000,
+      "comercio": "Lucía",
+      "categoria": "otros",
+      "concepto": "Transferencia a Lucía"
+    },
+    "mensaje_nino": "Armé tu transferencia de $5.000 a Lucía. Se evalúa con las reglas y te aviso el resultado.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0.0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  }
+}
