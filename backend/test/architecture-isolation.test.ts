@@ -363,6 +363,10 @@ test("Pasarela BeloMcpBridge: lista y tope desde config, persistencia SQLite tra
     let confirmCalls = 0;
     let reconcileCalls = 0;
     let nextConfirmUncertain = false;
+    let nextConfirmThrows = false;
+    let nextConfirmPending = false;
+    let nextReconcileHallazgo: "encontrada_confirmada" | "no_encontrada" = "encontrada_confirmada";
+    const estadosDuranteConfirm: string[] = [];
 
     const fakeBridge: BeloMcpBridge = {
       async consultarSaldoTitular(titularId) {
@@ -398,6 +402,27 @@ test("Pasarela BeloMcpBridge: lista y tope desde config, persistencia SQLite tra
       },
       async confirmarTransferenciaTitular(referenciaProveedor) {
         confirmCalls += 1;
+        const filaDuranteConfirm = db
+          .prepare(
+            "SELECT estado FROM transferencias_titular_belo WHERE referencia_proveedor = ?"
+          )
+          .get(referenciaProveedor) as { estado: string } | undefined;
+        estadosDuranteConfirm.push(filaDuranteConfirm?.estado ?? "sin_fila");
+        if (nextConfirmThrows) {
+          throw new Error("timeout de red tras enviar confirm");
+        }
+        if (nextConfirmPending) {
+          return {
+            referencia_proveedor: referenciaProveedor,
+            estado: "pendiente_proveedor",
+            comision: { unidades_menores: 0, exponente: 2, moneda: "ARS" },
+            causa_pendiente: "aprobacion_titular",
+            expira_en: "2026-11-28T15:25:00.000Z",
+            motivo_rechazo: null,
+            causa_incertidumbre: null,
+            recibido_en: "2026-11-28T15:10:00.000Z",
+          };
+        }
         if (nextConfirmUncertain) {
           return {
             referencia_proveedor: referenciaProveedor,
@@ -425,7 +450,7 @@ test("Pasarela BeloMcpBridge: lista y tope desde config, persistencia SQLite tra
         reconcileCalls += 1;
         return {
           referencia_proveedor: referenciaProveedor,
-          hallazgo: "encontrada_confirmada",
+          hallazgo: nextReconcileHallazgo,
           monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
           comision: { unidades_menores: 0, exponente: 2, moneda: "ARS" },
           expira_en: null,
@@ -632,6 +657,242 @@ test("Pasarela BeloMcpBridge: lista y tope desde config, persistencia SQLite tra
       (err: unknown) =>
         err instanceof ExecutionGuardError && err.code === "HOLDER_CONFIRM_QUOTE_ALREADY_USED"
     );
+
+    // 9. La fila pasa a 'confirmando' en SQLite antes de llegar al puente
+    assert.deepEqual(estadosDuranteConfirm, ["confirmando"]);
+
+    // 10. No se concilia una transferencia que ya no está incierta
+    await assert.rejects(
+      () => restartedGateway.conciliarTransferenciaIncierto(holderSession, quote.referencia_proveedor),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_RECONCILE_NOT_UNCERTAIN"
+    );
+    assert.equal(reconcileCalls, 1);
+
+    // 11. Si el puente lanza (timeout o red caída tras enviar), la fila queda bloqueada como incierta:
+    // no se permite otra preview ni un segundo confirm que llegue al puente
+    nextConfirmUncertain = false;
+    nextConfirmThrows = true;
+    const quoteLanza = await restartedGateway.cotizarTransferenciaTitular(holderSession, {
+      titular_id: "usr_mama_demo",
+      belotag_destino: "@abuela.demo",
+      monto: { unidades_menores: 300000, exponente: 2, moneda: "ARS" },
+      solicitada_en: "2026-11-28T15:03:00.000Z",
+    });
+    const aprobacionLanza = {
+      titular_id: "usr_mama_demo",
+      referencia_proveedor: quoteLanza.referencia_proveedor,
+      belotag_destino: quoteLanza.belotag_destino,
+      monto: quoteLanza.monto,
+      comision: quoteLanza.comision,
+      aprobada_en: "2026-11-28T15:03:10.000Z",
+    };
+
+    await assert.rejects(
+      () =>
+        restartedGateway.confirmarTransferenciaTitular(
+          holderSession,
+          aprobacionLanza,
+          "2026-11-28T15:03:10.000Z"
+        ),
+      /timeout de red/
+    );
+    assert.equal(confirmCalls, 2);
+    assert.deepEqual(estadosDuranteConfirm, ["confirmando", "confirmando"]);
+    const filaTrasError = db
+      .prepare("SELECT estado FROM transferencias_titular_belo WHERE referencia_proveedor = ?")
+      .get(quoteLanza.referencia_proveedor) as { estado: string };
+    assert.equal(filaTrasError.estado, "incierta");
+
+    nextConfirmThrows = false;
+    await assert.rejects(
+      () =>
+        restartedGateway.cotizarTransferenciaTitular(holderSession, {
+          titular_id: "usr_mama_demo",
+          belotag_destino: "@abuela.demo",
+          monto: { unidades_menores: 300000, exponente: 2, moneda: "ARS" },
+          solicitada_en: "2026-11-28T15:03:20.000Z",
+        }),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError &&
+        err.code === "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION"
+    );
+    await assert.rejects(
+      () =>
+        restartedGateway.confirmarTransferenciaTitular(
+          holderSession,
+          aprobacionLanza,
+          "2026-11-28T15:03:25.000Z"
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError &&
+        err.code === "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION"
+    );
+    assert.equal(confirmCalls, 2);
+
+    // 12. Conciliar exige el mismo titular y el permiso 'Consultar'
+    await assert.rejects(
+      () =>
+        restartedGateway.conciliarTransferenciaIncierto(
+          { actorTipo: "padre", titularId: "usr_otro_padre", permisosOAuth: ["Consultar", "Operar"] },
+          quoteLanza.referencia_proveedor
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_RECONCILE_TITULAR_MISMATCH"
+    );
+    await assert.rejects(
+      () =>
+        restartedGateway.conciliarTransferenciaIncierto(
+          { actorTipo: "padre", titularId: "usr_mama_demo", permisosOAuth: ["Operar"] },
+          quoteLanza.referencia_proveedor
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_RECONCILE_MISSING_CONSULT_SCOPE"
+    );
+    assert.equal(reconcileCalls, 1);
+
+    const conciliacionLanza = await restartedGateway.conciliarTransferenciaIncierto(
+      holderSession,
+      quoteLanza.referencia_proveedor
+    );
+    assert.equal(conciliacionLanza.hallazgo, "encontrada_confirmada");
+    assert.equal(reconcileCalls, 2);
+
+    // 13. Una cotización todavía 'cotizada' no se puede conciliar (ni marcar como rechazada)
+    const quoteSinConfirmar = await restartedGateway.cotizarTransferenciaTitular(holderSession, {
+      titular_id: "usr_mama_demo",
+      belotag_destino: "@abuela.demo",
+      monto: { unidades_menores: 100000, exponente: 2, moneda: "ARS" },
+      solicitada_en: "2026-11-28T15:04:00.000Z",
+    });
+    await assert.rejects(
+      () =>
+        restartedGateway.conciliarTransferenciaIncierto(
+          holderSession,
+          quoteSinConfirmar.referencia_proveedor
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_RECONCILE_NOT_UNCERTAIN"
+    );
+    assert.equal(reconcileCalls, 2);
+
+    // 14. El bloqueo por incertidumbre se acota al titular: la transferencia incierta de usr_mama_demo
+    // no impide que usr_otro_padre cotice
+    nextConfirmUncertain = true;
+    const confirmIncierto = await restartedGateway.confirmarTransferenciaTitular(
+      holderSession,
+      {
+        titular_id: "usr_mama_demo",
+        referencia_proveedor: quoteSinConfirmar.referencia_proveedor,
+        belotag_destino: quoteSinConfirmar.belotag_destino,
+        monto: quoteSinConfirmar.monto,
+        comision: quoteSinConfirmar.comision,
+        aprobada_en: "2026-11-28T15:04:10.000Z",
+      },
+      "2026-11-28T15:04:10.000Z"
+    );
+    assert.equal(confirmIncierto.estado, "incierto");
+    nextConfirmUncertain = false;
+
+    const otroSession = {
+      actorTipo: "padre" as const,
+      titularId: "usr_otro_padre",
+      permisosOAuth: ["Consultar", "Operar"] as const,
+    };
+    const quoteOtro = await restartedGateway.cotizarTransferenciaTitular(otroSession, {
+      titular_id: "usr_otro_padre",
+      belotag_destino: "@abuela.demo",
+      monto: { unidades_menores: 100000, exponente: 2, moneda: "ARS" },
+      solicitada_en: "2026-11-28T15:04:20.000Z",
+    });
+    assert.ok(quoteOtro.referencia_proveedor);
+
+    // 15. Un 'no_encontrada' de una transferencia ya enviada no la cierra como rechazada: sigue incierta
+    nextReconcileHallazgo = "no_encontrada";
+    const conciliacionNoEncontrada = await restartedGateway.conciliarTransferenciaIncierto(
+      holderSession,
+      quoteSinConfirmar.referencia_proveedor
+    );
+    assert.equal(conciliacionNoEncontrada.hallazgo, "no_encontrada");
+    const filaNoEncontrada = db
+      .prepare("SELECT estado FROM transferencias_titular_belo WHERE referencia_proveedor = ?")
+      .get(quoteSinConfirmar.referencia_proveedor) as { estado: string };
+    assert.equal(filaNoEncontrada.estado, "incierta");
+    await assert.rejects(
+      () =>
+        restartedGateway.cotizarTransferenciaTitular(holderSession, {
+          titular_id: "usr_mama_demo",
+          belotag_destino: "@abuela.demo",
+          monto: { unidades_menores: 100000, exponente: 2, moneda: "ARS" },
+          solicitada_en: "2026-11-28T15:04:30.000Z",
+        }),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError &&
+        err.code === "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION"
+    );
+    nextReconcileHallazgo = "encontrada_confirmada";
+
+    // 16. Un 'confirmando' reciente (confirm en curso) no se concilia; uno huérfano (proceso caído) sí
+    db.prepare(
+      `UPDATE transferencias_titular_belo SET estado = 'confirmando', actualizada_en = ?
+       WHERE referencia_proveedor = ?`
+    ).run("2026-11-28T15:05:00.000Z", quoteOtro.referencia_proveedor);
+    const reconcileCallsAntes = reconcileCalls;
+    await assert.rejects(
+      () =>
+        restartedGateway.conciliarTransferenciaIncierto(
+          otroSession,
+          quoteOtro.referencia_proveedor,
+          "2026-11-28T15:05:30.000Z"
+        ),
+      (err: unknown) =>
+        err instanceof ExecutionGuardError && err.code === "HOLDER_RECONCILE_CONFIRM_IN_PROGRESS"
+    );
+    assert.equal(reconcileCalls, reconcileCallsAntes);
+
+    const conciliacionHuerfana = await restartedGateway.conciliarTransferenciaIncierto(
+      otroSession,
+      quoteOtro.referencia_proveedor,
+      "2026-11-28T15:08:00.000Z"
+    );
+    assert.equal(conciliacionHuerfana.hallazgo, "encontrada_confirmada");
+    const filaHuerfana = db
+      .prepare("SELECT estado FROM transferencias_titular_belo WHERE referencia_proveedor = ?")
+      .get(quoteOtro.referencia_proveedor) as { estado: string };
+    assert.equal(filaHuerfana.estado, "confirmada");
+
+    // 17. Una transferencia 'pendiente_proveedor' (p. ej. awaiting_approval) se concilia hasta su estado final
+    const quotePendiente = await restartedGateway.cotizarTransferenciaTitular(otroSession, {
+      titular_id: "usr_otro_padre",
+      belotag_destino: "@abuela.demo",
+      monto: { unidades_menores: 100000, exponente: 2, moneda: "ARS" },
+      solicitada_en: "2026-11-28T15:09:00.000Z",
+    });
+    nextConfirmPending = true;
+    const confirmPendiente = await restartedGateway.confirmarTransferenciaTitular(
+      otroSession,
+      {
+        titular_id: "usr_otro_padre",
+        referencia_proveedor: quotePendiente.referencia_proveedor,
+        belotag_destino: quotePendiente.belotag_destino,
+        monto: quotePendiente.monto,
+        comision: quotePendiente.comision,
+        aprobada_en: "2026-11-28T15:04:40.000Z",
+      },
+      "2026-11-28T15:04:40.000Z"
+    );
+    nextConfirmPending = false;
+    assert.equal(confirmPendiente.estado, "pendiente_proveedor");
+
+    const conciliacionPendiente = await restartedGateway.conciliarTransferenciaIncierto(
+      otroSession,
+      quotePendiente.referencia_proveedor
+    );
+    assert.equal(conciliacionPendiente.hallazgo, "encontrada_confirmada");
+    const filaPendiente = db
+      .prepare("SELECT estado FROM transferencias_titular_belo WHERE referencia_proveedor = ?")
+      .get(quotePendiente.referencia_proveedor) as { estado: string };
+    assert.equal(filaPendiente.estado, "confirmada");
   } finally {
     db.close();
   }

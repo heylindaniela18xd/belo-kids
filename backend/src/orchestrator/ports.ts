@@ -116,10 +116,24 @@ interface StoredHolderTransferRow {
   monto_json: string;
   comision_json: string | null;
   expira_en: string;
-  estado: "cotizada" | "confirmada" | "pendiente_proveedor" | "rechazada" | "incierta";
+  estado:
+    | "cotizada"
+    | "confirmando"
+    | "confirmada"
+    | "pendiente_proveedor"
+    | "rechazada"
+    | "incierta";
   creada_en: string;
   actualizada_en: string;
 }
+
+/**
+ * Antigüedad mínima de una fila 'confirmando' para considerarla huérfana (el proceso cayó durante el
+ * confirm) y permitir conciliarla. Mientras sea más reciente, el confirm puede seguir en curso.
+ * Debe superar el timeout del puente real (BK-42); si no, un confirm lento puede conciliarse antes de
+ * responder y el UPDATE final reporta HOLDER_CONFIRM_QUOTE_ALREADY_USED aunque SQLite quede correcto.
+ */
+const CONFIRMANDO_STALE_MS = 2 * 60 * 1000;
 
 export class HolderMcpOrchestratorGateway {
   private readonly bridge: BeloMcpBridge;
@@ -159,15 +173,16 @@ export class HolderMcpOrchestratorGateway {
     return `aud_${prefix}_${timestampTag}_${this.auditSeqCounter}`;
   }
 
-  private hasUncertainTransferInDb(): boolean {
+  /** El bloqueo por incertidumbre se acota al titular: la transferencia incierta de uno no bloquea a otro. */
+  private hasUncertainTransferInDb(titularId: string): boolean {
     const row = this.db
       .prepare(
         `SELECT referencia_proveedor
          FROM transferencias_titular_belo
-         WHERE estado = 'incierta'
+         WHERE titular_id = ? AND estado IN ('incierta', 'confirmando')
          LIMIT 1`
       )
-      .get() as { referencia_proveedor: string } | undefined;
+      .get(titularId) as { referencia_proveedor: string } | undefined;
     return Boolean(row);
   }
 
@@ -219,7 +234,7 @@ export class HolderMcpOrchestratorGateway {
         `El monto ${input.monto.unidades_menores} excede el tope configurado (${this.maxTransferMinorUnits}) o no es válido.`
       );
     }
-    if (this.hasUncertainTransferInDb()) {
+    if (this.hasUncertainTransferInDb(input.titular_id)) {
       throw new ExecutionGuardError(
         "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION",
         "Existe una transferencia con resultado incierto persistida en SQLite; debe conciliarse por transactionId sin pedir otra preview."
@@ -317,7 +332,11 @@ export class HolderMcpOrchestratorGateway {
       );
     }
 
-    if (row.estado === "incierta" || this.hasUncertainTransferInDb()) {
+    if (
+      row.estado === "incierta" ||
+      row.estado === "confirmando" ||
+      this.hasUncertainTransferInDb(row.titular_id)
+    ) {
       throw new ExecutionGuardError(
         "HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION",
         "La transferencia se encuentra en estado incierto; debe conciliarse por transactionId sin re-confirmar ni pedir otra preview."
@@ -353,7 +372,63 @@ export class HolderMcpOrchestratorGateway {
       );
     }
 
-    const result = await this.bridge.confirmarTransferenciaTitular(row.referencia_proveedor);
+    // §8: se reserva la cotización como 'confirmando' ANTES de llamar al puente. Si el puente lanza
+    // (timeout, red caída tras enviar) o el proceso cae antes del UPDATE final, la fila no vuelve a
+    // 'cotizada': queda bloqueada hasta conciliar por transactionId, sin otra preview ni re-confirm.
+    withImmediateTransaction(this.db, () => {
+      const reserveRes = this.db
+        .prepare(
+          `UPDATE transferencias_titular_belo
+           SET estado = 'confirmando', actualizada_en = ?
+           WHERE referencia_proveedor = ? AND estado = 'cotizada'`
+        )
+        .run(nowIso, row.referencia_proveedor);
+
+      if (reserveRes.changes !== 1) {
+        throw new ExecutionGuardError(
+          "HOLDER_CONFIRM_QUOTE_ALREADY_USED",
+          `La cotización '${row.referencia_proveedor}' ya fue consumida concurrentemente.`
+        );
+      }
+    });
+
+    let result: HolderTransferConfirmResult;
+    try {
+      result = await this.bridge.confirmarTransferenciaTitular(row.referencia_proveedor);
+    } catch (bridgeError) {
+      withImmediateTransaction(this.db, () => {
+        this.db
+          .prepare(
+            `UPDATE transferencias_titular_belo
+             SET estado = 'incierta', actualizada_en = ?
+             WHERE referencia_proveedor = ? AND estado = 'confirmando'`
+          )
+          .run(nowIso, row.referencia_proveedor);
+
+        appendAuditEventInTx(this.db, this.contracts, {
+          evento_id: this.nextAuditEventId("cnf"),
+          ts: nowIso,
+          familia_id: row.familia_id,
+          billetera_id: row.billetera_id,
+          propuesta_id: null,
+          correlacion_id: `corr_holder_${row.referencia_proveedor}`,
+          actor: { tipo: "sistema", id: "orquestador" },
+          accion: "ejecucion_incierta",
+          de_estado: null,
+          a_estado: null,
+          motivos: [],
+          comision: null,
+          payload: {
+            operacion_titular_directa: true,
+            referencia_proveedor: row.referencia_proveedor,
+            estado: "incierto",
+            causa: "error_puente",
+          },
+          explicacion: null,
+        });
+      });
+      throw bridgeError;
+    }
 
     const nextDbState: StoredHolderTransferRow["estado"] =
       result.estado === "confirmado"
@@ -378,7 +453,7 @@ export class HolderMcpOrchestratorGateway {
         .prepare(
           `UPDATE transferencias_titular_belo
            SET estado = ?, actualizada_en = ?
-           WHERE referencia_proveedor = ? AND estado = 'cotizada'`
+           WHERE referencia_proveedor = ? AND estado = 'confirmando'`
         )
         .run(nextDbState, result.recibido_en, row.referencia_proveedor);
 
@@ -416,12 +491,19 @@ export class HolderMcpOrchestratorGateway {
 
   public async conciliarTransferenciaIncierto(
     session: HolderSessionAuth,
-    referenciaProveedor: string
+    referenciaProveedor: string,
+    nowIso: string = new Date().toISOString()
   ): Promise<HolderTransferReconcileResult> {
     if (session.actorTipo !== "padre") {
       throw new ExecutionGuardError(
         "HOLDER_RECONCILE_FORBIDDEN_ACTOR",
         "Solo el orquestador con sesión del titular puede conciliar una transferencia en BeloMcpBridge."
+      );
+    }
+    if (!session.permisosOAuth.includes("Consultar")) {
+      throw new ExecutionGuardError(
+        "HOLDER_RECONCILE_MISSING_CONSULT_SCOPE",
+        "Falta el permiso OAuth 'Consultar' para conciliar la transferencia del titular."
       );
     }
 
@@ -440,15 +522,46 @@ export class HolderMcpOrchestratorGateway {
       );
     }
 
+    if (row.titular_id !== session.titularId) {
+      throw new ExecutionGuardError(
+        "HOLDER_RECONCILE_TITULAR_MISMATCH",
+        "El titular que intenta conciliar no coincide con el titular que solicitó la cotización."
+      );
+    }
+
+    // Se concilian las transferencias ya enviadas al proveedor cuyo resultado final no se conoce:
+    // 'incierta', 'confirmando' huérfana y 'pendiente_proveedor' (§8: pendiente hasta conciliar).
+    if (
+      row.estado !== "incierta" &&
+      row.estado !== "confirmando" &&
+      row.estado !== "pendiente_proveedor"
+    ) {
+      throw new ExecutionGuardError(
+        "HOLDER_RECONCILE_NOT_UNCERTAIN",
+        `Solo se concilian transferencias inciertas, confirmando o pendientes del proveedor (estado actual: ${row.estado}).`
+      );
+    }
+
+    // Un 'confirmando' reciente puede tener el confirm todavía en curso: conciliarlo ahora podría
+    // cerrarlo antes de que el puente responda. Solo se concilia si quedó huérfano (caída del proceso).
+    if (
+      row.estado === "confirmando" &&
+      Date.parse(nowIso) - Date.parse(row.actualizada_en) < CONFIRMANDO_STALE_MS
+    ) {
+      throw new ExecutionGuardError(
+        "HOLDER_RECONCILE_CONFIRM_IN_PROGRESS",
+        "El confirm de esta transferencia sigue en curso; se puede conciliar cuando termine o quede huérfano."
+      );
+    }
+
     const consulta = await this.bridge.conciliarTransferenciaTitular(referenciaProveedor);
 
+    // §8: solo `success` permite afirmar que se movió dinero. Un `no_encontrada` de una transferencia
+    // ya enviada al proveedor no prueba que se haya rechazado: sigue incierta y bloqueada.
     let resolvedState: StoredHolderTransferRow["estado"] | null = null;
     if (consulta.hallazgo === "encontrada_confirmada") {
       resolvedState = "confirmada";
-    } else if (
-      consulta.hallazgo === "encontrada_rechazada" ||
-      consulta.hallazgo === "no_encontrada"
-    ) {
+    } else if (consulta.hallazgo === "encontrada_rechazada") {
       resolvedState = "rechazada";
     } else if (consulta.hallazgo === "encontrada_pendiente") {
       resolvedState = "pendiente_proveedor";
@@ -456,13 +569,20 @@ export class HolderMcpOrchestratorGateway {
 
     if (resolvedState !== null) {
       withImmediateTransaction(this.db, () => {
-        this.db
+        const updateRes = this.db
           .prepare(
             `UPDATE transferencias_titular_belo
              SET estado = ?, actualizada_en = ?
-             WHERE referencia_proveedor = ?`
+             WHERE referencia_proveedor = ? AND estado IN ('incierta', 'confirmando', 'pendiente_proveedor')`
           )
           .run(resolvedState, consulta.consultado_en, referenciaProveedor);
+
+        if (updateRes.changes !== 1) {
+          throw new ExecutionGuardError(
+            "HOLDER_RECONCILE_STATE_CHANGED",
+            `La transferencia '${referenciaProveedor}' cambió de estado durante la conciliación.`
+          );
+        }
 
         appendAuditEventInTx(this.db, this.contracts, {
           evento_id: this.nextAuditEventId("rec"),

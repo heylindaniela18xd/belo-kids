@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS transferencias_titular_belo (
   monto_json TEXT NOT NULL,
   comision_json TEXT,
   expira_en TEXT NOT NULL,
-  estado TEXT NOT NULL CHECK (estado IN ('cotizada', 'confirmada', 'pendiente_proveedor', 'rechazada', 'incierta')),
+  estado TEXT NOT NULL CHECK (estado IN ('cotizada', 'confirmando', 'confirmada', 'pendiente_proveedor', 'rechazada', 'incierta')),
   creada_en TEXT NOT NULL,
   actualizada_en TEXT NOT NULL
 );
