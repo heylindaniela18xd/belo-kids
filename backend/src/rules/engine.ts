@@ -13,17 +13,21 @@ import type {
 } from "../contracts/types.ts";
 import {
   evaluateRiskSignals,
+  normalizeMerchantKey,
   type RiskDetectionContext,
 } from "./risk-detector.ts";
 import { getLocalTimeInZone, isTimeWithinBlockedWindow } from "./timezone.ts";
 
+/** Prohibidas a cualquier edad. Divisas y cripto para menores de 16 se bloquean aparte. */
 const HARD_PROHIBITED_CATEGORIES = new Set<Categoria>([
   "apuestas",
   "cripto",
   "adultos",
   "prestamos",
-  "divisas",
 ]);
+
+/** Fecha fija para el bloqueo en cerrado cuando `evaluado_en` es ilegible: el motor no lee el reloj. */
+const FAIL_CLOSED_EPOCH = "1970-01-01T00:00:00.000Z";
 
 const SUPPORTED_PROPOSAL_TYPES = new Set<Propuesta["tipo"]>([
   "compra",
@@ -35,14 +39,22 @@ const SUPPORTED_PROPOSAL_TYPES = new Set<Propuesta["tipo"]>([
 
 const DEFAULT_APPROVAL_TTL_SECONDS = 1800;
 
+const SIGNAL_COUNT_WORDS = ["ninguna", "una", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"];
+
+/** Cantidad de señales en palabras, como en los vectores de contrato ("tres senales"). */
+function describeSignalCount(cantidad: number): string {
+  const palabra = SIGNAL_COUNT_WORDS[cantidad] ?? String(cantidad);
+  return cantidad === 1 ? `${palabra} senal` : `${palabra} senales`;
+}
+
 export interface EvaluateProposalDecisionInput {
   decision_id: string;
   propuesta: Propuesta;
   politica: Politica;
   saldo: Saldo;
   momento: "evaluacion_inicial" | "reevaluacion_post_aprobacion";
+  /** Obligatoria en `reevaluacion_post_aprobacion`: sin el objeto no se puede comprobar la aprobación. */
   aprobacion?: Aprobacion | null;
-  aprobacion_id?: string | null;
   edad_menor?: number;
   ttl_aprobacion_segundos?: number;
   evaluado_en: string;
@@ -58,7 +70,38 @@ export interface EvaluateProposalDecisionInput {
    */
   revision_cobro_pombo?: Pick<PomboOutput["alerta_riesgo"], "es_sospechoso"> | null;
   contracts?: ContractRegistry;
-  simular_fallo_motor?: boolean;
+}
+
+function assertSafeNonNegativeInteger(value: unknown, name: string): void {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${name} debe ser un entero seguro no negativo`);
+  }
+}
+
+/** Rechaza montos, saldos y acumulados que no sean enteros seguros no negativos. */
+function validateNumericInputs(propuesta: Propuesta, saldo: Saldo, edadMenor: number | undefined): void {
+  assertSafeNonNegativeInteger(propuesta.monto?.unidades_menores, "propuesta.monto.unidades_menores");
+  for (const campo of ["total", "reservado", "ahorrado_en_metas", "disponible"] as const) {
+    assertSafeNonNegativeInteger(saldo[campo], `saldo.${campo}`);
+  }
+  for (const periodo of saldo.periodos ?? []) {
+    assertSafeNonNegativeInteger(periodo.gastado, `saldo.periodos.${periodo.tipo}.gastado`);
+    assertSafeNonNegativeInteger(periodo.reservado, `saldo.periodos.${periodo.tipo}.reservado`);
+  }
+  if (edadMenor !== undefined && (!Number.isInteger(edadMenor) || edadMenor < 6 || edadMenor > 17)) {
+    throw new Error("edad_menor debe ser un entero entre 6 y 17");
+  }
+}
+
+function assertRuleAmountMatchesPolicy(
+  max: { unidades_menores: number; exponente: number; moneda: string },
+  politica: Politica,
+  reglaId: string
+): void {
+  assertSafeNonNegativeInteger(max.unidades_menores, `regla ${reglaId}: max.unidades_menores`);
+  if (max.moneda !== politica.moneda || max.exponente !== politica.exponente) {
+    throw new Error(`La regla ${reglaId} usa una moneda o exponente distinto de la política`);
+  }
 }
 
 function maxSeverity(a: ResultadoDecision, b: ResultadoDecision): ResultadoDecision {
@@ -92,18 +135,16 @@ function isSpendingOperation(tipo: Propuesta["tipo"]): boolean {
   );
 }
 
-function isUnder16(politica: Politica, edadMenor?: number): boolean {
-  if (typeof edadMenor === "number") {
-    return edadMenor < 16;
-  }
-  return politica.plantilla_edad === "6_9" || politica.plantilla_edad === "10_13";
+/** Sin edad conocida se asume menor de 16 (también en 14_17): ante la duda, el bloqueo. */
+function isUnder16(edadMenor?: number): boolean {
+  return typeof edadMenor === "number" ? edadMenor < 16 : true;
 }
 
 function buildFailClosedDecision(input: Partial<EvaluateProposalDecisionInput>): Decision {
   const nowIso =
     typeof input?.evaluado_en === "string" && !Number.isNaN(Date.parse(input.evaluado_en))
       ? input.evaluado_en
-      : new Date().toISOString();
+      : FAIL_CLOSED_EPOCH;
   const momento =
     input?.momento === "reevaluacion_post_aprobacion"
       ? "reevaluacion_post_aprobacion"
@@ -120,7 +161,7 @@ function buildFailClosedDecision(input: Partial<EvaluateProposalDecisionInput>):
 
   const aprobacionId =
     momento === "reevaluacion_post_aprobacion"
-      ? input?.aprobacion?.aprobacion_id ?? input?.aprobacion_id ?? "apr_error_interno"
+      ? input?.aprobacion?.aprobacion_id ?? "apr_error_interno"
       : null;
 
   return {
@@ -166,14 +207,12 @@ function buildFailClosedDecision(input: Partial<EvaluateProposalDecisionInput>):
 
 export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): Decision {
   try {
-    if (input.simular_fallo_motor) {
-      throw new Error("Fallo simulado en el motor de reglas");
-    }
-
     const { propuesta, politica, saldo, momento, evaluado_en } = input;
-    if (!propuesta || !politica || !saldo || !evaluado_en) {
+    if (!propuesta || !politica || !saldo || !evaluado_en || Number.isNaN(Date.parse(evaluado_en))) {
       throw new Error("Insumos obligatorios faltantes en evaluateProposalDecision");
     }
+    validateNumericInputs(propuesta, saldo, input.edad_menor);
+    const evaluadoMs = Date.parse(evaluado_en);
 
     if (
       propuesta.billetera_id !== saldo.billetera_id ||
@@ -198,15 +237,14 @@ export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): 
     let resultadoMotor = "PERMITIR" as ResultadoDecision;
 
     const isPostApproval = momento === "reevaluacion_post_aprobacion";
-    const resolvedAprobacionId = isPostApproval
-      ? input.aprobacion?.aprobacion_id ?? input.aprobacion_id ?? null
-      : null;
-
-    if (isPostApproval && !resolvedAprobacionId) {
-      throw new Error("reevaluacion_post_aprobacion requiere aprobacion_id");
+    // La reevaluación exige el objeto de aprobación: con solo un id no se puede comprobar estado,
+    // propuesta, hash ni vencimiento, y el motor no debe darla por válida.
+    if (isPostApproval && !input.aprobacion) {
+      throw new Error("reevaluacion_post_aprobacion requiere el objeto aprobacion");
     }
+    const resolvedAprobacionId = isPostApproval ? input.aprobacion!.aprobacion_id : null;
 
-    let approvalValid = isPostApproval;
+    let approvalValid = false;
     if (isPostApproval && input.aprobacion) {
       const apr = input.aprobacion;
       const notExpired = Date.parse(apr.expira_en) > Date.parse(evaluado_en);
@@ -291,7 +329,7 @@ export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): 
 
     if (
       (propuesta.categoria === "divisas" || propuesta.categoria === "cripto") &&
-      isUnder16(politica, input.edad_menor)
+      isUnder16(input.edad_menor)
     ) {
       recordMotivo(
         {
@@ -311,6 +349,7 @@ export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): 
 
       switch (regla.tipo) {
         case "limite_transaccion": {
+          assertRuleAmountMatchesPolicy(regla.max, politica, regla.regla_id);
           // Estricto '>' para que una compra exactamente en el umbral sea PERMITIR y justo por encima dispare la regla
           if (isSpendingOperation(propuesta.tipo) && unidadesPropuesta > regla.max.unidades_menores) {
             if (regla.accion === "bloquear") {
@@ -346,15 +385,23 @@ export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): 
         case "limite_semanal":
         case "limite_mensual": {
           // OQ-3: Un límite por período cuenta gastado confirmado + reservado; no cuentan ahorros ni mesadas
-          if (!isSpendingOperation(propuesta.tipo)) break;
+          assertRuleAmountMatchesPolicy(regla.max, politica, regla.regla_id);
           const periodoTipo =
             regla.tipo === "limite_diario"
               ? "dia"
               : regla.tipo === "limite_semanal"
                 ? "semana"
                 : "mes";
+          // Cada límite activo exige su período vigente en el saldo: sin él, el acumulado sería 0.
           const periodo = saldo.periodos.find((p) => p.tipo === periodoTipo);
-          const acumuladoActual = (periodo?.gastado ?? 0) + (periodo?.reservado ?? 0);
+          if (
+            !periodo ||
+            !(Date.parse(periodo.desde) <= evaluadoMs && evaluadoMs < Date.parse(periodo.hasta))
+          ) {
+            throw new Error(`El saldo no trae el período ${periodoTipo} vigente para la regla ${regla.regla_id}`);
+          }
+          if (!isSpendingOperation(propuesta.tipo)) break;
+          const acumuladoActual = periodo.gastado + periodo.reservado;
           const tope = regla.max.unidades_menores;
 
           if (acumuladoActual + unidadesPropuesta > tope) {
@@ -400,9 +447,9 @@ export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): 
 
         case "comercios_bloqueados": {
           if (propuesta.comercio) {
-            const blockedSet = new Set(regla.valores.map((v) => v.toLowerCase()));
-            const mchId = propuesta.comercio.id?.toLowerCase();
-            const mchName = propuesta.comercio.nombre.toLowerCase();
+            const blockedSet = new Set(regla.valores.map(normalizeMerchantKey));
+            const mchId = propuesta.comercio.id ? normalizeMerchantKey(propuesta.comercio.id) : null;
+            const mchName = normalizeMerchantKey(propuesta.comercio.nombre);
             if ((mchId && blockedSet.has(mchId)) || blockedSet.has(mchName)) {
               recordMotivo(
                 {
@@ -457,6 +504,12 @@ export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): 
         case "categorias_bloqueadas":
         case "ahorro_automatico":
           break;
+
+        default: {
+          // Un tipo de regla desconocido nunca se ignora: el motor falla en cerrado.
+          const desconocida: never = regla;
+          throw new Error(`Tipo de regla no soportado: ${String((desconocida as { tipo?: unknown }).tipo)}`);
+        }
       }
     }
 
@@ -495,11 +548,13 @@ export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): 
     }
 
     // 7. Evaluación determinista de riesgo
+    // El contexto va primero: no puede pisar la propuesta, la política ni la hora de evaluación.
+    // Si falta, el detector lo trata como dato inválido y degrada a riesgo medio.
     const riskEval = evaluateRiskSignals({
+      ...((input.riesgo_contexto ?? {}) as Omit<RiskDetectionContext, "propuesta" | "politica" | "evaluado_en">),
       propuesta,
       politica,
       evaluado_en,
-      ...(input.riesgo_contexto ?? {}),
     });
 
     const resultadoRiesgo = riskEval.resultado_riesgo;
@@ -507,7 +562,7 @@ export function evaluateProposalDecision(input: EvaluateProposalDecisionInput): 
       motivos.push({
         codigo: "riesgo_alto",
         clase: "riesgo",
-        detalle: `Score ${riskEval.riesgo.score} con ${riskEval.riesgo.senales.length === 3 ? "tres" : riskEval.riesgo.senales.length} senales.`,
+        detalle: `Score ${riskEval.riesgo.score} con ${describeSignalCount(riskEval.riesgo.senales.length)}.`,
       });
     } else if (resultadoRiesgo === "PEDIR_APROBACION") {
       const motivoRiesgoMedio: MotivoDecision = {

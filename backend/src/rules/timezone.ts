@@ -50,6 +50,13 @@ export function getLocalTimeInZone(isoTimestamp: string, timeZone: string): Loca
   };
 }
 
+/**
+ * Indica si la hora local cae en la franja bloqueada `[desde, hasta)`.
+ * - `desde < hasta`: franja dentro del mismo día (08:00-14:00).
+ * - `hasta < desde`: franja nocturna que cruza medianoche (22:00-07:00).
+ * - `desde == hasta`: bloquea el día completo (24 h). Es la forma de expresar "todo el día" con una sola
+ *   regla; para no bloquear nada, la regla se desactiva (`activa: false`).
+ */
 export function isTimeWithinBlockedWindow(
   currentMinutes: number,
   desdeHhMm: string,
