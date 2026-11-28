@@ -126,7 +126,7 @@
     }
   },
   "seleccion_explicacion": {
-    "ejecutada": "PERMITIR",
+    "ejecutada": { "PERMITIR": "PERMITIR", "PEDIR_APROBACION": "PERMITIR", "BLOQUEAR": "EN_CURSO" },
     "pendiente_aprobacion": "PEDIR_APROBACION",
     "bloqueada": "BLOQUEAR",
     "cualquier_otro_estado": "EN_CURSO"

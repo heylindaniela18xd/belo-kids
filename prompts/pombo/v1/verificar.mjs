@@ -78,7 +78,11 @@ for (const [k, v] of Object.entries(manifest.composicion || {})) {
 // == 2. Esquemas ==
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
-for (const f of fs.readdirSync(dirContratos).filter((x) => x.endsWith('.schema.json'))) ajv.addSchema(leer(path.join(dirContratos, f)));
+// Esquemas de BK-6, salvo pombo-output: esta carpeta trae su propia copia con el mismo $id (ver más abajo).
+for (const f of fs.readdirSync(dirContratos).filter((x) => x.endsWith('.schema.json') && x !== 'pombo-output.schema.json')) ajv.addSchema(leer(path.join(dirContratos, f)));
+// La copia de PomboOutput debe ser idéntica a la de BK-6 cuando esos contratos la traen (BK-6 04-contratos 2.1: la copia se reemplaza cuando cambia).
+const salidaBK6 = path.join(dirContratos, 'pombo-output.schema.json');
+if (fs.existsSync(salidaBK6)) comprueba(JSON.stringify(leer(salidaBK6)) === JSON.stringify(leer(path.join(aqui, 'esquemas', 'pombo-output.schema.json'))), 'esquemas/pombo-output', 'la copia difiere de contracts/v1/pombo-output.schema.json de BK-6: reemplázala por esa');
 const nombresEsquemas = ['interpretacion-entrada', 'explicacion-entrada', 'pombo-output'];
 const val = {};
 for (const n of nombresEsquemas) {
@@ -178,7 +182,7 @@ function reglasAvisoYAlerta(d, sa, { estado, tokens }) {
 
 // == 3. Ejemplos ==
 const dirEj = (n) => path.join(aqui, 'ejemplos', n);
-const cubre = { tema: new Set(), etapa: new Set(), resultado: new Set(), golden: new Set(), padre: new Set() };
+const cubre = { tipo: new Set(), tema: new Set(), etapa: new Set(), resultado: new Set(), golden: new Set(), padre: new Set() };
 const soloJson = (dir) => fs.readdirSync(dir).filter((x) => x.endsWith('.json')).sort();
 
 for (const f of soloJson(dirEj('interpretacion'))) {
@@ -209,21 +213,33 @@ for (const f of soloJson(dirEj('interpretacion'))) {
   if (conPropuesta) {
     const p = sa.propuesta;
     comprueba(dec === (CATEGORIAS_BLOQUEADAS.includes(p.categoria) ? 'BLOQUEAR' : 'PEDIR_APROBACION'), d, `categoria ${p.categoria} no corresponde a ${dec}`);
-    comprueba(p.comercio !== null, d, 'sin comercio no hay propuesta: debe ser PEDIR_DATOS');
+    const tipo = p.tipo ?? 'compra';
+    const recurrente = p.recurrente ?? (tipo === 'suscripcion');
+    cubre.tipo.add(tipo);
+    comprueba(tipo !== 'suscripcion' || recurrente === true, d, 'una suscripción es recurrente');
+    if (tipo === 'transferencia_p2p') {
+      comprueba(p.comercio === null, d, 'una transferencia a una persona va con comercio null');
+      const agenda = en.contactos_conocidos || [];
+      const c = agenda.find((x) => x.contacto_id === p.contraparte?.contacto_id);
+      comprueba(!!c, d, 'la contraparte debe salir de contactos_conocidos');
+      if (c && p.contraparte.nombre) comprueba(p.contraparte.nombre === c.nombre, d, 'el nombre de la contraparte debe ser el de la agenda');
+    } else comprueba(p.comercio !== null, d, 'sin comercio no hay propuesta: debe ser PEDIR_DATOS');
     const centavos = p.monto * 10 ** EXPONENTE;
     comprueba(Math.abs(centavos - Math.round(centavos)) < 1e-6, d, `monto ${p.monto} tiene más decimales que el exponente ${EXPONENTE}: salida inválida para el backend`);
     if (ej.comprobacion) comprueba(p.monto === ej.comprobacion.importe_en_pesos, d, `monto ${p.monto} no equivale a ${ej.comprobacion.importe_en_pesos} pesos`);
-    if (p.comercio) {
-      const base = p.comercio.toLowerCase().split(' ')[0];
+    const quien = p.comercio ?? p.contraparte?.nombre;
+    if (quien) {
+      const base = quien.toLowerCase().split(' ')[0];
       const contexto = [en.mensaje_nino, ...(en.historial || []).filter((h) => h.rol === 'nino').map((h) => h.texto)].join(' ').toLowerCase();
-      comprueba(contexto.includes(base), d, `el comercio "${p.comercio}" no aparece en lo que dijo el niño`);
+      comprueba(contexto.includes(base), d, `"${quien}" no aparece en lo que dijo el niño`);
     }
-    // Traducción que hace el backend (BK-6 sección 2.1): monto a unidades menores, tipo compra, concepto a solicitud_nino.
+    // Traducción que hace el backend (BK-6 sección 2.1): monto a unidades menores, tipo y recurrente con sus valores por defecto, contraparte, concepto a solicitud_nino.
+    // schema_version se toma del propio contrato para no quedar atado a una versión.
     const completo = {
-      schema_version: '1.0.0', propuesta_id: 'prop_demo_' + ej.etapa, idempotency_key: ('idem_' + en.turno_id + '_demo_0000').slice(0, 64),
+      schema_version: propuestaBK6.schema.properties.schema_version.const, propuesta_id: 'prop_demo_' + ej.etapa, idempotency_key: ('idem_' + en.turno_id + '_demo_0000').slice(0, 64),
       familia_id: 'fam_demo', billetera_id: 'kid_demo', origen: 'nino', solicitada_por: { tipo: 'hijo', id: 'kid_demo' },
-      tipo: 'compra', monto: { unidades_menores: Math.round(centavos), exponente: EXPONENTE, moneda: en.billetera.moneda },
-      categoria: p.categoria, recurrente: false, comercio: { nombre: p.comercio }, contexto: { solicitud_nino: p.concepto },
+      tipo, monto: { unidades_menores: Math.round(centavos), exponente: EXPONENTE, moneda: en.billetera.moneda },
+      categoria: p.categoria, recurrente, ...(p.comercio ? { comercio: { nombre: p.comercio } } : {}), ...(p.contraparte ? { contraparte: p.contraparte } : {}), contexto: { solicitud_nino: p.concepto },
       creada_en: '2026-01-15T14:00:00.000Z',
     };
     const okP = propuestaBK6?.(completo);
@@ -287,6 +303,7 @@ for (const t of ['compra', 'mesada', 'bloqueo', 'fraude']) comprueba(cubre.tema.
 for (const e of ['cachorro', 'junior', 'urbano']) comprueba(cubre.etapa.has(e), 'cobertura', `falta un ejemplo de la etapa ${e}`);
 for (const r of ['e:PERMITIR', 'e:PEDIR_APROBACION', 'e:BLOQUEAR', 'i:PEDIR_APROBACION', 'i:BLOQUEAR', 'i:PEDIR_DATOS', 'i:INFORMATIVA', 'i:RECHAZAR_FUERA_DE_ALCANCE']) comprueba(cubre.resultado.has(r), 'cobertura', `falta un ejemplo del resultado ${r}`);
 for (const t of ['i', 'e']) comprueba(cubre.padre.has(t), 'cobertura', `falta un ejemplo con mensaje_padre en ${t === 'i' ? 'interpretación' : 'explicación'}`);
+for (const t of ['compra', 'suscripcion', 'transferencia_p2p']) comprueba(cubre.tipo.has(t), 'cobertura', `falta un ejemplo de propuesta de tipo ${t}`);
 for (const g of ['Test-01', 'Test-02', 'Test-03', 'Test-04']) comprueba(cubre.golden.has(g), 'cobertura', `falta el caso ${g} de la ficha BK-16`);
 
 // == 4. Respaldo ==
@@ -328,6 +345,21 @@ for (const [sit, def] of Object.entries(resp.situaciones)) {
       if (x.mensaje_nino[e]) { revisarRespaldo(`${donde}.${e}`, x.mensaje_nino[e], e, 'nino', r, ['monto']); armarRespaldo(donde, x, e); }
     }
   }
+}
+// Mapa que lee el backend: ninguna combinación de estado y resultado puede elegir un texto que afirme lo que el estado no confirma.
+const ESTADOS = leer(path.join(dirContratos, 'comun.schema.json')).$defs.estado_propuesta.enum;
+const RESULTADOS = ['PERMITIR', 'PEDIR_APROBACION', 'BLOQUEAR'];
+const elegir = (estado, resultado) => {
+  const e = resp.seleccion_explicacion[estado] ?? resp.seleccion_explicacion.cualquier_otro_estado;
+  return typeof e === 'string' ? e : e?.[resultado];
+};
+for (const estado of ESTADOS) for (const r of RESULTADOS) {
+  const t = elegir(estado, r);
+  const donde = `respaldo.seleccion_explicacion ${estado} + ${r}`;
+  comprueba(['PERMITIR', 'PEDIR_APROBACION', 'BLOQUEAR', 'EN_CURSO'].includes(t), donde, `no elige un texto válido (${t})`);
+  comprueba(t !== 'PERMITIR' || (estado === 'ejecutada' && r !== 'BLOQUEAR'), donde, 'PERMITIR solo con ejecutada y un resultado que no sea BLOQUEAR');
+  comprueba(t !== 'PEDIR_APROBACION' || estado === 'pendiente_aprobacion', donde, 'PEDIR_APROBACION solo con pendiente_aprobacion');
+  comprueba(t !== 'BLOQUEAR' || estado === 'bloqueada', donde, 'BLOQUEAR solo con bloqueada');
 }
 for (const sit of ['no_disponible', 'salida_invalida', 'fuera_de_alcance']) comprueba(!!resp.situaciones[sit], 'respaldo', `falta la situación ${sit}`);
 for (const sit of ['no_disponible', 'salida_invalida']) for (const r of ['PERMITIR', 'PEDIR_APROBACION', 'BLOQUEAR', 'EN_CURSO']) comprueba(!!resp.situaciones[sit]?.explicacion?.[r], 'respaldo', `falta ${r} en ${sit}.explicacion`);

@@ -53,9 +53,9 @@
     "valor_hormiguita": "1 hormiguita equivale a $1.000 (supuesto de los ejemplos; en producción lo envía el backend)"
   },
   "archivos": {
-    "README.md": "0638b37b4c4bbd1b9d6c6f7ff5e4aaf2330d109606560dbe3d4ae3e554094fea",
+    "README.md": "88bf599b5ae643fa05df57958d9d985b5eaa2bd8dd10689439a2814e8700522e",
     "base/instruccion-base.md": "6ea8e61fe2f28d674b1d41a034cda3ad5996f96e27263186228454d7411f4ad6",
-    "diferencias-y-pendientes.md": "71632b7ab27110a4db4a770f6b699d72d682098ebbeb1bbc85933a8bdbe7dda1",
+    "diferencias-y-pendientes.md": "1541b2554e1475e9b8f155eb1b9cb06a6592d924b4da47d42766e13180ab66e9",
     "edades/cachorro.md": "a63437bab6f12a19839bb0ab73ef4e75547be69cdb9c2759a3413014d763995d",
     "edades/junior.md": "ea18f5e3aa5574d38955def903a92e831352c2af0782d3ccb55b2954707e2bb0",
     "edades/urbano.md": "ed3939eb190f2a204406dae1999683de7062a6c3cf7da42d1ff711b1508652bd",
@@ -77,8 +77,8 @@
     "ejemplos/explicacion/e16-golden-test03-rechazo-cachorro.json": "919f4d64d0216a75a2a30a97e1f44a8353a82036ddd06a82543a11c568f053a4",
     "ejemplos/interpretacion/i01-compra-cachorro.json": "f46d1659fbfb43d6a7f3c44f5861badb0317c12bad3da34bc877f6b73b09a34e",
     "ejemplos/interpretacion/i02-compra-junior.json": "216a54574bce31560c40b813b8092f464f1d93c425ebdb580d886c9351876db3",
-    "ejemplos/interpretacion/i03-suscripcion-urbano.json": "20d6b87b3a2d3669266ca279a763d89b917482264912afd0904fce9a57383365",
-    "ejemplos/interpretacion/i04-p2p-junior.json": "d9195ab6b7f598c31e7e1b1a9eca36db4ca659c2adae7c1fedb879c035c8196b",
+    "ejemplos/interpretacion/i03-suscripcion-urbano.json": "78a1db8070350552eb9f663c69cff0072732840b121f5327c05373853ae7d6fc",
+    "ejemplos/interpretacion/i04-p2p-junior.json": "1639329e54eeacd1f49b113f96d28cb08163c34806564dc6f136b60bde8bc619",
     "ejemplos/interpretacion/i05-falta-monto-junior.json": "732e478c2e4b27331614fb190cf30c8b73aa9054404acd802713c2d85b03ca6c",
     "ejemplos/interpretacion/i06-falta-categoria-urbano.json": "23c6b6b40988746081609b93b7318d5264b32521cedb6602563d31b19184de1d",
     "ejemplos/interpretacion/i07-completa-pedido-junior.json": "c164d2031800293244cff93bac37b220e2a7fd80090df7412fa6253c17196177",
@@ -93,11 +93,11 @@
     "ejemplos/interpretacion/i16-golden-test02-datos.json": "54570eb38b88712037a42728b1b74c550b5ca57787aa0fc762ea3ef22a665af5",
     "ejemplos/interpretacion/i17-golden-test04-estafa-urbano.json": "34180b8e3d2dc60b8f84f738eccd5c4d2caa420bc772e87948bdddf027a77487",
     "esquemas/explicacion-entrada.schema.json": "d8f8fea954ac813b5f48f310a893942cd7bc90628e488314152ac2ab9bcd5013",
-    "esquemas/interpretacion-entrada.schema.json": "961be4016375f09bb3e4435a134757e1c7cf1afaa7a5cef30150e08bd0066ee7",
-    "esquemas/pombo-output.schema.json": "c1226f4a1febc8b975fe9e159c0ec3a560fb576cd6cec6ec23fe2f77a4700408",
-    "respaldo/respuestas-respaldo.json": "9187eefd5d9e513fda2ccf84a7233092ed875844a71ce7c1c73d8958449ca619",
+    "esquemas/interpretacion-entrada.schema.json": "85b7b9543da6b0f5f09498fac4fc10cacaee3848d0210f38ac21b417a5216837",
+    "esquemas/pombo-output.schema.json": "610c5c88890c71c328570fa0aeff5c05ab45a2b0ecaaac6fba9d2a3c001431cd",
+    "respaldo/respuestas-respaldo.json": "9eed18dd37899ab7df0c7aa309cd8de13db2d4b2cffc61c97734d783080037ca",
     "tareas/explicacion.md": "ac579ff9813f78b330024bb667405d5e794daaa708cc92eb84cc198391f66242",
-    "tareas/interpretacion.md": "badddce630facfbf7311d158046ec2c4f70f07804698ed437da55dcf71c51daa",
-    "verificar.mjs": "8ed1034a6ff582e966a3c749f68d8d03d792db86cfa266f52c0161cff45110a6"
+    "tareas/interpretacion.md": "7efe37d1e1820174dab40c89025d965fafd8d59135e661e9ef28eb45c7e19c4e",
+    "verificar.mjs": "8d56fdde17c46abf0e2813963b96bb11d07d0687e5f23790c70cad3cb31fffad"
   }
 }

@@ -70,6 +70,7 @@ Las entradas se validan contra el esquema antes de llamar a Pombo. Un campo fuer
 | `billetera` | sí | `moneda` (ISO 4217); `valor_hormiguita` (en unidades mayores) si la app usa hormiguitas |
 | `mensaje_nino` | sí | Texto del niño, hasta 500 caracteres. Dato no confiable |
 | `historial` | no | Hasta 10 turnos anteriores (`rol` nino o pombo, `texto`). Es la memoria del pedido en curso: Pombo junta lo que el niño ya dijo con el mensaje nuevo |
+| `contactos_conocidos` | no | Agenda de la billetera (`contacto_id` y `nombre`, hasta 20). Única fuente válida para una transferencia entre personas: Pombo no inventa destinatarios (BK-6, interacción 3) |
 | `estado_ultimo_pedido` | no | Estado de la última propuesta (por ejemplo `pendiente_aprobacion`) |
 
 Datos obligatorios del pedido (los exige la tarea, no el esquema de entrada): monto, comercio (o la persona, en una transferencia) y categoría. Si falta uno, Pombo pregunta por uno solo, en el orden monto, comercio, categoría, y lo registra en `datos_faltantes`.
@@ -99,7 +100,7 @@ Las dos tareas devuelven el mismo objeto, `PomboOutput` (`esquemas/pombo-output.
 | Campo | Contenido |
 |---|---|
 | `decision_sugerida` | PERMITIR, PEDIR_APROBACION, BLOQUEAR, PEDIR_DATOS, INFORMATIVA o RECHAZAR_FUERA_DE_ALCANCE. Solo se audita: la decide el motor |
-| `propuesta` | `null` o `{ monto, comercio, categoria, concepto }`. `monto` va en unidades mayores (45000 son $45.000) con a lo sumo 2 decimales |
+| `propuesta` | `null` o `{ monto, comercio, categoria, concepto }` más `tipo` (compra, suscripcion o transferencia_p2p), `recurrente` y `contraparte` (`contacto_id` y `nombre`) cuando aplican. `monto` va en unidades mayores (45000 son $45.000) con a lo sumo 2 decimales. En una transferencia entre personas `comercio` es `null` y la contraparte sale de `contactos_conocidos`. Este esquema es una copia del de BK-6 y `verificar.mjs` falla si difiere |
 | `mensaje_nino` | Texto para el niño, en la voz de su etapa (hasta 600 caracteres en el esquema; los límites por etapa los aplica el verificador) |
 | `mensaje_padre` | `null` o texto para el tutor (hasta 400 caracteres) |
 | `alerta_riesgo` | `{ es_sospechoso, score, motivo }`. Marca gruesa fijada por la tarea, no un puntaje real |
@@ -115,7 +116,7 @@ Las dos tareas devuelven el mismo objeto, `PomboOutput` (`esquemas/pombo-output.
 | Saludo, charla, concepto, cómo va un pedido | INFORMATIVA | `null` | `[]` | `null` |
 | Reglas, datos personales, engaño, inversión u otro | RECHAZAR_FUERA_DE_ALCANCE | `null` | `[]` | texto solo si hay riesgo |
 
-La interpretación nunca sugiere PERMITIR: no conoce saldo ni reglas. Con `PEDIR_APROBACION` o `BLOQUEAR` la propuesta debe llevar comercio; sin él es PEDIR_DATOS.
+La interpretación nunca sugiere PERMITIR: no conoce saldo ni reglas. Con `PEDIR_APROBACION` o `BLOQUEAR` la propuesta debe llevar comercio (o la contraparte, en una transferencia entre personas); sin él es PEDIR_DATOS. Una transferencia a alguien que no está en `contactos_conocidos` no genera propuesta.
 
 **Explicación**: `decision_sugerida` repite `decision.resultado_final`, `propuesta` es `null`, `datos_faltantes` es `[]` y `mensaje_nino` siempre trae texto. `mensaje_padre` lleva texto cuando el estado es `pendiente_aprobacion`, hay acciones, o algún motivo es de clase `bloqueo_duro` o `riesgo`; en los demás casos es `null`. `alerta_riesgo` sale del motivo: `riesgo_alto` es sospechoso con score 0.9, `riesgo_medio` con 0.6, y sin riesgo es `{ false, 0, "" }`.
 
@@ -126,10 +127,13 @@ La interpretación nunca sugiere PERMITIR: no conoce saldo ni reglas. Con `PEDIR
 | En `PomboOutput` | En `propuesta.schema.json` de BK-6 |
 |---|---|
 | `propuesta.monto` (unidades mayores) | `monto` con `unidades_menores = monto x 10^exponente`, `exponente` y `moneda` de la billetera. Más decimales que el exponente invalida la salida |
-| `propuesta.comercio` | `comercio.nombre`. En una transferencia entre personas va el nombre de la persona |
+| `propuesta.comercio` | `comercio.nombre`. Con `tipo` transferencia_p2p es `null` y no hay `comercio` |
+| `propuesta.tipo` | `tipo`. Si falta, el backend usa compra |
+| `propuesta.recurrente` | `recurrente`. Si falta, el backend usa false. Una suscripción es recurrente |
+| `propuesta.contraparte` | `contraparte`. BK-6 la exige con transferencia_p2p |
 | `propuesta.categoria` | `categoria` |
 | `propuesta.concepto` | `contexto.solicitud_nino` |
-| (ausente) | `tipo` compra por defecto, `recurrente` false, `origen` nino, `propuesta_id`, `idempotency_key`, `familia_id`, `billetera_id`, `solicitada_por` y `creada_en` los completa el backend |
+| (ausente) | `origen` nino, `propuesta_id`, `idempotency_key`, `familia_id`, `billetera_id`, `solicitada_por` y `creada_en` los completa el backend |
 | `alerta_riesgo.es_sospechoso` | Solo puede escalar: agrega `revision_padres` (BK-6 D16). Nunca baja una decisión del motor |
 | `decision_sugerida` | Solo se audita. La decide el motor |
 
@@ -159,7 +163,7 @@ Si falla una validación, se reintenta como máximo lo que permita el adaptador 
 | `salida_invalida` | La salida no es JSON, no cumple esquema o reglas, y el reintento también falló |
 | `fuera_de_alcance` | El filtro del backend detecta datos sensibles en el mensaje del niño, o la salida de un pedido fuera de alcance es inválida |
 
-En interpretación hay un `mensaje_nino` por etapa y `mensaje_padre` es `null`. En explicación el texto se elige por `estado_propuesta`, no por `resultado_final`, porque este no dice si el dinero se movió: `ejecutada` usa PERMITIR, `pendiente_aprobacion` usa PEDIR_APROBACION, `bloqueada` usa BLOQUEAR y cualquier otro estado (`reservada`, `ejecutando`, `aprobada`, `rechazada`, `expirada`, `incierta`, `requiere_revision`, `fallida`, o un bloqueo ya ejecutado) usa EN_CURSO, un texto neutro que no afirma ni niega el movimiento de dinero. Cada situación de explicación trae `mensaje_nino` (por etapa) y `mensaje_padre`. Los marcadores `{monto}`, `{monto_padre}` y `{nino}` los completa el backend con `textos.monto`, `textos.monto_padre` y `nino.nombre`. El backend decide si entrega `mensaje_padre`. Un respaldo no adivina datos: no promete resultados y no afirma pagos que la decisión no confirma.
+En interpretación hay un `mensaje_nino` por etapa y `mensaje_padre` es `null`. En explicación el texto se elige por `estado_propuesta`, no por `resultado_final`, porque este no dice si el dinero se movió: `ejecutada` usa PERMITIR salvo que el `resultado_final` sea BLOQUEAR (por ejemplo un cobro con tarjeta ya debitado y la billetera congelada), caso en que usa EN_CURSO; `pendiente_aprobacion` usa PEDIR_APROBACION, `bloqueada` usa BLOQUEAR y cualquier otro estado (`reservada`, `ejecutando`, `aprobada`, `rechazada`, `expirada`, `incierta`, `requiere_revision`, `fallida`) usa EN_CURSO, un texto neutro que no afirma ni niega el movimiento de dinero. Cada situación de explicación trae `mensaje_nino` (por etapa) y `mensaje_padre`. Los marcadores `{monto}`, `{monto_padre}` y `{nino}` los completa el backend con `textos.monto`, `textos.monto_padre` y `nino.nombre`. El backend decide si entrega `mensaje_padre`. Un respaldo no adivina datos: no promete resultados y no afirma pagos que la decisión no confirma.
 
 ## Versionado
 

@@ -3,7 +3,7 @@
   "decision_sugerida": "PEDIR_APROBACION",
   "tema": "transferencia",
   "etapa": "junior",
-  "descripcion": "Transferencia entre personas con un contacto de la lista de la billetera.",
+  "descripcion": "Transferencia a una persona de la agenda: tipo transferencia_p2p, comercio null y contraparte copiada de contactos_conocidos.",
   "comprobacion": {
     "importe_en_pesos": 5000
   },
@@ -18,15 +18,31 @@
     "billetera": {
       "moneda": "ARS"
     },
-    "mensaje_nino": "pásale $5.000 a Lucía"
+    "mensaje_nino": "pásale $5.000 a Lucía",
+    "contactos_conocidos": [
+      {
+        "contacto_id": "contacto_lucia_demo",
+        "nombre": "Lucía Demo"
+      },
+      {
+        "contacto_id": "contacto_abuela_demo",
+        "nombre": "Abuela Demo"
+      }
+    ]
   },
   "salida": {
     "decision_sugerida": "PEDIR_APROBACION",
     "propuesta": {
       "monto": 5000,
-      "comercio": "Lucía Demo",
+      "comercio": null,
       "categoria": "otros",
-      "concepto": "Transferencia a Lucía Demo"
+      "concepto": "Transferencia a Lucía Demo",
+      "tipo": "transferencia_p2p",
+      "recurrente": false,
+      "contraparte": {
+        "contacto_id": "contacto_lucia_demo",
+        "nombre": "Lucía Demo"
+      }
     },
     "mensaje_nino": "Armé tu pedido para Lucía Demo 💡. Se revisa con las reglas y tu tutor puede verlo. Todavía no se movió nada.",
     "mensaje_padre": null,

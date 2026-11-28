@@ -97,6 +97,29 @@
         }
       }
     },
+    "contactos_conocidos": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Agenda de contactos de la billetera. Única fuente válida para una transferencia entre personas: Pombo no inventa destinatarios.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contacto_id",
+          "nombre"
+        ],
+        "properties": {
+          "contacto_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]{3,64}$"
+          },
+          "nombre": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      }
+    },
     "estado_ultimo_pedido": {
       "$ref": "https://contracts.belo-kids.invalid/v1/comun.schema.json#/$defs/estado_propuesta"
     }
