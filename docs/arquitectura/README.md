@@ -23,10 +23,10 @@ Decisión de arquitectura de Belo Kids para la Etapa 1 (épica BK-1). Habilita B
 | `02-flujos.md` | Diagramas de secuencia: compra permitida, compra con aprobación, congelamiento por riesgo, congelamiento manual del padre, aprobada con saldo cambiado e incertidumbre del proveedor |
 | `03-estados-y-politicas.md` | Máquinas de estados, estados terminales, precedencia bloqueo y aprobación, tiempos y expiración, idempotencia, guardia de ejecución |
 | `04-contratos.md` | Índice de esquemas, versionado, hash, catálogo de 20 interacciones (productor, consumidor, datos mínimos, error), traducción de la salida de Pombo de BK-23, sobre de errores, capacidades del adaptador |
-| `05-decisiones-y-preguntas-abiertas.md` | Decisiones D1 a D17, preguntas abiertas OQ-1 a OQ-16 con valor por defecto y dueño, inconsistencias del spec |
+| `05-decisiones-y-preguntas-abiertas.md` | Decisiones D1 a D18, preguntas abiertas OQ-1 a OQ-18 con valor por defecto y dueño, inconsistencias del spec |
 | `contracts/v1/*.schema.json` (raíz del repo) | Nueve esquemas JSON Schema 2020-12, incluidas la política de gasto y la salida de Pombo (`PomboOutput`) |
-| `contracts/v1/examples/` | 23 ejemplos sintéticos y versionados (escenario de Santi, ARS, viernes 2026-11-27) |
-| `contracts/scripts/validar-contratos.mjs` | Script de validación: 148 comprobaciones, incluidos contraejemplos, hashes, cadena de auditoría y coherencia entre política, decisiones y saldo |
+| `contracts/v1/examples/` | 29 ejemplos sintéticos y versionados (escenario de Santi, ARS, viernes 2026-11-27) |
+| `contracts/scripts/validar-contratos.mjs` | Script de validación: 157 comprobaciones, incluidos contraejemplos, hashes, cadena de auditoría y coherencia entre política, decisiones y saldo |
 
 ## Cómo se valida
 

@@ -283,16 +283,74 @@
     "motivos": [],
     "payload": {
       "clave_idempotencia": "bk-exec-prop_pase_santi_01",
-      "intento": 1
+      "intento": 1,
+      "fase": "cotizar"
     },
     "explicacion": null,
     "hash_previo": "660208dadd34e82ffb1d6af5d1fd0481f69ffca7825157988c2b14bf3bb6a452",
-    "hash": "b2b7d72bca078d4e46c3676ff9990dc0dea931c1668e97744b0bee8130115a96"
+    "hash": "3f72d0c9117a8ac3f7e32d51171f9aa4a65c72e0e2c01950c8ea0df2db4ab48c"
   },
   {
     "schema_version": "1.1.0",
     "evento_id": "aud_000052",
     "secuencia": 52,
+    "ts": "2026-11-27T19:18:43.000Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "proveedor",
+      "id": "belo_simulador"
+    },
+    "accion": "cotizacion_recibida",
+    "de_estado": "ejecutando",
+    "a_estado": "ejecutando",
+    "motivos": [],
+    "payload": {
+      "referencia_proveedor": "sim_tx_000123",
+      "expira_en": "2026-11-27T19:23:43.000Z"
+    },
+    "explicacion": null,
+    "hash_previo": "3f72d0c9117a8ac3f7e32d51171f9aa4a65c72e0e2c01950c8ea0df2db4ab48c",
+    "hash": "c9ec9be1e2566deac42efd6070ab0397176ccb7d42da6703a66640342239d32d",
+    "comision": {
+      "unidades_menores": 0,
+      "exponente": 2,
+      "moneda": "ARS"
+    }
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000053",
+    "secuencia": 53,
+    "ts": "2026-11-27T19:18:43.050Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "sistema",
+      "id": "orquestador"
+    },
+    "accion": "ejecucion_solicitada",
+    "de_estado": "ejecutando",
+    "a_estado": "ejecutando",
+    "motivos": [],
+    "payload": {
+      "clave_idempotencia": "bk-exec-prop_pase_santi_01",
+      "intento": 1,
+      "fase": "confirmar",
+      "referencia_proveedor": "sim_tx_000123"
+    },
+    "explicacion": null,
+    "hash_previo": "c9ec9be1e2566deac42efd6070ab0397176ccb7d42da6703a66640342239d32d",
+    "hash": "2be2dc055e8e72968050cc5b9daa7adb30ddf63456b9832c519f1afc52c605b8"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000054",
+    "secuencia": 54,
     "ts": "2026-11-27T19:18:43.400Z",
     "familia_id": "fam_demo_01",
     "billetera_id": "kid_santi",
@@ -306,23 +364,23 @@
     "de_estado": "ejecutando",
     "a_estado": "ejecutada",
     "motivos": [],
-    "comision": {
-      "unidades_menores": 0,
-      "exponente": 2,
-      "moneda": "ARS"
-    },
     "payload": {
       "referencia_proveedor": "sim_tx_000123",
       "saldo_version_despues": 9
     },
     "explicacion": null,
-    "hash_previo": "b2b7d72bca078d4e46c3676ff9990dc0dea931c1668e97744b0bee8130115a96",
-    "hash": "115f2a02bd396af7d97d239c60599a20a11f849af85d785e6b1dd2ecd90ac067"
+    "hash_previo": "2be2dc055e8e72968050cc5b9daa7adb30ddf63456b9832c519f1afc52c605b8",
+    "hash": "6cd9d3b595482a420a8eda176911f5434d2ed2c674c88291cdb7fbdff1fc1c7b",
+    "comision": {
+      "unidades_menores": 0,
+      "exponente": 2,
+      "moneda": "ARS"
+    }
   },
   {
     "schema_version": "1.1.0",
-    "evento_id": "aud_000053",
-    "secuencia": 53,
+    "evento_id": "aud_000055",
+    "secuencia": 55,
     "ts": "2026-11-27T19:18:44.800Z",
     "familia_id": "fam_demo_01",
     "billetera_id": "kid_santi",
@@ -344,7 +402,7 @@
       "para_nino": "¡Listo! Tu mamá aprobó el pase de temporada por 45.000. Te quedan 3.000 disponibles 🐜",
       "origen_texto": "llm"
     },
-    "hash_previo": "115f2a02bd396af7d97d239c60599a20a11f849af85d785e6b1dd2ecd90ac067",
-    "hash": "e33776fe79b983c292d0db56bdcfbc36f4f912bd790ba590af7bd99894c09ac6"
+    "hash_previo": "6cd9d3b595482a420a8eda176911f5434d2ed2c674c88291cdb7fbdff1fc1c7b",
+    "hash": "4f836105fac0d0e6248019e5bbe3ef1869ffb7b53c2f6d65ffe1b7b8f562e093"
   }
 ]

@@ -109,7 +109,7 @@ Las tres tareas de Pombo devuelven la misma forma y el backend usa partes distin
 
 Un `PomboOutput` que no valida contra su esquema se trata como respuesta inválida (punto 3). El respaldo de plantillas devuelve la misma forma, así que el backend no distingue el camino salvo por `origen_texto`.
 
-**Salidas del PR #1 (`prompts/pombo/v1`, versión publicada).** Si los prompts todavía devuelven las variantes por tarea, el backend las traduce antes de validar (en BK-17, por ejemplo `translate-output.ts`): `propuesta_lista` pasa a `propuesta` con `monto` = `unidades_menores / 10^exponente` y `decision_sugerida: PEDIR_APROBACION` fija, marcada en el payload de auditoría como traducida; `falta_dato` pasa a `PEDIR_DATOS` con `datos_faltantes`; `sin_pedido` a `INFORMATIVA`; `fuera_de_alcance` a `RECHAZAR_FUERA_DE_ALCANCE`; y el `mensaje` de la tarea de explicación a `mensaje_nino` o `mensaje_padre` según `destinatario`. Cuando los prompts devuelvan `PomboOutput` directamente, esta traducción desaparece.
+**Salidas del PR #1 (`prompts/pombo/v1`).** Los prompts ya devuelven `PomboOutput`, pero con la forma de BK-23: sin `tipo`, `recurrente` ni `contraparte`, y sin recibir la agenda de contactos. Hasta que BK-22 adopte esta copia y reciba la agenda, Pombo no puede expresar un envío P2P ni una suscripción: el orquestador no ofrece envíos P2P desde Pombo y un pedido P2P se responde con `PEDIR_DATOS` o `RECHAZAR_FUERA_DE_ALCANCE`, nunca como `compra`. Cuando BK-22 reemplace su copia por esta, la regla desaparece.
 
 ### Qué puede consultar Pombo (punto 16) y qué ejecuta el backend
 
@@ -173,6 +173,11 @@ El contrato `ejecucion.schema.json` usa nombres internos. El nombre real de cada
 | `gestionar_tarjeta` | Emitir, congelar, descongelar | Sin equivalente para una cuenta personal. Solo simulador, sin respaldo real |
 
 **Lista permitida del adaptador real.** Solo transferencia por belotag (`belo_preview_transfer` con `BELOTAG` y su confirm). Nada on-chain, ni retiro pix, ni conversión de moneda: el adaptador rechaza cualquier otra operación con `operacion_invalida` antes de llamar al proveedor. Tarjeta y cobros con tarjeta (F3) quedan solo en el simulador.
+
+**Momentos de Belo real en la demo (PR #3, BK-32), fuera de la máquina de estados del niño.**
+
+- *Saldo del titular.* Es una consulta de solo lectura de la cuenta real del adulto (`belo_get_balances`) que el backend hace para la app Padre, fuera del adaptador de ejecución, y se muestra separada de la billetera de Santi. No pasa por la pasarela de lectura de Pombo (`LEC`, que solo ve la billetera del niño), no entra en el libro mayor y no es una fila de la tabla de arriba.
+- *Transferencia del titular.* Es una operación del titular, no del niño: él elige destinatario y monto. No nace de una propuesta, no pasa por motor, aprobación, reserva ni guardia, no usa `solicitud_ejecucion` y no toca la billetera del niño. La llama el orquestador, que sigue siendo el único que habla con el adaptador (D1), con la misma configuración y lista permitida del adaptador real: cotiza con `belo_preview_transfer` (`BELOTAG`), el titular aprueba esa cotización en la app, se guarda el transactionId antes del confirm, se confirma y se concilia con `belo_get_transaction`, con las mismas reglas de `pendiente_proveedor`, OQ-17 y OQ-18. Una cotización o un confirm enviado no equivale a dinero movido. Su registro de auditoría (acciones y forma) lo fija BK-7 junto con BK-32.
 
 **Cómo se traducen los estados de Belo.**
 

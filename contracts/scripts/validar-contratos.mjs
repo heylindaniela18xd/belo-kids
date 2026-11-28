@@ -76,6 +76,7 @@ const negativos = [
   ['ejecucion confirmar sin referencia_proveedor', schemas.ejecucion, (({ referencia_proveedor, ...r }) => r)(porNombre['ejecucion-solicitud.json'])],
   ['ejecucion cotizar con referencia_proveedor', schemas.ejecucion, { ...porNombre['ejecucion-solicitud-transferir.json'], referencia_proveedor: 'belo_tx_7f3a' }],
   ['ejecucion transferir sin contraparte', schemas.ejecucion, (({ contraparte, ...r }) => r)(porNombre['ejecucion-solicitud-transferir.json'])],
+  ['ejecucion pagar_comercio con contraparte', schemas.ejecucion, { ...porNombre['ejecucion-solicitud.json'], contraparte: { contacto_id: 'contacto_abuela', nombre: 'Abuela' } }],
   ['ejecucion con operacion del proveedor', schemas.ejecucion, { ...porNombre['ejecucion-solicitud.json'], operacion: 'transaction.approve' }],
   ['ejecucion pendiente sin expira_en', schemas.ejecucion, (({ expira_en, ...r }) => r)(porNombre['ejecucion-resultado-pendiente.json'])],
   ['ejecucion pendiente reintentable', schemas.ejecucion, { ...porNombre['ejecucion-resultado-pendiente.json'], reintentable: true }],
@@ -95,7 +96,7 @@ for (const [nombre, id, doc] of negativos) {
 
 // Variantes válidas que no tienen archivo propio.
 const positivos = [
-  ['ejecucion p2p con contraparte', schemas.ejecucion, { ...porNombre['ejecucion-solicitud.json'], contraparte: { contacto_id: 'contacto_abuela', nombre: 'Abuela' } }],
+  ['ejecucion p2p en fase confirmar', schemas.ejecucion, { ...porNombre['ejecucion-solicitud-transferir.json'], fase: 'confirmar', referencia_proveedor: 'belo_tx_7f3a' }],
   ['propuesta de mesada del planificador', schemas.propuesta, { ...porNombre['propuesta-compra-permitida.json'], origen: 'planificador', tipo: 'mesada', comercio: undefined, solicitada_por: { tipo: 'sistema', id: 'planificador' } }],
   ['politica con reglas de lista', schemas.politica, { ...porNombre['politica-santi.json'], reglas: [
     { regla_id: 'regla_cat_ok', tipo: 'categorias_permitidas', activa: true, valores: ['libros'], accion: 'pedir_aprobacion' },

@@ -27,7 +27,7 @@
         "tipo_mensaje": { "const": "solicitud_ejecucion" },
         "operacion": {
           "enum": ["transferir", "pagar_comercio"],
-          "description": "transferir: mesada y P2P; con Belo real es una transferencia por belotag (cotización y confirmación). pagar_comercio: compra o suscripción; solo simulador, sin respaldo real en Belo (BK-8)."
+          "description": "transferir: envío P2P a un contacto aprobado; con Belo real es una transferencia por belotag (cotización y confirmación). Mesada y ahorro_meta no pasan por el adaptador (02, sección Mesada y ahorro a meta). pagar_comercio: compra o suscripción; solo simulador, sin respaldo real en Belo (BK-8)."
         },
         "fase": {
           "enum": ["cotizar", "confirmar"],
@@ -66,7 +66,8 @@
         },
         {
           "if": { "properties": { "operacion": { "const": "transferir" } }, "required": ["operacion"] },
-          "then": { "required": ["contraparte"] }
+          "then": { "required": ["contraparte"] },
+          "else": { "not": { "required": ["contraparte"] } }
         }
       ]
     },
