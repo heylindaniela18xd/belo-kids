@@ -14,7 +14,7 @@ Los $48.000 resultan de saldo anterior $20.000 + mesada $50.000 − ahorro $10.0
 
 ## Diseño y límites
 
-Tokens y patrones equivalentes a BK-15: violeta, menta con texto oscuro, tinta, tarjetas blancas, navegación inferior y botones de al menos 48px. Se usa Logo.png original. No se modifica el prototipo Kids. No hay biblioteca compartida todavía; extraer los patrones comunes al integrar BK-13.
+Tokens y patrones equivalentes a BK-15: violeta, menta con texto oscuro, tinta, tarjetas blancas, navegación inferior y botones de al menos 48px. Se usa Logo.png original. No se modifica el prototipo Kids. La base compartida vive en `../shared/`; ver su README (BK-26).
 
 Plantillas e importes son una propuesta de interfaz. Horario nocturno y permisos P2P se comunican pero no se evalúan. No hay reloj real: vencimiento a 30 minutos mediante control de demo. No hay persistencia, auditoría, notificaciones ni motor de reglas completo. El límite semanal incluye el libro de $12.000; no se permite aprobar si libro + pase supera el límite guardado. Descongelar requiere confirmación; no resuelve solicitudes.
 
@@ -58,3 +58,11 @@ Chrome real: AR/MX a 390px, BR a 320px y CO a 1280px. Verificados TyC antes de p
 ## Aviso de lectura previa — 2026-11-28
 
 El usuario confirmó que las casillas funcionaban tras abrir el bloque, pero pidió avisarlo. Se añade «Abrir y leer los términos» al encabezado y una indicación junto a cada casilla: «Primero, abrí este bloque para habilitar la casilla». Al abrir cambia a «Ya podés marcar esta casilla». Equivalente pt-BR, aria-describedby y aviso aria-live. Se conserva la condición de lectura previa. Pruebas de lógica/sintaxis y Chrome móvil AR/BR pasan: aviso, habilitación y selección, sin errores JS.
+
+## Base compartida · BK-26
+
+Las copias locales de CSS y Nunito descritas en el historial anterior fueron
+reemplazadas por `../shared/base.css`, `../shared/refinements.css` y
+`../shared/fonts/` (incluye OFL). Las adaptaciones siguen en `styles.css`.
+Abrir el HTML directamente sigue funcionando; al copiar la demo conservar
+`shared/` junto a `kids/` y `padre/`. Inventario en `../shared/README.md`.

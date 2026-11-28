@@ -25,7 +25,7 @@ En escritorio los controles de demo también están fuera del teléfono. En móv
 
 ## Diseño y componentes
 
-Tokens en `styles.css`: violeta `#6B00F9`, menta `#00FFB2`, tinta `#0D1E44`, blanco `#FFFFFF`; superficie auxiliar `#F4F2FA`. Menta con texto oscuro; nunca blanco sobre menta. Tipografía Nunito variable incluida localmente (licencia OFL en fonts/), botones principales de al menos 50 px, foco visible, formularios etiquetados, errores anunciables, diálogo nativo con cierre por Escape y zoom del navegador habilitado. Modo de texto ampliado en Perfil. No hay dependencias ni solicitudes a fuentes remotas al abrir la app.
+Tokens en `../shared/base.css` y `../shared/refinements.css`: violeta `#6B00F9`, menta `#00FFB2`, tinta `#0D1E44`, blanco `#FFFFFF`; superficie auxiliar `#F4F2FA`. Menta con texto oscuro; nunca blanco sobre menta. Tipografía Nunito variable incluida localmente (licencia OFL en `../shared/fonts/OFL.txt`), botones principales de al menos 50 px, foco visible, formularios etiquetados, errores anunciables, diálogo nativo con cierre por Escape y zoom del navegador habilitado. Modo de texto ampliado en Perfil. No hay dependencias ni solicitudes a fuentes remotas al abrir la app.
 
 Componentes: tarjeta de saldo, progreso de meta, fila de movimiento, nota de Pombo, estado de pedido, revisión de compra, tarjeta virtual y navegación de cinco destinos. Moneda: `$45.000`, aclarada como ARS. Hormiguitas: `$10.000 = 10 hormiguitas`, representación del mismo dinero, nunca puntos adicionales. Se admiten fracciones visuales si el importe no es múltiplo de mil.
 
@@ -43,7 +43,7 @@ No hay integración con Belo, datos de tarjeta utilizables, autenticación, noti
 
 ## Refinamiento visual solicitado por el usuario
 
-`refinements.css` aplica Nunito, curvas más suaves, tarjetas de 29–32 px, botones de 19 px, sombras discretas, espacios más amplios e iconos SVG de trazo redondeado en la navegación. No agrega opciones al recorrido infantil.
+`../shared/refinements.css` aplica Nunito, curvas más suaves, tarjetas de 29–32 px, botones de 19 px, sombras discretas, espacios más amplios e iconos SVG de trazo redondeado en la navegación. No agrega opciones al recorrido infantil.
 
 Entradas de contenido de 380 ms con desplazamiento de 7 px y escalonado máximo de 85 ms; apertura de diálogos de 280 ms; respuesta al toque de 220 ms. No hay animaciones en bucle. Todas las animaciones se limitan a `prefers-reduced-motion: no-preference`. El foco visible se conserva en controles; el contenedor de pantalla recibe el foco de navegación sin mostrar un marco decorativo. Funciona sin conexión con la fuente incluida.
 
