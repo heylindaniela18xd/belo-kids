@@ -19,7 +19,7 @@ Las fuentes (ficha BK-16 v2 y contratos BK-6 v1) no se modificaron. Donde se con
 | 11 | La ficha habla de tipo de operación, recurrencia y contraparte | `PomboOutput.propuesta` solo trae `monto`, `comercio`, `categoria` y `concepto`. `propuesta.schema.json` pide además `tipo`, `recurrente`, `contexto.resumen_para_padre` y la contraparte | Los campos ausentes los completa o deriva el backend: `tipo` compra por defecto, `recurrente` false. Una transferencia a una persona va como `comercio` con el nombre y `concepto` "Transferencia a ...". Una suscripción o una transferencia queda como compra hasta que el motor o BK-6 definan otra cosa. `resumen_para_padre` no lo produce Pombo |
 | 12 | BK-6 da 5 s propios al texto para el tutor, con respaldo aparte | `PomboOutput` entrega `mensaje_nino` y `mensaje_padre` en una sola llamada | Ya no hay una llamada separada para el tutor, así que el plazo de 5 s no aplica a estas plantillas. Si BK-6 o BK-23 quieren mantenerlo, hay que decidirlo ahí. El respaldo devuelve los dos mensajes juntos |
 | 13 | `PomboOutput.mensaje_nino` admite 600 caracteres | Los límites de la ficha por etapa son de 24, 45 y 70 palabras | El esquema solo exige el tope de BK-6. Los límites por etapa los aplica `verificar.mjs`, y el backend debe replicarlos |
-| 14 | Las entradas de BK-18 usan `tarea`, `contexto` y `textos.monto_padre` | Las entradas de estas plantillas usan `etapa_pombo`, `billetera`, `historial` y `textos` con claves `_padre` | Las entradas no están alineadas con BK-18: BK-18 las arma para su propio arnés y no se modificó. Coinciden en `PomboOutput` como salida y en `monto_padre`; el resto del mapeo lo debe hacer el adaptador de BK-23 |
+| 14 | Las entradas de BK-18 usan `tarea`, `contexto` y `textos.monto_padre` | Las entradas de estas plantillas usan `etapa_pombo`, `billetera`, `historial` y `textos` con claves `_padre` | BK-18 está cerrado y no se modifica. Estas plantillas son la referencia y coinciden con BK-18 en `PomboOutput` como salida y en `monto_padre`; el resto del mapeo lo hace el adaptador de BK-23 |
 
 ## Supuestos
 
@@ -34,7 +34,7 @@ Las fuentes (ficha BK-16 v2 y contratos BK-6 v1) no se modificaron. Donde se con
 
 ## Pendientes y límites
 
-1. **Contrato de salida (resuelto en 1.2.0).** Interpretación y explicación devuelven el `PomboOutput` único de BK-6 D17 y BK-23. Pendiente solo que BK-6 y BK-18 confirmen las diferencias 10 a 14 de la tabla.
+1. **Contrato de salida (resuelto en 1.2.0).** Interpretación y explicación devuelven el `PomboOutput` único de BK-6 D17 y BK-23. Las diferencias 10 a 13 de la tabla las asume BK-6 al integrar sus contratos; la 14 no requiere cambios en BK-18.
 2. **Revisión de cobros de D16.** BK-6 (D16 e interacción 20) llama a Pombo en cada cobro con tarjeta para que solo pueda agregar `revision_padres`. Estas plantillas cubren interpretación y explicación; esa revisión no tiene prompt ni esquema. Falla de forma segura (una respuesta inválida o tardía no escala y se audita), pero es un contrato sin cubrir. Falta decidir si se abre un ticket de seguimiento o si en el MVP solo el detector determinista marca `revision_padres`.
 
 3. **Evaluación con un modelo real.** Los ejemplos son referencias redactadas a mano y el verificador no llama a ningún modelo. Falta ejecutar las plantillas contra un modelo y medir con la rúbrica de la ficha §7.1. Requiere credenciales y el adaptador de BK-23, fuera del alcance de este ticket.
