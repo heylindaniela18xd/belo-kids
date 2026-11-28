@@ -1,5 +1,16 @@
 # Pombo en Remotion
 
+## Entrada para celular
+
+[Entrada aprobada](out/pombo-movil-entrada.webm) · [Saludo final en bucle](out/pombo-movil-bucle.webm)
+
+En `Pombo-movil` hay dos composiciones verticales de 1080 × 1920 a 30 fps. En `Pombo-Movil-Entrada`, Pombo se asoma por la derecha, mira hacia el centro, pasa dos segundos fuera de pantalla y salta desde el centro inferior. Toma impulso con brazos y patas, sonríe y cierra los ojos en el aire. Vuelve a estirar las patas al bajar. Después reaparece por abajo y saluda. `Pombo-Movil-Bucle` repite el saludo y los parpadeos en la misma posición final. Para reproducirlo en la interfaz, ejecuta la entrada una vez y encadena el segundo clip en bucle.
+
+```powershell
+npm run render -- Pombo-Movil-Entrada out/pombo-movil-entrada.webm --codec=vp8 --pixel-format=yuva420p --image-format=png
+npm run render -- Pombo-Movil-Bucle out/pombo-movil-bucle.webm --codec=vp8 --pixel-format=yuva420p --image-format=png
+```
+
 ## Maestro SVG de Pombo adolescente
 
 En Remotion Studio, abre la carpeta `Pombo-vectorial`. `Pombo-Maestro-Secuencia` reúne el saludo, la escucha, la respuesta y el reposo en ocho segundos. Cada estado también tiene una composición propia. Las cinco composiciones usan el [mismo SVG maestro](public/maestros/pombo-adolescente-maestro.svg).

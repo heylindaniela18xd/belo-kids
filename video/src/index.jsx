@@ -7,6 +7,7 @@ import {z} from 'zod';
 import {layerTransform, motionFor} from './motion';
 import {interactionAt, interactionFrames, Silueta} from './silueta';
 import {masterSequenceFrames, masterStateFrames, masterStates, PomboMaestro} from './maestro';
+import {mobileFrames, mobileHeight, mobileLoopFrames, mobileWidth, PomboMovil} from './movil';
 
 const descriptors = require.context('../public/rigs', true, /\/rig\.json$/);
 const stages = ['bebe', 'nino', 'adolescente'];
@@ -98,6 +99,14 @@ const individual = rigs.map((rig) => {
 
 function Root() {
   return <>
+    <Folder name="Pombo-movil">
+      <Composition id="Pombo-Movil-Entrada" component={PomboMovil} durationInFrames={mobileFrames}
+        fps={fps} width={mobileWidth} height={mobileHeight} schema={z.object({fondo: z.string(), bucle: z.literal(false)})}
+        defaultProps={{fondo: 'transparent', bucle: false}} />
+      <Composition id="Pombo-Movil-Bucle" component={PomboMovil} durationInFrames={mobileLoopFrames}
+        fps={fps} width={mobileWidth} height={mobileHeight} schema={z.object({fondo: z.string(), bucle: z.literal(true)})}
+        defaultProps={{fondo: 'transparent', bucle: true}} />
+    </Folder>
     <Folder name="Pombo-vectorial">
       <Composition id="Pombo-Maestro-Secuencia" component={PomboMaestro} durationInFrames={masterSequenceFrames}
         fps={fps} width={1080} height={1080} schema={z.object({estado: z.literal('secuencia'), fondo: z.string()})}

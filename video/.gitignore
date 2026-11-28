@@ -4,4 +4,6 @@ node_modules/
 !/out/pombo-interaccion-ia.webm
 !/out/pombo-muestrario.mp4
 !/out/pombo-maestro-secuencia.webm
+!/out/pombo-movil-entrada.webm
+!/out/pombo-movil-bucle.webm
 .remotion/
