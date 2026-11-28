@@ -1,6 +1,6 @@
 # Belo Kids con Pombo
 
-![Logo de Belo Kids](Logo.png)
+<img src="Logo.png" alt="Logo de Belo Kids" width="240">
 
 Belo Kids es una propuesta de billetera familiar para el reto **Belo · Banca agéntica** del **Hackathon 30X**. Madres, padres y tutores configuran una billetera para cada menor, definen cómo se puede usar el dinero y aprueban las compras que superan sus límites.
 
