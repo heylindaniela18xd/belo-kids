@@ -24,4 +24,5 @@ Belo Kids es una propuesta de billetera familiar para el reto **Belo · Banca ag
 Este repositorio reúne la especificación y la identidad visual. Para el MVP se propone un simulador de las herramientas de Belo mediante MCP, con datos ficticios para probar las reglas, las aprobaciones y las explicaciones de Pombo.
 
 - [Especificación de Belo Kids](belo-kids.md) con requisitos, arquitectura, modelo de datos y plan de trabajo.
+- [Propuesta de stack y estructura del backend (BK-32)](docs/decisiones/0001-stack-backend.md), para revisión antes de implementar el servicio.
 - [Ilustración de Pombo](Pombo.png)
