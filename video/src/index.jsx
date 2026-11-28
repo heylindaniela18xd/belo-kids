@@ -6,6 +6,7 @@ import {
 import {z} from 'zod';
 import {layerTransform, motionFor} from './motion';
 import {interactionAt, interactionFrames, Silueta} from './silueta';
+import {masterSequenceFrames, masterStateFrames, masterStates, PomboMaestro} from './maestro';
 
 const descriptors = require.context('../public/rigs', true, /\/rig\.json$/);
 const stages = ['bebe', 'nino', 'adolescente'];
@@ -97,6 +98,15 @@ const individual = rigs.map((rig) => {
 
 function Root() {
   return <>
+    <Folder name="Pombo-vectorial">
+      <Composition id="Pombo-Maestro-Secuencia" component={PomboMaestro} durationInFrames={masterSequenceFrames}
+        fps={fps} width={1080} height={1080} schema={z.object({estado: z.literal('secuencia'), fondo: z.string()})}
+        defaultProps={{estado: 'secuencia', fondo: 'transparent'}} />
+      {masterStates.map((estado) => <Composition key={estado} id={`Pombo-Maestro-${estado}`}
+        component={PomboMaestro} durationInFrames={masterStateFrames} fps={fps} width={1080} height={1080}
+        schema={z.object({estado: z.literal(estado), fondo: z.string()})}
+        defaultProps={{estado, fondo: 'transparent'}} />)}
+    </Folder>
     {rigs.length > 0 && <Composition id="Pombo-Muestrario" component={Muestrario}
       durationInFrames={duration * rigs.length} fps={fps} width={1080} height={1080} />}
     <Composition id="Pombo-Interaccion-IA" component={Interaccion} durationInFrames={interactionFrames}

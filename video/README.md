@@ -1,5 +1,21 @@
 # Pombo en Remotion
 
+## Maestro SVG de Pombo adolescente
+
+En Remotion Studio, abre la carpeta `Pombo-vectorial`. `Pombo-Maestro-Secuencia` reúne el saludo, la escucha, la respuesta y el reposo en ocho segundos. Cada estado también tiene una composición propia. Las cinco composiciones usan el [mismo SVG maestro](public/maestros/pombo-adolescente-maestro.svg).
+
+[Ver la prueba de ocho segundos con transparencia](out/pombo-maestro-secuencia.webm).
+
+Durante el saludo, el hombro levanta el brazo, el codo flexiona el antebrazo y la muñeca sigue el gesto con un leve retraso. Cada pieza gira sobre su pivote en el SVG. La cola y la cabeza también giran sobre sus pivotes. En la escucha cambian la inclinación de la cabeza y la dirección de la mirada. La respuesta usa un gesto de los brazos y un movimiento breve de cabeza. Puedes ajustar los tiempos y los ángulos en `src/maestro.jsx`.
+
+En el SVG, cada pata delantera tiene tres vistas bajo el grupo de su muñeca (`mano_izquierda` o `mano_derecha`). El dorso se muestra en reposo. Para el saludo, Remotion pasa por el perfil antes de mostrar la vista palmar con almohadillas. Los dibujos de perfil y palma se comparten en `<defs>` y la pata izquierda los reutiliza en espejo. En el orden de dibujo, el torso cubre el arranque de ambos hombros.
+
+```powershell
+npm run render -- Pombo-Maestro-Secuencia out/pombo-maestro-secuencia.webm --codec=vp8 --pixel-format=yuva420p --image-format=png
+```
+
+## Ilustraciones PNG
+
 Cada ilustración de `pombo/` tiene una composición de cuatro segundos que se repite en bucle. El muestrario reproduce todas las poses y las composiciones individuales permiten ver o exportar cada una por separado.
 
 Desde esta carpeta:
