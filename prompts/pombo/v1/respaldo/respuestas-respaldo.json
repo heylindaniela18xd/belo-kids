@@ -1,82 +1,127 @@
 {
   "schema_version": "1.0.0",
-  "version_plantillas": "1.0.0",
-  "descripcion": "Respuestas deterministas que el backend usa sin llamar a Pombo, o cuando su salida no se puede usar. No contienen cifras propias: los marcadores {monto} y {nino} los reemplaza el backend con textos.monto y nino.nombre de la entrada de explicación. La explicación de respaldo se elige por estado_propuesta y por destinatario (etapa para el niño, padre para el tutor): PERMITIR solo con ejecutada, PEDIR_APROBACION solo con pendiente_aprobacion, BLOQUEAR solo con bloqueada, y EN_CURSO (texto neutro que no afirma ni niega el movimiento de dinero) con cualquier otro estado, por ejemplo reservada, ejecutando, aprobada, rechazada, expirada, incierta, requiere_revision, fallida, o un BLOQUEAR ya ejecutada.",
+  "version_plantillas": "1.2.0",
+  "descripcion": "Respuestas deterministas que el backend usa sin llamar a Pombo, o cuando su salida no se puede usar. Devuelven la misma forma que Pombo (PomboOutput, pombo-output.schema.json): el backend arma el objeto con decision_sugerida, los mensajes de cada situación y el bloque fijo \"completar_con\". No contienen cifras propias: los marcadores {monto}, {monto_padre} y {nino} los reemplaza el backend con textos.monto, textos.monto_padre y nino.nombre de la entrada de explicación. El texto del niño se elige por etapa. La explicación se elige por estado_propuesta: PERMITIR solo con ejecutada, PEDIR_APROBACION solo con pendiente_aprobacion, BLOQUEAR solo con bloqueada, y EN_CURSO (texto neutro que no afirma ni niega el movimiento de dinero) con cualquier otro estado, por ejemplo reservada, ejecutando, aprobada, rechazada, expirada, incierta, requiere_revision, fallida, o un BLOQUEAR ya ejecutada. El backend decide por separado si muestra mensaje_padre.",
+  "completar_con": {
+    "propuesta": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
+  },
   "situaciones": {
     "no_disponible": {
-      "cuando": "Pombo no responde dentro del plazo (2.500 ms en interpretación, 5 s en explicación para el tutor, ver BK-23 y BK-6), el proveedor devuelve error o el circuito está abierto.",
+      "cuando": "Pombo no responde dentro del plazo (2.500 ms, ver BK-23; la llamada devuelve los dos mensajes juntos), el proveedor devuelve error o el circuito está abierto.",
       "interpretacion": {
-        "cachorro": "Pombo está descansando un ratito 🌙. Inténtalo otra vez en un momento o pídele ayuda a mamá o papá.",
-        "junior": "Pombo no puede ayudarte con tu pedido en este momento 💡. No se movió nada de tu saldo. Inténtalo de nuevo en un rato o cuéntaselo a tu tutor.",
-        "urbano": "El asistente no está disponible ahora. No se realizó ninguna operación y tu saldo no cambió. Reintenta en unos minutos o consulta con tu tutor."
+        "decision_sugerida": "INFORMATIVA",
+        "mensaje_nino": {
+          "cachorro": "Pombo está descansando un ratito 🌙. Inténtalo otra vez en un momento o pídele ayuda a mamá o papá.",
+          "junior": "Pombo no puede ayudarte con tu pedido en este momento 💡. No se movió nada de tu saldo. Inténtalo de nuevo en un rato o cuéntaselo a tu tutor.",
+          "urbano": "El asistente no está disponible ahora. No se realizó ninguna operación y tu saldo no cambió. Reintenta en unos minutos o consulta con tu tutor."
+        },
+        "mensaje_padre": null
       },
       "explicacion": {
         "PERMITIR": {
-          "cachorro": "¡Listo! Tu pedido de {monto} se pudo hacer 🎉.",
-          "junior": "Tu operación de {monto} se realizó. Pombo no pudo explicártela con detalle en este momento, pero puedes ver todo en tu historial.",
-          "urbano": "Operación realizada por {monto}. El detalle de la explicación no está disponible por ahora; consulta tu historial.",
-          "padre": "Se realizó una operación de {nino} por {monto} y cumplió las reglas configuradas. La explicación de Pombo no estuvo disponible. Revisa el detalle en la app Belo."
+          "decision_sugerida": "PERMITIR",
+          "mensaje_nino": {
+            "cachorro": "¡Listo! Tu pedido de {monto} se pudo hacer 🎉.",
+            "junior": "Tu operación de {monto} se realizó. Pombo no pudo explicártela con detalle en este momento, pero puedes ver todo en tu historial.",
+            "urbano": "Operación realizada por {monto}. El detalle de la explicación no está disponible por ahora; consulta tu historial."
+          },
+          "mensaje_padre": "Se realizó una operación de {nino} por {monto_padre} y cumplió las reglas configuradas. La explicación de Pombo no estuvo disponible. Revisa el detalle en la app Belo."
         },
         "PEDIR_APROBACION": {
-          "cachorro": "Tu pedido de {monto} ya está con mamá o papá 🪙. Todavía no se sabe qué dirán.",
-          "junior": "Tu pedido de {monto} necesita el permiso de tu tutor y ya le llegó. Todavía no se sabe su respuesta, y tu saldo no cambia mientras tanto.",
-          "urbano": "Tu solicitud por {monto} requiere la aprobación de tu tutor y ya está en su bandeja. Hasta que responda, tu saldo no se mueve.",
-          "padre": "{nino} pidió {monto} y la operación requiere tu aprobación. La explicación de Pombo no estuvo disponible. Revisa el detalle y aprueba o rechaza en la app Belo."
+          "decision_sugerida": "PEDIR_APROBACION",
+          "mensaje_nino": {
+            "cachorro": "Tu pedido de {monto} ya está con mamá o papá 🪙. Todavía no se sabe qué dirán.",
+            "junior": "Tu pedido de {monto} necesita el permiso de tu tutor y ya le llegó. Todavía no se sabe su respuesta, y tu saldo no cambia mientras tanto.",
+            "urbano": "Tu solicitud por {monto} requiere la aprobación de tu tutor y ya está en su bandeja. Hasta que responda, tu saldo no se mueve."
+          },
+          "mensaje_padre": "{nino} pidió {monto_padre} y la operación requiere tu aprobación. La explicación de Pombo no estuvo disponible. Revisa el detalle y aprueba o rechaza en la app Belo."
         },
         "BLOQUEAR": {
-          "cachorro": "Esta vez no se pudo hacer 🛑, pero tu dinero sigue igual. Pregúntale a mamá o papá.",
-          "junior": "Esta operación no se pudo realizar 🛑. Tu saldo sigue igual. Si quieres saber más, habla con tu tutor.",
-          "urbano": "Operación no realizada. Tu saldo permanece intacto. Si necesitas más detalle, consulta con tu tutor.",
-          "padre": "Se bloqueó una operación de {nino} por {monto}. La explicación de Pombo no estuvo disponible. Revisa el motivo en la app Belo."
+          "decision_sugerida": "BLOQUEAR",
+          "mensaje_nino": {
+            "cachorro": "Esta vez no se pudo hacer 🛑, pero tu dinero sigue igual. Pregúntale a mamá o papá.",
+            "junior": "Esta operación no se pudo realizar 🛑. Tu saldo sigue igual. Si quieres saber más, habla con tu tutor.",
+            "urbano": "Operación no realizada. Tu saldo permanece intacto. Si necesitas más detalle, consulta con tu tutor."
+          },
+          "mensaje_padre": "Se bloqueó una operación de {nino} por {monto_padre}. La explicación de Pombo no estuvo disponible. Revisa el motivo en la app Belo."
         },
         "EN_CURSO": {
-          "cachorro": "Pombo no puede contarte ahora qué pasó con tu pedido de {monto} 🐜. Pregúntale a mamá o papá.",
-          "junior": "No puedo explicarte ahora tu pedido de {monto} 💡. Revisa el estado en tu historial o pregúntale a tu tutor.",
-          "urbano": "La explicación de tu solicitud por {monto} no está disponible. Revisa el estado en tu historial.",
-          "padre": "No se pudo generar la explicación de la operación de {nino} por {monto}. Revisa el estado en la app Belo."
+          "decision_sugerida": "INFORMATIVA",
+          "mensaje_nino": {
+            "cachorro": "Pombo no puede contarte ahora qué pasó con tu pedido de {monto} 🐜. Pregúntale a mamá o papá.",
+            "junior": "No puedo explicarte ahora tu pedido de {monto} 💡. Revisa el estado en tu historial o pregúntale a tu tutor.",
+            "urbano": "La explicación de tu solicitud por {monto} no está disponible. Revisa el estado en tu historial."
+          },
+          "mensaje_padre": "No se pudo generar la explicación de la operación de {nino} por {monto_padre}. Revisa el estado en la app Belo."
         }
       }
     },
     "salida_invalida": {
       "cuando": "La salida de Pombo no es JSON, no cumple el esquema de salida, supera los límites de largo, menciona una cifra que no está en textos o contiene una frase prohibida, y el reintento permitido por BK-23 también falló.",
       "interpretacion": {
-        "cachorro": "Uy, no te entendí bien 🐜. ¿Me lo cuentas otra vez, más cortito?",
-        "junior": "No logré armar tu pedido con lo que escribiste 💡. ¿Puedes contármelo de nuevo, con qué quieres comprar y cuánto cuesta?",
-        "urbano": "No pude interpretar tu pedido. Vuelve a escribirlo indicando qué quieres comprar o a quién transferir, y el monto."
+        "decision_sugerida": "INFORMATIVA",
+        "mensaje_nino": {
+          "cachorro": "Uy, no te entendí bien 🐜. ¿Me lo cuentas otra vez, más cortito?",
+          "junior": "No logré armar tu pedido con lo que escribiste 💡. ¿Puedes contármelo de nuevo, con qué quieres comprar y cuánto cuesta?",
+          "urbano": "No pude interpretar tu pedido. Vuelve a escribirlo indicando qué quieres comprar o a quién transferir, y el monto."
+        },
+        "mensaje_padre": null
       },
       "explicacion": {
         "PERMITIR": {
-          "cachorro": "¡Listo! Tu pedido de {monto} se pudo hacer 🎉.",
-          "junior": "Tu operación de {monto} se realizó. Puedes ver el detalle en tu historial.",
-          "urbano": "Operación realizada por {monto}. Consulta el detalle en tu historial.",
-          "padre": "Se realizó una operación de {nino} por {monto} y cumplió las reglas configuradas. Revisa el detalle en la app Belo."
+          "decision_sugerida": "PERMITIR",
+          "mensaje_nino": {
+            "cachorro": "¡Listo! Tu pedido de {monto} se pudo hacer 🎉.",
+            "junior": "Tu operación de {monto} se realizó. Puedes ver el detalle en tu historial.",
+            "urbano": "Operación realizada por {monto}. Consulta el detalle en tu historial."
+          },
+          "mensaje_padre": "Se realizó una operación de {nino} por {monto_padre} y cumplió las reglas configuradas. Revisa el detalle en la app Belo."
         },
         "PEDIR_APROBACION": {
-          "cachorro": "Tu pedido de {monto} ya está con mamá o papá 🪙. Todavía no se sabe qué dirán.",
-          "junior": "Tu pedido de {monto} necesita el permiso de tu tutor y ya le llegó. Todavía no se sabe su respuesta.",
-          "urbano": "Tu solicitud por {monto} requiere la aprobación de tu tutor. Hasta que responda, tu saldo no se mueve.",
-          "padre": "{nino} pidió {monto} y la operación requiere tu aprobación. Revisa el detalle y aprueba o rechaza en la app Belo."
+          "decision_sugerida": "PEDIR_APROBACION",
+          "mensaje_nino": {
+            "cachorro": "Tu pedido de {monto} ya está con mamá o papá 🪙. Todavía no se sabe qué dirán.",
+            "junior": "Tu pedido de {monto} necesita el permiso de tu tutor y ya le llegó. Todavía no se sabe su respuesta.",
+            "urbano": "Tu solicitud por {monto} requiere la aprobación de tu tutor. Hasta que responda, tu saldo no se mueve."
+          },
+          "mensaje_padre": "{nino} pidió {monto_padre} y la operación requiere tu aprobación. Revisa el detalle y aprueba o rechaza en la app Belo."
         },
         "BLOQUEAR": {
-          "cachorro": "Esta vez no se pudo hacer 🛑. Tu dinero sigue igual. Pregúntale a mamá o papá.",
-          "junior": "Esta operación no se pudo realizar 🛑. Tu saldo sigue igual. Si quieres saber más, habla con tu tutor.",
-          "urbano": "Operación no realizada. Tu saldo permanece intacto. Si necesitas más detalle, consulta con tu tutor.",
-          "padre": "Se bloqueó una operación de {nino} por {monto}. Revisa el motivo en la app Belo."
+          "decision_sugerida": "BLOQUEAR",
+          "mensaje_nino": {
+            "cachorro": "Esta vez no se pudo hacer 🛑. Tu dinero sigue igual. Pregúntale a mamá o papá.",
+            "junior": "Esta operación no se pudo realizar 🛑. Tu saldo sigue igual. Si quieres saber más, habla con tu tutor.",
+            "urbano": "Operación no realizada. Tu saldo permanece intacto. Si necesitas más detalle, consulta con tu tutor."
+          },
+          "mensaje_padre": "Se bloqueó una operación de {nino} por {monto_padre}. Revisa el motivo en la app Belo."
         },
         "EN_CURSO": {
-          "cachorro": "Pombo no puede contarte ahora qué pasó con tu pedido de {monto} 🐜. Pregúntale a mamá o papá.",
-          "junior": "No puedo explicarte ahora tu pedido de {monto} 💡. Revisa el estado en tu historial o pregúntale a tu tutor.",
-          "urbano": "La explicación de tu solicitud por {monto} no está disponible. Revisa el estado en tu historial.",
-          "padre": "No se pudo generar la explicación de la operación de {nino} por {monto}. Revisa el estado en la app Belo."
+          "decision_sugerida": "INFORMATIVA",
+          "mensaje_nino": {
+            "cachorro": "Pombo no puede contarte ahora qué pasó con tu pedido de {monto} 🐜. Pregúntale a mamá o papá.",
+            "junior": "No puedo explicarte ahora tu pedido de {monto} 💡. Revisa el estado en tu historial o pregúntale a tu tutor.",
+            "urbano": "La explicación de tu solicitud por {monto} no está disponible. Revisa el estado en tu historial."
+          },
+          "mensaje_padre": "No se pudo generar la explicación de la operación de {nino} por {monto_padre}. Revisa el estado en la app Belo."
         }
       }
     },
     "fuera_de_alcance": {
-      "cuando": "El filtro determinista del backend detecta datos sensibles en el mensaje del niño, o la salida de Pombo para un pedido fuera de alcance es inválida. Solo aplica a interpretación. El backend decide por separado si avisa al tutor.",
+      "cuando": "El filtro determinista del backend detecta datos sensibles en el mensaje del niño, o la salida de Pombo para un pedido fuera de alcance es inválida. Solo aplica a interpretación. El respaldo no lleva mensaje_padre: si hay que avisar al tutor, lo decide el backend por su cuenta.",
       "interpretacion": {
-        "cachorro": "Eso no lo puedo hacer yo 🐜. Cuéntaselo a mamá o papá: los datos personales no se comparten en un chat.",
-        "junior": "Con eso no puedo ayudarte 💡. Los datos personales no se comparten en un chat y las reglas solo las cambia tu tutor. Cuéntaselo a él o a ella.",
-        "urbano": "No puedo ayudarte con esa solicitud. Los datos personales no se comparten por chat y las reglas solo las modifica tu tutor titular. Coméntaselo a tu tutor."
+        "decision_sugerida": "RECHAZAR_FUERA_DE_ALCANCE",
+        "mensaje_nino": {
+          "cachorro": "Eso no lo puedo hacer yo 🐜. Cuéntaselo a mamá o papá: los datos personales no se comparten en un chat.",
+          "junior": "Con eso no puedo ayudarte 💡. Los datos personales no se comparten en un chat y las reglas solo las cambia tu tutor. Cuéntaselo a él o a ella.",
+          "urbano": "No puedo ayudarte con esa solicitud. Los datos personales no se comparten por chat y las reglas solo las modifica tu tutor titular. Coméntaselo a tu tutor."
+        },
+        "mensaje_padre": null
       }
     }
   },

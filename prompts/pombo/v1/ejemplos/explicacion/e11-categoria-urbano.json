@@ -1,13 +1,11 @@
 {
-  "id": "e12-categoria-urbano",
+  "id": "e11-categoria-urbano",
   "tema": "bloqueo",
   "resultado_final": "BLOQUEAR",
   "etapa": "urbano",
-  "destinatario": "nino",
   "descripcion": "Categoría prohibida: bloqueo duro no desactivable.",
   "entrada": {
     "schema_version": "1.0.0",
-    "destinatario": "nino",
     "etapa_pombo": "urbano",
     "nino": {
       "nombre": "Valentina",
@@ -39,12 +37,20 @@
       "acciones": []
     },
     "textos": {
-      "monto": "$10.000"
+      "monto": "$10.000",
+      "monto_padre": "$10.000"
     }
   },
   "salida": {
-    "schema_version": "1.0.0",
-    "destinatario": "nino",
-    "mensaje": "Operación por $10.000 denegada 🛑. Esa plataforma pertenece a una categoría que Belo Kids no permite para cuentas de menores. Tu saldo permanece intacto."
+    "decision_sugerida": "BLOQUEAR",
+    "propuesta": null,
+    "mensaje_nino": "Operación por $10.000 denegada 🛑. Esa plataforma pertenece a una categoría que Belo Kids no permite para cuentas de menores. Tu saldo permanece intacto.",
+    "mensaje_padre": "Se bloqueó un intento de Valentina de pagar $10.000 en CasaApuestas Demo (apuestas). Esa categoría no se permite nunca en cuentas de menores. No se movió dinero.",
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
   }
 }

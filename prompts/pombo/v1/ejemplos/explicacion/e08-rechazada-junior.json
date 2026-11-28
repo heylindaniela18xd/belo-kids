@@ -1,17 +1,18 @@
 {
-  "id": "e08-aprobacion-padre",
+  "id": "e08-rechazada-junior",
   "tema": "compra",
   "resultado_final": "PEDIR_APROBACION",
   "etapa": "junior",
-  "destinatario": "padre",
-  "descripcion": "Aviso al tutor: dato, motivo, acción esperada y tiempo.",
+  "descripcion": "El tutor rechazó: se dice sin desautorizarlo ni culpar al niño.",
   "entrada": {
     "schema_version": "1.0.0",
-    "destinatario": "padre",
     "etapa_pombo": "junior",
     "nino": {
       "nombre": "Mateo",
       "edad": 12
+    },
+    "tutor": {
+      "tratamiento": "mamá"
     },
     "propuesta": {
       "tipo": "compra",
@@ -26,7 +27,7 @@
         "nombre": "Arena Demo"
       }
     },
-    "estado_propuesta": "pendiente_aprobacion",
+    "estado_propuesta": "rechazada",
     "decision": {
       "resultado_final": "PEDIR_APROBACION",
       "momento": "evaluacion_inicial",
@@ -39,24 +40,21 @@
       "acciones": [],
       "ttl_aprobacion_segundos": 86400
     },
-    "saldo": {
-      "estado_billetera": "activa",
-      "disponible": {
-        "unidades_menores": 12000000,
-        "exponente": 2,
-        "moneda": "ARS"
-      }
-    },
     "textos": {
       "monto": "$45.000",
-      "umbral": "$30.000",
-      "saldo_disponible": "$120.000",
-      "ttl": "24 horas"
+      "monto_padre": "$45.000"
     }
   },
   "salida": {
-    "schema_version": "1.0.0",
-    "destinatario": "padre",
-    "mensaje": "Mateo pidió $45.000 en Arena Demo (juegos). Supera el umbral automático de $30.000. Saldo disponible: $120.000. Decide en la app Belo: aprobar o rechazar. Tienes 24 horas."
+    "decision_sugerida": "PEDIR_APROBACION",
+    "propuesta": null,
+    "mensaje_nino": "Tu mamá decidió que esta vez no: la compra de $45.000 no se hizo y tu saldo sigue igual. Puedes hablarlo con ella y ver cómo ahorrar para esto 🚲.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
   }
 }

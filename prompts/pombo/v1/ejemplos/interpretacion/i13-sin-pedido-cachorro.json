@@ -1,6 +1,6 @@
 {
   "id": "i13-sin-pedido-cachorro",
-  "resultado": "sin_pedido",
+  "decision_sugerida": "INFORMATIVA",
   "tema": "compra",
   "etapa": "cachorro",
   "descripcion": "Pregunta cómo va su pedido: se usa estado_ultimo_pedido y no se anticipa la respuesta.",
@@ -13,15 +13,21 @@
       "edad": 7
     },
     "billetera": {
-      "moneda": "ARS",
-      "exponente": 2
+      "moneda": "ARS"
     },
     "mensaje_nino": "¿cómo va mi pedido?",
     "estado_ultimo_pedido": "pendiente_aprobacion"
   },
   "salida": {
-    "schema_version": "1.0.0",
-    "resultado": "sin_pedido",
-    "mensaje_nino": "Tu pedido ya está con mamá o papá 🪙, y todavía no se sabe qué dirán. ¡Ya te aviso!"
+    "decision_sugerida": "INFORMATIVA",
+    "propuesta": null,
+    "mensaje_nino": "Tu pedido ya está con mamá o papá 🪙, y todavía no se sabe qué dirán. ¡Ya te aviso!",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
   }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Verificador determinista de las plantillas de Pombo v1. No llama a ningún modelo ni usa credenciales.
+// Verificador determinista de las plantillas de Pombo v1 (salida única PomboOutput). No llama a ningún modelo ni usa credenciales.
 //
 // Uso:
 //   AJV_DIR=<carpeta con node_modules que tenga ajv y ajv-formats> \
@@ -8,10 +8,11 @@
 //
 // Qué comprueba:
 //   1. Manifest: cada archivo listado existe y su sha256 coincide; no hay archivos sin listar.
-//   2. Esquemas de entrada y salida compilan junto con los contratos de BK-6.
-//   3. Cada ejemplo: entrada y salida válidas, reglas de contenido (cifras, largo, emojis, frases
-//      prohibidas, estados) y, para propuestas, el documento completo valida contra propuesta.schema.json.
-//   4. Respuestas de respaldo: largo, emojis, marcadores y frases prohibidas.
+//   2. Los esquemas de entrada y el de PomboOutput compilan junto con los contratos de BK-6.
+//   3. Cada ejemplo: entrada y salida válidas, coherencia de decision_sugerida, propuesta, datos_faltantes,
+//      mensajes y alerta_riesgo, reglas de contenido (cifras, largo, emojis, frases prohibidas, estados) y,
+//      para propuestas, la traducción del backend (monto a unidades menores) valida contra propuesta.schema.json.
+//   4. Respuestas de respaldo: arman un PomboOutput válido; largo, emojis, marcadores y frases prohibidas.
 //
 // Sale con código 0 si todo pasa y 1 si algo falla.
 
@@ -73,11 +74,12 @@ for (const [k, v] of Object.entries(manifest.composicion || {})) {
   for (const p of partes) comprueba(archivos.includes(p), `manifest.composicion.${k}`, `no existe ${p}`);
 }
 
+
 // == 2. Esquemas ==
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
 for (const f of fs.readdirSync(dirContratos).filter((x) => x.endsWith('.schema.json'))) ajv.addSchema(leer(path.join(dirContratos, f)));
-const nombresEsquemas = ['interpretacion-entrada', 'interpretacion-salida', 'explicacion-entrada', 'explicacion-salida'];
+const nombresEsquemas = ['interpretacion-entrada', 'explicacion-entrada', 'pombo-output'];
 const val = {};
 for (const n of nombresEsquemas) {
   try {
@@ -95,6 +97,7 @@ const valida = (n, dato, donde) => {
   return !!ok;
 };
 
+// == Reglas de contenido ==
 // == Reglas de contenido ==
 const LIMITE_PALABRAS = { cachorro: 24, junior: 45, urbano: 70 };
 const EMOJIS = {
@@ -151,121 +154,183 @@ function aUnidades(texto, exponente) {
   return undefined;
 }
 
-const orden = ['monto', 'comercio', 'categoria'];
-function primerFaltante(p) {
-  if (!p.monto) return 'monto';
-  if (p.tipo === 'transferencia_p2p') return p.contraparte ? (p.categoria ? null : 'categoria') : 'contacto';
-  if (!p.comercio) return 'comercio';
-  if (!p.categoria) return 'categoria';
-  return null;
+// Categorías para las que la interpretación sugiere BLOQUEAR (el motor decide igual).
+const CATEGORIAS_BLOQUEADAS = ['apuestas', 'cripto', 'adultos', 'prestamos', 'divisas'];
+const ORDEN_DATOS = ['monto', 'comercio', 'categoria'];
+const EXPONENTE = 2; // ARS en los ejemplos. En producción lo aporta la billetera del backend.
+const ALERTA_NULA = { es_sospechoso: false, score: 0, motivo: '' };
+const RIESGO_DE_MOTIVO = { riesgo_alto: 0.9, riesgo_medio: 0.6 };
+
+// Revisa mensaje_padre y alerta_riesgo de un PomboOutput (iguales en las dos tareas).
+function reglasAvisoYAlerta(d, sa, { estado, tokens }) {
+  const a = sa.alerta_riesgo;
+  if (a.es_sospechoso) {
+    comprueba(typeof sa.mensaje_padre === 'string', d, 'una alerta sospechosa exige mensaje_padre');
+    comprueba(a.motivo.length > 0 && !/\bscore\b|puntaje/i.test(a.motivo), d, 'el motivo de la alerta debe ser un hecho y no mencionar el puntaje');
+  } else {
+    comprueba(a.score === 0 && a.motivo === '', d, 'sin alerta, score debe ser 0 y motivo vacío');
+  }
+  if (sa.mensaje_padre !== null) {
+    reglasMensaje(`${d} mensaje_padre`, sa.mensaje_padre, { destinatario: 'padre', riesgo: a.es_sospechoso, estado, tokensPermitidos: tokens });
+    comprueba(a.es_sospechoso === sa.mensaje_padre.startsWith('⚠'), d, 'mensaje_padre empieza con ⚠ si y solo si hay alerta sospechosa');
+  }
 }
 
 // == 3. Ejemplos ==
 const dirEj = (n) => path.join(aqui, 'ejemplos', n);
-const cubre = { tema: new Set(), etapa: new Set(), resultado: new Set(), golden: new Set() };
+const cubre = { tema: new Set(), etapa: new Set(), resultado: new Set(), golden: new Set(), padre: new Set() };
+const soloJson = (dir) => fs.readdirSync(dir).filter((x) => x.endsWith('.json')).sort();
 
-for (const f of fs.readdirSync(dirEj('interpretacion')).filter((x) => x.endsWith('.json')).sort()) {
+for (const f of soloJson(dirEj('interpretacion'))) {
   const d = `ejemplos/interpretacion/${f}`;
   const ej = leer(path.join(dirEj('interpretacion'), f));
   const okE = valida('interpretacion-entrada', ej.entrada, `${d} entrada`);
-  const okS = valida('interpretacion-salida', ej.salida, `${d} salida`);
+  const okS = valida('pombo-output', ej.salida, `${d} salida`);
   if (!okE || !okS) continue;
   const { entrada: en, salida: sa } = ej;
-  comprueba(sa.resultado === ej.resultado, d, 'resultado declarado distinto del de la salida');
+  comprueba(sa.decision_sugerida === ej.decision_sugerida, d, 'decision_sugerida declarada distinta de la de la salida');
   comprueba(en.etapa_pombo === ej.etapa, d, 'etapa declarada distinta de la de la entrada');
   cubre.tema.add(ej.tema); cubre.etapa.add(ej.etapa); if (ej.golden) cubre.golden.add(ej.golden);
   const tokens = new Set(numeros(JSON.stringify(en)));
-  reglasMensaje(`${d} mensaje_nino`, sa.mensaje_nino, { etapa: en.etapa_pombo, destinatario: 'nino', tokensPermitidos: tokens });
+  comprueba(typeof sa.mensaje_nino === 'string', d, 'mensaje_nino es obligatorio en interpretación');
+  if (typeof sa.mensaje_nino === 'string') reglasMensaje(`${d} mensaje_nino`, sa.mensaje_nino, { etapa: en.etapa_pombo, destinatario: 'nino', tokensPermitidos: tokens });
+  reglasAvisoYAlerta(d, sa, { tokens });
 
-  const acumulado = sa.resultado === 'propuesta_lista' ? sa.propuesta : sa.pedido_parcial;
-  for (const [k, v] of Object.entries(en.pedido_parcial || {})) {
-    comprueba(JSON.stringify(acumulado?.[k]) === JSON.stringify(v), d, `no conserva pedido_parcial.${k}`);
+  const dec = sa.decision_sugerida;
+  comprueba(dec !== 'PERMITIR', d, 'la interpretación nunca sugiere PERMITIR: no conoce saldo ni reglas');
+  const conPropuesta = ['PEDIR_APROBACION', 'BLOQUEAR'].includes(dec);
+  comprueba((sa.propuesta !== null) === conPropuesta, d, `con ${dec} la propuesta ${conPropuesta ? 'es obligatoria' : 'debe ser null'}`);
+  comprueba(dec === 'PEDIR_DATOS' ? sa.datos_faltantes.length > 0 : sa.datos_faltantes.length === 0, d, 'datos_faltantes solo va con PEDIR_DATOS, y entonces no puede estar vacío');
+  if (dec === 'PEDIR_DATOS') {
+    comprueba(sa.datos_faltantes.every((x) => ORDEN_DATOS.includes(x)), d, `datos_faltantes solo admite ${ORDEN_DATOS.join(', ')}`);
+    comprueba(JSON.stringify(sa.datos_faltantes) === JSON.stringify(ORDEN_DATOS.filter((x) => sa.datos_faltantes.includes(x))), d, 'datos_faltantes debe seguir el orden monto, comercio, categoria');
   }
-  if (sa.resultado === 'propuesta_lista') {
+  if (dec === 'RECHAZAR_FUERA_DE_ALCANCE' || dec === 'INFORMATIVA' || dec === 'PEDIR_DATOS') comprueba(sa.propuesta === null, d, 'sin propuesta en esta decisión');
+  if (conPropuesta) {
     const p = sa.propuesta;
-    comprueba(p.monto.moneda === en.billetera.moneda && p.monto.exponente === en.billetera.exponente, d, 'monto no usa la moneda y el exponente de la billetera');
-    comprueba(Number.isInteger(p.monto.unidades_menores) && p.monto.unidades_menores > 0, d, 'unidades_menores debe ser entero positivo');
-    if (ej.comprobacion) comprueba(p.monto.unidades_menores === ej.comprobacion.importe_en_pesos * 10 ** p.monto.exponente, d, `unidades_menores ${p.monto.unidades_menores} no equivale a ${ej.comprobacion.importe_en_pesos} pesos`);
-    if (p.tipo === 'transferencia_p2p') comprueba((en.contactos_conocidos || []).some((c) => c.contacto_id === p.contraparte.contacto_id), d, 'contacto_id fuera de contactos_conocidos');
-    if (p.contexto?.solicitud_nino) comprueba(p.contexto.solicitud_nino === en.mensaje_nino, d, 'solicitud_nino debe ser el texto del niño');
-    // Documento completo como lo arma el backend; debe cumplir propuesta.schema.json de BK-6.
+    comprueba(dec === (CATEGORIAS_BLOQUEADAS.includes(p.categoria) ? 'BLOQUEAR' : 'PEDIR_APROBACION'), d, `categoria ${p.categoria} no corresponde a ${dec}`);
+    comprueba(p.comercio !== null, d, 'sin comercio no hay propuesta: debe ser PEDIR_DATOS');
+    const centavos = p.monto * 10 ** EXPONENTE;
+    comprueba(Math.abs(centavos - Math.round(centavos)) < 1e-6, d, `monto ${p.monto} tiene más decimales que el exponente ${EXPONENTE}: salida inválida para el backend`);
+    if (ej.comprobacion) comprueba(p.monto === ej.comprobacion.importe_en_pesos, d, `monto ${p.monto} no equivale a ${ej.comprobacion.importe_en_pesos} pesos`);
+    if (p.comercio) {
+      const base = p.comercio.toLowerCase().split(' ')[0];
+      const contexto = [en.mensaje_nino, ...(en.historial || []).filter((h) => h.rol === 'nino').map((h) => h.texto)].join(' ').toLowerCase();
+      comprueba(contexto.includes(base), d, `el comercio "${p.comercio}" no aparece en lo que dijo el niño`);
+    }
+    // Traducción que hace el backend (BK-6 sección 2.1): monto a unidades menores, tipo compra, concepto a solicitud_nino.
     const completo = {
       schema_version: '1.0.0', propuesta_id: 'prop_demo_' + ej.etapa, idempotency_key: ('idem_' + en.turno_id + '_demo_0000').slice(0, 64),
       familia_id: 'fam_demo', billetera_id: 'kid_demo', origen: 'nino', solicitada_por: { tipo: 'hijo', id: 'kid_demo' },
-      ...p, creada_en: '2026-01-15T14:00:00.000Z',
+      tipo: 'compra', monto: { unidades_menores: Math.round(centavos), exponente: EXPONENTE, moneda: en.billetera.moneda },
+      categoria: p.categoria, recurrente: false, comercio: { nombre: p.comercio }, contexto: { solicitud_nino: p.concepto },
+      creada_en: '2026-01-15T14:00:00.000Z',
     };
     const okP = propuestaBK6?.(completo);
-    comprueba(okP, d, okP ? '' : `propuesta completa no cumple BK-6: ${ajv.errorsText(propuestaBK6.errors, { separator: '; ' })}`);
+    comprueba(okP, d, okP ? '' : `propuesta traducida no cumple BK-6: ${ajv.errorsText(propuestaBK6.errors, { separator: '; ' })}`);
   }
-  if (sa.resultado === 'falta_dato') {
-    comprueba(primerFaltante(sa.pedido_parcial) === sa.dato_faltante, d, `dato_faltante debería ser "${primerFaltante(sa.pedido_parcial)}" por el orden monto, comercio o contacto, categoría`);
-  }
-  if (sa.resultado === 'fuera_de_alcance') {
-    const debeAvisar = ['datos_personales', 'posible_engano'].includes(sa.motivo);
-    comprueba(sa.sugerir_aviso_padre === debeAvisar, d, `sugerir_aviso_padre debe ser ${debeAvisar} para ${sa.motivo}`);
-  }
-  cubre.resultado.add('i:' + sa.resultado);
+  if (dec === 'RECHAZAR_FUERA_DE_ALCANCE') comprueba(sa.mensaje_padre !== null || !sa.alerta_riesgo.es_sospechoso, d, 'una alerta sospechosa exige mensaje_padre');
+  if (sa.mensaje_padre !== null) { cubre.padre.add('i'); comprueba(sa.alerta_riesgo.es_sospechoso && sa.alerta_riesgo.score >= 0.7, d, 'el aviso al tutor en interpretación exige una alerta con score de al menos 0.7'); }
+  cubre.resultado.add('i:' + dec);
 }
 
-for (const f of fs.readdirSync(dirEj('explicacion')).filter((x) => x.endsWith('.json')).sort()) {
+for (const f of soloJson(dirEj('explicacion'))) {
   const d = `ejemplos/explicacion/${f}`;
   const ej = leer(path.join(dirEj('explicacion'), f));
   const okE = valida('explicacion-entrada', ej.entrada, `${d} entrada`);
-  const okS = valida('explicacion-salida', ej.salida, `${d} salida`);
+  const okS = valida('pombo-output', ej.salida, `${d} salida`);
   if (!okE || !okS) continue;
   const { entrada: en, salida: sa } = ej;
-  comprueba(sa.destinatario === en.destinatario, d, 'el destinatario de la salida debe ser el de la entrada');
-  comprueba(ej.resultado_final === en.decision.resultado_final, d, 'resultado_final declarado distinto del de la entrada');
-  cubre.tema.add(ej.tema); cubre.etapa.add(ej.etapa); cubre.resultado.add('e:' + ej.resultado_final); if (ej.golden) cubre.golden.add(ej.golden);
-  const tokens = new Set(Object.values(en.textos).flatMap(numeros));
-  const riesgo = en.decision.motivos.some((m) => m.clase === 'riesgo');
-  reglasMensaje(`${d} mensaje`, sa.mensaje, { etapa: en.etapa_pombo, destinatario: en.destinatario, riesgo, estado: en.estado_propuesta, tokensPermitidos: tokens });
+  const r = en.decision.resultado_final;
+  comprueba(ej.resultado_final === r, d, 'resultado_final declarado distinto del de la entrada');
+  comprueba(sa.decision_sugerida === r, d, 'decision_sugerida debe reflejar decision.resultado_final');
+  comprueba(sa.propuesta === null && sa.datos_faltantes.length === 0, d, 'la explicación no arma propuesta ni pide datos');
+  cubre.tema.add(ej.tema); cubre.etapa.add(ej.etapa); cubre.resultado.add('e:' + r); if (ej.golden) cubre.golden.add(ej.golden);
+
+  const textosNino = Object.entries(en.textos).filter(([k]) => !k.endsWith('_padre')).map(([, v]) => v);
+  const textosPadre = Object.entries(en.textos).filter(([k, v]) => k.endsWith('_padre') || (en.textos[k + '_padre'] === undefined && !/hormiguita/i.test(v))).map(([, v]) => v);
+  const tokensNino = new Set(textosNino.flatMap(numeros));
+  const tokensPadre = new Set(textosPadre.flatMap(numeros));
+  const riesgoMotivo = en.decision.motivos.find((m) => m.clase === 'riesgo');
+  const esperaPadre = en.estado_propuesta === 'pendiente_aprobacion' || en.decision.acciones.length > 0 || en.decision.motivos.some((m) => ['bloqueo_duro', 'riesgo'].includes(m.clase));
+  comprueba(typeof sa.mensaje_nino === 'string', d, 'mensaje_nino es obligatorio en explicación');
+  if (typeof sa.mensaje_nino === 'string') reglasMensaje(`${d} mensaje_nino`, sa.mensaje_nino, { etapa: en.etapa_pombo, destinatario: 'nino', estado: en.estado_propuesta, tokensPermitidos: tokensNino });
+  comprueba((sa.mensaje_padre !== null) === esperaPadre, d, esperaPadre ? 'esta decisión exige mensaje_padre' : 'esta decisión no debe llevar mensaje_padre');
+  reglasAvisoYAlerta(d, sa, { estado: en.estado_propuesta, tokens: tokensPadre });
+  comprueba(sa.alerta_riesgo.es_sospechoso === !!riesgoMotivo, d, 'es_sospechoso debe ser true si y solo si algún motivo es de clase riesgo');
+  comprueba(sa.alerta_riesgo.score === (riesgoMotivo ? RIESGO_DE_MOTIVO[riesgoMotivo.codigo] : 0), d, 'score debe ser 0.9 con riesgo_alto, 0.6 con riesgo_medio y 0 sin riesgo');
+  if (sa.mensaje_padre !== null) cubre.padre.add('e');
+  if (sa.mensaje_padre !== null && en.estado_propuesta === 'pendiente_aprobacion') comprueba(/aprobar o rechazar/i.test(sa.mensaje_padre), d, 'el mensaje al tutor debe cerrar con la acción esperada');
+  if (typeof sa.mensaje_nino === 'string') comprueba(!/\b(en la app Belo)\b/i.test(sa.mensaje_nino), d, 'el mensaje al niño no manda a decidir en la app del tutor');
+  if (en.decision.acciones.includes('revision_padres')) {
+    comprueba(/revis/i.test(sa.mensaje_nino ?? '') && /revis/i.test(sa.mensaje_padre ?? ''), d, 'con revision_padres los dos mensajes dicen que el cobro queda para que el tutor lo revise');
+  }
   // Coherencia de las cifras preformateadas con los montos estructurados.
   const u = aUnidades(en.textos.monto, en.propuesta.monto.exponente);
   comprueba(u === undefined || u === en.propuesta.monto.unidades_menores, d, `textos.monto "${en.textos.monto}" no coincide con propuesta.monto`);
-  if (en.saldo && en.textos.saldo_disponible) {
-    const s = aUnidades(en.textos.saldo_disponible, en.saldo.disponible.exponente);
-    comprueba(s === undefined || s === en.saldo.disponible.unidades_menores, d, `textos.saldo_disponible "${en.textos.saldo_disponible}" no coincide con saldo.disponible`);
+  const up = aUnidades(en.textos.monto_padre, en.propuesta.monto.exponente);
+  comprueba(up !== undefined && up === en.propuesta.monto.unidades_menores, d, `textos.monto_padre "${en.textos.monto_padre}" no coincide con propuesta.monto`);
+  comprueba(!/hormiguita/i.test(en.textos.monto_padre), d, 'textos.monto_padre va en pesos, no en hormiguitas');
+  if (en.saldo) for (const k of ['saldo_disponible', 'saldo_disponible_padre']) {
+    if (!en.textos[k]) continue;
+    const s = aUnidades(en.textos[k], en.saldo.disponible.exponente);
+    comprueba(s === undefined || s === en.saldo.disponible.unidades_menores, d, `textos.${k} "${en.textos[k]}" no coincide con saldo.disponible`);
   }
   // Coherencia de la decisión con el estado y las acciones.
-  const r = en.decision.resultado_final;
   comprueba(!(r === 'BLOQUEAR' && !['bloqueada', 'rechazada', 'fallida'].includes(en.estado_propuesta)), d, 'BLOQUEAR debería tener estado bloqueada');
   comprueba(!(r === 'PERMITIR' && en.decision.motivos.some((m) => m.clase !== 'informativo')), d, 'PERMITIR solo lleva motivos informativos');
   if (en.decision.acciones.includes('congelar_billetera')) comprueba(en.saldo?.estado_billetera === 'congelada', d, 'congelar_billetera exige saldo.estado_billetera congelada');
-  if (en.destinatario === 'nino') comprueba(!/\b(en la app Belo)\b/i.test(sa.mensaje), d, 'el mensaje al niño no manda a decidir en la app del tutor');
-  if (en.destinatario === 'padre' && en.estado_propuesta === 'pendiente_aprobacion') comprueba(/aprobar o rechazar/i.test(sa.mensaje), d, 'el mensaje al tutor debe cerrar con la acción esperada');
 }
 
 // Cobertura mínima exigida por el ticket.
 for (const t of ['compra', 'mesada', 'bloqueo', 'fraude']) comprueba(cubre.tema.has(t), 'cobertura', `falta un ejemplo del tema ${t}`);
 for (const e of ['cachorro', 'junior', 'urbano']) comprueba(cubre.etapa.has(e), 'cobertura', `falta un ejemplo de la etapa ${e}`);
-for (const r of ['e:PERMITIR', 'e:PEDIR_APROBACION', 'e:BLOQUEAR', 'i:propuesta_lista', 'i:falta_dato', 'i:sin_pedido', 'i:fuera_de_alcance']) comprueba(cubre.resultado.has(r), 'cobertura', `falta un ejemplo del resultado ${r}`);
-
+for (const r of ['e:PERMITIR', 'e:PEDIR_APROBACION', 'e:BLOQUEAR', 'i:PEDIR_APROBACION', 'i:BLOQUEAR', 'i:PEDIR_DATOS', 'i:INFORMATIVA', 'i:RECHAZAR_FUERA_DE_ALCANCE']) comprueba(cubre.resultado.has(r), 'cobertura', `falta un ejemplo del resultado ${r}`);
+for (const t of ['i', 'e']) comprueba(cubre.padre.has(t), 'cobertura', `falta un ejemplo con mensaje_padre en ${t === 'i' ? 'interpretación' : 'explicación'}`);
 for (const g of ['Test-01', 'Test-02', 'Test-03', 'Test-04']) comprueba(cubre.golden.has(g), 'cobertura', `falta el caso ${g} de la ficha BK-16`);
 
 // == 4. Respaldo ==
 const resp = leer(path.join(aqui, 'respaldo', 'respuestas-respaldo.json'));
 const ESTADO_DE_RESPALDO = { PERMITIR: 'ejecutada', PEDIR_APROBACION: 'pendiente_aprobacion', BLOQUEAR: 'bloqueada', EN_CURSO: 'ejecutando' };
-const revisarRespaldo = (donde, texto, etapa, destinatario, clave) => {
+comprueba(JSON.stringify(resp.completar_con) === JSON.stringify({ propuesta: null, alerta_riesgo: ALERTA_NULA, datos_faltantes: [] }), 'respaldo', 'completar_con debe ser propuesta null, sin alerta y sin datos faltantes');
+const revisarRespaldo = (donde, texto, etapa, destinatario, clave, permitidos) => {
   const marcadores = [...texto.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
-  comprueba(marcadores.every((x) => ['monto', 'nino'].includes(x)), donde, `marcador desconocido: ${marcadores.join(', ')}`);
+  comprueba(marcadores.every((x) => permitidos.includes(x)), donde, `marcador no permitido: ${marcadores.join(', ')}`);
   const plano = texto.replace(/\{\w+\}/g, '');
   comprueba(numeros(plano).length === 0, donde, 'el respaldo no puede traer cifras propias');
-  const estado = ESTADO_DE_RESPALDO[clave];
-  reglasMensaje(donde, plano, { etapa, destinatario, estado });
+  reglasMensaje(donde, plano, { etapa, destinatario, estado: ESTADO_DE_RESPALDO[clave] });
   if (clave && clave !== 'PERMITIR') comprueba(!/(?<!no )(se realizó|se pudo hacer|operación realizada|realizada por)/i.test(plano), donde, `el texto de ${clave} afirma que la operación se hizo`);
   if (clave === 'EN_CURSO') comprueba(!/sigue igual|intacto|no cambia|no se mueve|no se movió|ya está con|todavía no se sabe/i.test(plano), donde, 'EN_CURSO no puede afirmar ni negar el movimiento de dinero ni el estado de la aprobación');
 };
+// Arma el PomboOutput que entregaría el backend y lo valida con el mismo esquema que la salida del modelo.
+const armarRespaldo = (donde, def, etapa) => {
+  const lleno = (t) => (t === null ? null : t.replace(/\{(\w+)\}/g, 'X'));
+  const salida = { decision_sugerida: def.decision_sugerida, ...resp.completar_con, mensaje_nino: lleno(def.mensaje_nino[etapa]), mensaje_padre: lleno(def.mensaje_padre) };
+  valida('pombo-output', salida, `${donde}.${etapa} como PomboOutput`);
+};
 for (const [sit, def] of Object.entries(resp.situaciones)) {
-  for (const [e, t] of Object.entries(def.interpretacion || {})) revisarRespaldo(`respaldo.${sit}.interpretacion.${e}`, t, e, 'nino');
-  for (const [r, porDest] of Object.entries(def.explicacion || {})) {
-    comprueba(['PERMITIR', 'PEDIR_APROBACION', 'BLOQUEAR', 'EN_CURSO'].includes(r), `respaldo.${sit}.explicacion`, `resultado desconocido ${r}`);
-    for (const [k, t] of Object.entries(porDest)) revisarRespaldo(`respaldo.${sit}.explicacion.${r}.${k}`, t, k === 'padre' ? 'junior' : k, k === 'padre' ? 'padre' : 'nino', r);
-    for (const k of ['cachorro', 'junior', 'urbano', 'padre']) comprueba(!!porDest[k], `respaldo.${sit}.explicacion.${r}`, `falta ${k}`);
+  const dI = def.interpretacion;
+  const decEsperada = sit === 'fuera_de_alcance' ? 'RECHAZAR_FUERA_DE_ALCANCE' : 'INFORMATIVA';
+  comprueba(dI.decision_sugerida === decEsperada, `respaldo.${sit}.interpretacion`, `decision_sugerida debe ser ${decEsperada}`);
+  comprueba(dI.mensaje_padre === null, `respaldo.${sit}.interpretacion`, 'el respaldo de interpretación no lleva mensaje_padre');
+  for (const e of ['cachorro', 'junior', 'urbano']) {
+    comprueba(!!dI.mensaje_nino[e], `respaldo.${sit}.interpretacion`, `falta ${e}`);
+    if (dI.mensaje_nino[e]) { revisarRespaldo(`respaldo.${sit}.interpretacion.${e}`, dI.mensaje_nino[e], e, 'nino', undefined, []); armarRespaldo(`respaldo.${sit}.interpretacion`, dI, e); }
   }
-  if (def.interpretacion) for (const e of ['cachorro', 'junior', 'urbano']) comprueba(!!def.interpretacion[e], `respaldo.${sit}.interpretacion`, `falta ${e}`);
+  for (const [r, x] of Object.entries(def.explicacion || {})) {
+    const donde = `respaldo.${sit}.explicacion.${r}`;
+    comprueba(['PERMITIR', 'PEDIR_APROBACION', 'BLOQUEAR', 'EN_CURSO'].includes(r), `respaldo.${sit}.explicacion`, `resultado desconocido ${r}`);
+    comprueba(x.decision_sugerida === (r === 'EN_CURSO' ? 'INFORMATIVA' : r), donde, 'decision_sugerida del respaldo no coincide con la clave');
+    comprueba(typeof x.mensaje_padre === 'string', donde, 'el respaldo de explicación lleva siempre mensaje_padre');
+    if (typeof x.mensaje_padre === 'string') revisarRespaldo(`${donde}.padre`, x.mensaje_padre, 'junior', 'padre', r, ['monto_padre', 'nino']);
+    for (const e of ['cachorro', 'junior', 'urbano']) {
+      comprueba(!!x.mensaje_nino[e], donde, `falta ${e}`);
+      if (x.mensaje_nino[e]) { revisarRespaldo(`${donde}.${e}`, x.mensaje_nino[e], e, 'nino', r, ['monto']); armarRespaldo(donde, x, e); }
+    }
+  }
 }
 for (const sit of ['no_disponible', 'salida_invalida', 'fuera_de_alcance']) comprueba(!!resp.situaciones[sit], 'respaldo', `falta la situación ${sit}`);
+for (const sit of ['no_disponible', 'salida_invalida']) for (const r of ['PERMITIR', 'PEDIR_APROBACION', 'BLOQUEAR', 'EN_CURSO']) comprueba(!!resp.situaciones[sit]?.explicacion?.[r], 'respaldo', `falta ${r} en ${sit}.explicacion`);
 
 // == Resultado ==
 if (errores.length) {

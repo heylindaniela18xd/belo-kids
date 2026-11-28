@@ -1,13 +1,11 @@
 {
-  "id": "e15-fraude-junior",
+  "id": "e15-fraude-revision-junior",
   "tema": "fraude",
   "resultado_final": "BLOQUEAR",
   "etapa": "junior",
-  "destinatario": "nino",
-  "descripcion": "Cobros repetidos: el qué y el porqué, con hechos observables.",
+  "descripcion": "Alerta de riesgo al tutor con ⚠️, hechos y sin puntaje. Incluye la acción revision_padres de BK-6 D16.",
   "entrada": {
     "schema_version": "1.0.0",
-    "destinatario": "nino",
     "etapa_pombo": "junior",
     "nino": {
       "nombre": "Mateo",
@@ -38,7 +36,8 @@
       ],
       "acciones": [
         "congelar_billetera",
-        "alertar_ambos"
+        "alertar_ambos",
+        "revision_padres"
       ]
     },
     "saldo": {
@@ -52,12 +51,21 @@
     "textos": {
       "monto": "$800",
       "cobros_cantidad": "4",
-      "cobros_ventana": "10 minutos"
+      "cobros_monto": "$3.200",
+      "cobros_ventana": "10 minutos",
+      "monto_padre": "$800"
     }
   },
   "salida": {
-    "schema_version": "1.0.0",
-    "destinatario": "nino",
-    "mensaje": "Detectamos 4 cobros de Tienda Demo en 10 minutos y pausamos tu billetera 🛡️ como medida de cuidado. Tu dinero sigue igual. Ya avisamos a tu tutor para que lo revise contigo."
+    "decision_sugerida": "BLOQUEAR",
+    "propuesta": null,
+    "mensaje_nino": "Detectamos 4 cobros de Tienda Demo en 10 minutos y pausamos tu billetera 🛡️. Tu tutor lo va a revisar contigo, y tu dinero sigue igual.",
+    "mensaje_padre": "⚠️ Se congeló la billetera de Mateo como medida preventiva. Se detectaron 4 cobros de Tienda Demo por $3.200 en total en 10 minutos (riesgo alto). La operación de $800 no se ejecutó y quedó para que la revises en la app Belo.",
+    "alerta_riesgo": {
+      "es_sospechoso": true,
+      "score": 0.9,
+      "motivo": "Cobros sospechosos que el motor detuvo"
+    },
+    "datos_faltantes": []
   }
 }

@@ -3,11 +3,9 @@
   "tema": "mesada",
   "resultado_final": "PERMITIR",
   "etapa": "urbano",
-  "destinatario": "nino",
   "descripcion": "Mesada en tono sobrio y orientado a presupuesto.",
   "entrada": {
     "schema_version": "1.0.0",
-    "destinatario": "nino",
     "etapa_pombo": "urbano",
     "nino": {
       "nombre": "Valentina",
@@ -47,12 +45,20 @@
       "monto": "$100.000",
       "porcentaje_meta": "20%",
       "monto_meta": "$20.000",
-      "saldo_disponible": "$80.000"
+      "saldo_disponible": "$80.000",
+      "monto_padre": "$100.000"
     }
   },
   "salida": {
-    "schema_version": "1.0.0",
-    "destinatario": "nino",
-    "mensaje": "Mesada acreditada: $100.000. El 20% ($20.000) se asignó a tu meta de ahorro. Te quedan $80.000 para el presupuesto del mes."
+    "decision_sugerida": "PERMITIR",
+    "propuesta": null,
+    "mensaje_nino": "Mesada acreditada: $100.000. El 20% ($20.000) se asignó a tu meta de ahorro. Te quedan $80.000 para el presupuesto del mes.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
   }
 }

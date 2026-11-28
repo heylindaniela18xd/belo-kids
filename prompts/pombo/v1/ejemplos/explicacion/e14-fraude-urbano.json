@@ -1,13 +1,11 @@
 {
-  "id": "e16-fraude-urbano",
+  "id": "e14-fraude-urbano",
   "tema": "fraude",
   "resultado_final": "BLOQUEAR",
   "etapa": "urbano",
-  "destinatario": "nino",
   "descripcion": "Alerta de seguridad categórica y explicativa.",
   "entrada": {
     "schema_version": "1.0.0",
-    "destinatario": "nino",
     "etapa_pombo": "urbano",
     "nino": {
       "nombre": "Valentina",
@@ -52,12 +50,20 @@
     "textos": {
       "monto": "$800",
       "cobros_cantidad": "4",
-      "cobros_ventana": "10 minutos"
+      "cobros_ventana": "10 minutos",
+      "monto_padre": "$800"
     }
   },
   "salida": {
-    "schema_version": "1.0.0",
-    "destinatario": "nino",
-    "mensaje": "Se pausó tu billetera 🛡️. Se detectaron 4 cobros de Tienda Demo en 10 minutos, un patrón que el sistema trata como riesgo alto. Tu saldo permanece intacto y tu tutor ya fue avisado."
+    "decision_sugerida": "BLOQUEAR",
+    "propuesta": null,
+    "mensaje_nino": "Se pausó tu billetera 🛡️. Se detectaron 4 cobros de Tienda Demo en 10 minutos, un patrón que el sistema trata como riesgo alto. Tu saldo permanece intacto y tu tutor ya fue avisado.",
+    "mensaje_padre": "⚠ Se pausó la billetera de Valentina por 4 cobros de Tienda Demo en 10 minutos (riesgo alto). Se avisó a ambos. La operación de $800 no se ejecutó. Revisa la actividad en la app Belo.",
+    "alerta_riesgo": {
+      "es_sospechoso": true,
+      "score": 0.9,
+      "motivo": "Cobros sospechosos que el motor detuvo"
+    },
+    "datos_faltantes": []
   }
 }

@@ -1,6 +1,6 @@
 {
   "id": "i03-suscripcion-urbano",
-  "resultado": "propuesta_lista",
+  "decision_sugerida": "PEDIR_APROBACION",
   "tema": "compra",
   "etapa": "urbano",
   "descripcion": "Urbano pide una suscripción mensual. recurrente es siempre true.",
@@ -16,31 +16,25 @@
       "edad": 15
     },
     "billetera": {
-      "moneda": "ARS",
-      "exponente": 2
+      "moneda": "ARS"
     },
     "mensaje_nino": "me quiero suscribir a PassJuego Demo, $6.000 por mes"
   },
   "salida": {
-    "schema_version": "1.0.0",
-    "resultado": "propuesta_lista",
+    "decision_sugerida": "PEDIR_APROBACION",
     "propuesta": {
-      "tipo": "suscripcion",
-      "monto": {
-        "unidades_menores": 600000,
-        "exponente": 2,
-        "moneda": "ARS"
-      },
+      "monto": 6000,
+      "comercio": "PassJuego Demo",
       "categoria": "juegos",
-      "recurrente": true,
-      "comercio": {
-        "nombre": "PassJuego Demo"
-      },
-      "contexto": {
-        "solicitud_nino": "me quiero suscribir a PassJuego Demo, $6.000 por mes",
-        "resumen_para_padre": "Valentina pide suscribirse a PassJuego Demo, débito mensual de $6.000."
-      }
+      "concepto": "Suscripción mensual a PassJuego Demo"
     },
-    "mensaje_nino": "Solicitud de suscripción armada 💡. Se va a evaluar con las reglas de tu cuenta, y las suscripciones nuevas suelen pasar por tu tutor."
+    "mensaje_nino": "Solicitud de suscripción armada 💡. Se va a evaluar con las reglas de tu cuenta, y las suscripciones nuevas suelen pasar por tu tutor.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
   }
 }

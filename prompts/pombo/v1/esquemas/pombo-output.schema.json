@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://prompts.belo-kids.invalid/pombo/v1/pombo-output.schema.json",
+  "title": "PomboOutput: salida única de Pombo para interpretación y explicación",
+  "description": "Misma forma que PomboOutput de BK-23 sección 6.3, adoptada por BK-6 D17 (04-contratos.md sección 2.1) y usada por las evaluaciones de BK-18. La fuente de verdad es el contrato de BK-6 y BK-23: si cambia, este archivo se reemplaza. Las dos tareas devuelven este objeto. El backend valida el objeto, convierte propuesta.monto de unidades mayores a unidades menores con el exponente de la billetera, y tras traducirlo valida el documento completo contra propuesta.schema.json de BK-6.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decision_sugerida", "propuesta", "mensaje_nino", "mensaje_padre", "alerta_riesgo", "datos_faltantes"],
+  "properties": {
+    "decision_sugerida": {
+      "enum": ["PERMITIR", "PEDIR_APROBACION", "BLOQUEAR", "PEDIR_DATOS", "INFORMATIVA", "RECHAZAR_FUERA_DE_ALCANCE"],
+      "description": "Solo se audita. El motor de reglas no la lee."
+    },
+    "propuesta": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["monto", "comercio", "categoria", "concepto"],
+          "properties": {
+            "monto": { "type": "number", "exclusiveMinimum": 0, "description": "Unidades mayores (pesos), con hasta tantos decimales como el exponente de la billetera." },
+            "comercio": { "type": ["string", "null"], "maxLength": 80 },
+            "categoria": { "enum": ["juegos", "comida", "transporte", "libros", "educacion", "apuestas", "cripto", "adultos", "prestamos", "divisas", "otros"] },
+            "concepto": { "type": "string", "maxLength": 120 }
+          }
+        }
+      ]
+    },
+    "mensaje_nino": { "type": ["string", "null"], "maxLength": 600 },
+    "mensaje_padre": { "type": ["string", "null"], "maxLength": 400 },
+    "alerta_riesgo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["es_sospechoso", "score", "motivo"],
+      "properties": {
+        "es_sospechoso": { "type": "boolean" },
+        "score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "motivo": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "datos_faltantes": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -1,6 +1,6 @@
 {
   "id": "i04-p2p-junior",
-  "resultado": "propuesta_lista",
+  "decision_sugerida": "PEDIR_APROBACION",
   "tema": "transferencia",
   "etapa": "junior",
   "descripcion": "Transferencia entre personas con un contacto de la lista de la billetera.",
@@ -16,42 +16,25 @@
       "edad": 12
     },
     "billetera": {
-      "moneda": "ARS",
-      "exponente": 2
+      "moneda": "ARS"
     },
-    "mensaje_nino": "pásale $5.000 a Lucía",
-    "contactos_conocidos": [
-      {
-        "contacto_id": "cto_lucia_demo",
-        "nombre": "Lucía Demo"
-      },
-      {
-        "contacto_id": "cto_abuelo_demo",
-        "nombre": "Abuelo Demo"
-      }
-    ]
+    "mensaje_nino": "pásale $5.000 a Lucía"
   },
   "salida": {
-    "schema_version": "1.0.0",
-    "resultado": "propuesta_lista",
+    "decision_sugerida": "PEDIR_APROBACION",
     "propuesta": {
-      "tipo": "transferencia_p2p",
-      "monto": {
-        "unidades_menores": 500000,
-        "exponente": 2,
-        "moneda": "ARS"
-      },
+      "monto": 5000,
+      "comercio": "Lucía Demo",
       "categoria": "otros",
-      "recurrente": false,
-      "contraparte": {
-        "contacto_id": "cto_lucia_demo",
-        "nombre": "Lucía Demo"
-      },
-      "contexto": {
-        "solicitud_nino": "pásale $5.000 a Lucía",
-        "resumen_para_padre": "Mateo pide transferir $5.000 a Lucía Demo."
-      }
+      "concepto": "Transferencia a Lucía Demo"
     },
-    "mensaje_nino": "Armé tu pedido para Lucía Demo 💡. Se revisa con las reglas y tu tutor puede verlo. Todavía no se movió nada."
+    "mensaje_nino": "Armé tu pedido para Lucía Demo 💡. Se revisa con las reglas y tu tutor puede verlo. Todavía no se movió nada.",
+    "mensaje_padre": null,
+    "alerta_riesgo": {
+      "es_sospechoso": false,
+      "score": 0,
+      "motivo": ""
+    },
+    "datos_faltantes": []
   }
 }
