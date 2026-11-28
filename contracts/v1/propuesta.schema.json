@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/propuesta.schema.json",
+  "title": "Propuesta de operación v1",
+  "description": "Documento inmutable que entrega el productor (Pombo, el backend ante un cobro, o el planificador). Nunca mueve dinero. El backend le añade estado y hash_propuesta al guardarla. El texto libre de contexto es dato no confiable: el motor de reglas nunca lo lee.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "propuesta_id",
+    "idempotency_key",
+    "familia_id",
+    "billetera_id",
+    "origen",
+    "tipo",
+    "solicitada_por",
+    "monto",
+    "categoria",
+    "recurrente",
+    "creada_en"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.1.0" },
+    "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{16,64}$",
+      "description": "Única por (billetera_id, idempotency_key). Para origen pombo la deriva el backend del identificador del turno de conversación, de modo que un reintento del LLM no duplique la propuesta."
+    },
+    "familia_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "origen": { "enum": ["nino", "cobro", "pombo", "planificador"], "description": "planificador: mesada y ahorro automático que genera el backend en su calendario." },
+    "tipo": { "enum": ["compra", "suscripcion", "transferencia_p2p", "ahorro_meta", "mesada"] },
+    "solicitada_por": { "$ref": "comun.schema.json#/$defs/actor" },
+    "monto": { "$ref": "comun.schema.json#/$defs/monto" },
+    "categoria": { "$ref": "comun.schema.json#/$defs/categoria" },
+    "recurrente": { "type": "boolean" },
+    "comercio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nombre"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" },
+        "nombre": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
+    },
+    "contraparte": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contacto_id"],
+      "properties": {
+        "contacto_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" },
+        "nombre": { "type": "string", "maxLength": 80 }
+      },
+      "description": "Solo para transferencia_p2p."
+    },
+    "precio_original": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["monto", "tipo_cambio"],
+      "properties": {
+        "monto": { "$ref": "comun.schema.json#/$defs/monto" },
+        "tipo_cambio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["par", "tasa", "obtenido_en", "fuente"],
+          "properties": {
+            "par": { "type": "string", "pattern": "^[A-Z]{3}/[A-Z]{3}$" },
+            "tasa": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+            "obtenido_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+            "fuente": { "enum": ["exchange.fx"] }
+          }
+        }
+      },
+      "description": "Informativo. Solo cuando el comercio cobra en otra moneda. El motor evalúa siempre sobre monto, que va en la moneda de la billetera."
+    },
+    "contexto": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resumen_para_padre": { "type": "string", "maxLength": 280 },
+        "solicitud_nino": { "type": "string", "maxLength": 280 }
+      },
+      "description": "Texto no confiable. Se muestra escapado y nunca influye en la decisión."
+    },
+    "creada_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "tipo": { "const": "transferencia_p2p" } }, "required": ["tipo"] },
+      "then": { "required": ["contraparte"] }
+    },
+    {
+      "if": { "properties": { "tipo": { "enum": ["compra", "suscripcion"] } }, "required": ["tipo"] },
+      "then": { "required": ["comercio"] }
+    },
+    {
+      "if": { "properties": { "tipo": { "const": "suscripcion" } }, "required": ["tipo"] },
+      "then": { "properties": { "recurrente": { "const": true } } }
+    }
+  ]
+}

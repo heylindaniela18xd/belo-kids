@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.1.0",
+  "decision_id": "dec_pase_santi_02b",
+  "propuesta_id": "prop_pase_santi_01",
+  "hash_propuesta": "ab1065a40d0d75800ffa167ccf606d23348b56bded869413d05ffb726139b92d",
+  "momento": "reevaluacion_post_aprobacion",
+  "resultado_motor": "BLOQUEAR",
+  "resultado_riesgo": "PERMITIR",
+  "resultado_final": "BLOQUEAR",
+  "motivos": [
+    {
+      "codigo": "saldo_insuficiente",
+      "clase": "bloqueo_duro",
+      "detalle": "Disponible 3000000 menor que el monto 4500000 (unidades menores ARS)."
+    },
+    {
+      "codigo": "umbral_aprobacion_superado",
+      "clase": "requiere_aprobacion",
+      "regla_id": "regla_umbral_30000",
+      "detalle": "Cubierto por la aprobacion, pero no basta frente al bloqueo.",
+      "cubierto_por_aprobacion": true
+    }
+  ],
+  "riesgo": {
+    "score": 12,
+    "nivel": "bajo",
+    "senales": []
+  },
+  "acciones": [
+    "alertar_ambos"
+  ],
+  "version_reglas": 3,
+  "saldo_version": 8,
+  "ttl_aprobacion_segundos": null,
+  "aprobacion_id": "apr_pase_santi_01",
+  "evaluado_en": "2026-11-27T19:18:42.510Z"
+}

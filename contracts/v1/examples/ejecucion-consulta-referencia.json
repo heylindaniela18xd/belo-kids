@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.1.0",
+  "tipo_mensaje": "consulta_referencia",
+  "operacion": "consultar_operacion",
+  "referencia_externa": "prop_pase_santi_01",
+  "referencia_proveedor": "sim_tx_000123",
+  "billetera_id": "kid_santi",
+  "desde": "2026-11-27T19:18:00.000Z",
+  "plazo_ms": 5000
+}

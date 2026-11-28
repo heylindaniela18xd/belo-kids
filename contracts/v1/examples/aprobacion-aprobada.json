@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.1.0",
+  "aprobacion_id": "apr_pase_santi_01",
+  "propuesta_id": "prop_pase_santi_01",
+  "hash_propuesta": "ab1065a40d0d75800ffa167ccf606d23348b56bded869413d05ffb726139b92d",
+  "solicitada_en": "2026-11-27T19:10:00.400Z",
+  "expira_en": "2026-11-27T19:40:00.400Z",
+  "ttl_segundos": 1800,
+  "notificada_a": [
+    "usr_mama_demo"
+  ],
+  "explicacion_pombo": {
+    "para_padre": "Santi quiere comprar el pase de temporada de Juego Demo por 45.000. Está por encima de tu límite de 30.000. Le quedarían 3.000 disponibles.",
+    "generada_en": "2026-11-27T19:10:01.900Z",
+    "origen_texto": "llm"
+  },
+  "estado": "aprobada",
+  "decision": {
+    "resultado": "aprobar",
+    "decidido_por": {
+      "tipo": "padre",
+      "id": "usr_mama_demo"
+    },
+    "decidido_en": "2026-11-27T19:18:42.300Z",
+    "canal": "notificacion_push"
+  },
+  "cancelacion": null
+}

@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/aprobacion.schema.json",
+  "title": "Solicitud y resultado de aprobación v1",
+  "description": "Una aprobación se une a una propuesta por propuesta_id y hash_propuesta. Solo el titular y el cotutor pueden decidir. Pombo, el niño y el sistema nunca. El sistema solo puede expirar o cancelar.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "aprobacion_id",
+    "propuesta_id",
+    "hash_propuesta",
+    "estado",
+    "solicitada_en",
+    "expira_en",
+    "ttl_segundos",
+    "notificada_a",
+    "explicacion_pombo",
+    "decision",
+    "cancelacion"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.1.0" },
+    "aprobacion_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "hash_propuesta": { "$ref": "comun.schema.json#/$defs/hash_sha256" },
+    "estado": { "enum": ["pendiente", "aprobada", "rechazada", "expirada", "cancelada"] },
+    "solicitada_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+    "expira_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+    "ttl_segundos": { "type": "integer", "minimum": 1 },
+    "notificada_a": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" }
+    },
+    "explicacion_pombo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["para_padre", "generada_en", "origen_texto"],
+      "properties": {
+        "para_padre": { "type": "string", "maxLength": 400 },
+        "generada_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+        "origen_texto": {
+          "enum": ["llm", "plantilla"],
+          "description": "plantilla cuando Pombo no respondió a tiempo. La aprobación no depende del LLM."
+        }
+      }
+    },
+    "decision": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["resultado", "decidido_por", "decidido_en", "canal"],
+      "properties": {
+        "resultado": { "enum": ["aprobar", "rechazar"] },
+        "decidido_por": { "$ref": "comun.schema.json#/$defs/actor" },
+        "decidido_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+        "canal": { "enum": ["app_padre", "notificacion_push"] },
+        "comentario": { "type": "string", "maxLength": 280 }
+      }
+    },
+    "cancelacion": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["motivo", "cancelada_en"],
+      "properties": {
+        "motivo": { "enum": ["billetera_congelada", "propuesta_retirada"] },
+        "cancelada_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "estado": { "const": "aprobada" } }, "required": ["estado"] },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "properties": {
+              "resultado": { "const": "aprobar" },
+              "decidido_por": { "type": "object", "properties": { "tipo": { "enum": ["padre", "cotutor"] } } }
+            }
+          },
+          "cancelacion": { "type": "null" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "estado": { "const": "rechazada" } }, "required": ["estado"] },
+      "then": {
+        "properties": {
+          "decision": {
+            "type": "object",
+            "properties": {
+              "resultado": { "const": "rechazar" },
+              "decidido_por": { "type": "object", "properties": { "tipo": { "enum": ["padre", "cotutor"] } } }
+            }
+          },
+          "cancelacion": { "type": "null" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "estado": { "enum": ["pendiente", "expirada"] } }, "required": ["estado"] },
+      "then": { "properties": { "decision": { "type": "null" }, "cancelacion": { "type": "null" } } }
+    },
+    {
+      "if": { "properties": { "estado": { "const": "cancelada" } }, "required": ["estado"] },
+      "then": { "properties": { "decision": { "type": "null" }, "cancelacion": { "type": "object" } } }
+    }
+  ]
+}

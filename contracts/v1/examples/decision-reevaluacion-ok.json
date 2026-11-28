@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.1.0",
+  "decision_id": "dec_pase_santi_02",
+  "propuesta_id": "prop_pase_santi_01",
+  "hash_propuesta": "ab1065a40d0d75800ffa167ccf606d23348b56bded869413d05ffb726139b92d",
+  "momento": "reevaluacion_post_aprobacion",
+  "resultado_motor": "PEDIR_APROBACION",
+  "resultado_riesgo": "PERMITIR",
+  "resultado_final": "PERMITIR",
+  "motivos": [
+    {
+      "codigo": "umbral_aprobacion_superado",
+      "clase": "requiere_aprobacion",
+      "regla_id": "regla_umbral_30000",
+      "detalle": "Sigue sobre el umbral.",
+      "cubierto_por_aprobacion": true
+    }
+  ],
+  "riesgo": {
+    "score": 12,
+    "nivel": "bajo",
+    "senales": []
+  },
+  "acciones": [],
+  "version_reglas": 3,
+  "saldo_version": 7,
+  "ttl_aprobacion_segundos": null,
+  "aprobacion_id": "apr_pase_santi_01",
+  "evaluado_en": "2026-11-27T19:18:42.510Z"
+}

@@ -1,0 +1,17 @@
+{
+  "decision_sugerida": "PEDIR_APROBACION",
+  "propuesta": {
+    "monto": 45000,
+    "comercio": "Juego Demo",
+    "categoria": "juegos",
+    "concepto": "Quiero el pase de temporada"
+  },
+  "mensaje_nino": "Anoté tu pedido del pase de temporada. Ahora lo revisamos.",
+  "mensaje_padre": null,
+  "alerta_riesgo": {
+    "es_sospechoso": false,
+    "score": 0.1,
+    "motivo": "Pedido habitual para su edad."
+  },
+  "datos_faltantes": []
+}

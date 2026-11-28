@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.1.0",
+  "propuesta_id": "prop_libro_santi_01",
+  "idempotency_key": "idem_libro_santi_0001",
+  "familia_id": "fam_demo_01",
+  "billetera_id": "kid_santi",
+  "origen": "nino",
+  "tipo": "compra",
+  "solicitada_por": {
+    "tipo": "hijo",
+    "id": "kid_santi"
+  },
+  "monto": {
+    "unidades_menores": 1200000,
+    "exponente": 2,
+    "moneda": "ARS"
+  },
+  "categoria": "libros",
+  "recurrente": false,
+  "comercio": {
+    "id": "mch_libreria_demo",
+    "nombre": "Libreria Demo"
+  },
+  "contexto": {
+    "resumen_para_padre": "Santi pide un libro de lectura para el colegio.",
+    "solicitud_nino": "Quiero comprar este libro"
+  },
+  "creada_en": "2026-11-27T18:30:00.120Z"
+}

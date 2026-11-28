@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.1.0",
+  "tipo_mensaje": "solicitud_ejecucion",
+  "operacion": "transferir",
+  "fase": "cotizar",
+  "clave_idempotencia": "bk-exec-prop_p2p_abuela_01",
+  "referencia_externa": "prop_p2p_abuela_01",
+  "propuesta_id": "prop_p2p_abuela_01",
+  "billetera_id": "kid_santi",
+  "monto": {
+    "unidades_menores": 500000,
+    "exponente": 2,
+    "moneda": "ARS"
+  },
+  "contraparte": {
+    "contacto_id": "contacto_abuela",
+    "nombre": "Abuela"
+  },
+  "intento": 1,
+  "plazo_ms": 10000,
+  "solicitada_en": "2026-11-28T15:00:00.000Z"
+}

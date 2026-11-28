@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.1.0",
+  "tipo_mensaje": "solicitud_tarjeta",
+  "operacion": "gestionar_tarjeta",
+  "clave_idempotencia": "bk-card-kid_santi-evt_riesgo_05",
+  "billetera_id": "kid_santi",
+  "accion": "congelar",
+  "motivo": "riesgo_alto",
+  "solicitada_en": "2026-11-27T20:03:10.900Z"
+}

@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/saldo.schema.json",
+  "title": "Saldo de una billetera hija v1",
+  "description": "Instantánea del libro mayor interno de la billetera. Todos los importes enteros son unidades menores en la moneda y el exponente del propio documento. Invariante: disponible = total - reservado - ahorrado_en_metas, y nunca es negativo (spec 5.4, sin crédito). version crece en 1 con cada cambio y sirve de control de concurrencia optimista.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "billetera_id",
+    "familia_id",
+    "estado_billetera",
+    "moneda",
+    "exponente",
+    "total",
+    "reservado",
+    "ahorrado_en_metas",
+    "disponible",
+    "reservas_activas",
+    "periodos",
+    "version",
+    "as_of",
+    "fuente",
+    "conciliado_con_proveedor_en"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.1.0" },
+    "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "familia_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "estado_billetera": { "enum": ["activa", "congelada"] },
+    "moneda": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "exponente": { "type": "integer", "minimum": 0, "maximum": 4 },
+    "total": { "type": "integer", "minimum": 0, "description": "Dinero de la billetera, incluido lo reservado y lo ahorrado en metas." },
+    "reservado": { "type": "integer", "minimum": 0, "description": "Suma de reservas_activas. Aún no debitado." },
+    "ahorrado_en_metas": { "type": "integer", "minimum": 0, "description": "Separado por metas. No se gasta en compras." },
+    "disponible": { "type": "integer", "minimum": 0, "description": "Lo que una nueva propuesta puede usar." },
+    "reservas_activas": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["propuesta_id", "unidades_menores", "creada_en", "estado_ejecucion"],
+        "properties": {
+          "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
+          "unidades_menores": { "type": "integer", "minimum": 1 },
+          "creada_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+          "estado_ejecucion": { "enum": ["reservada", "ejecutando", "incierta", "requiere_revision"] }
+        }
+      }
+    },
+    "periodos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tipo", "zona_horaria", "desde", "hasta", "gastado", "reservado", "limite"],
+        "properties": {
+          "tipo": { "enum": ["dia", "semana", "mes"] },
+          "zona_horaria": { "type": "string", "pattern": "^[A-Za-z_]+(/[A-Za-z_+-]+)+$", "description": "Nombre IANA de la zona de la familia que define el período." },
+          "desde": { "$ref": "comun.schema.json#/$defs/timestamp_utc", "description": "Inicio inclusivo, expresado en UTC." },
+          "hasta": { "$ref": "comun.schema.json#/$defs/timestamp_utc", "description": "Fin exclusivo, expresado en UTC." },
+          "gastado": { "type": "integer", "minimum": 0, "description": "Débitos confirmados dentro del período." },
+          "reservado": { "type": "integer", "minimum": 0, "description": "Reservas activas e inciertas que cuentan contra el límite." },
+          "limite": { "type": ["integer", "null"], "minimum": 0, "description": "null si el titular no configuró límite para ese período." }
+        }
+      }
+    },
+    "version": { "type": "integer", "minimum": 0 },
+    "as_of": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+    "fuente": { "enum": ["ledger", "proveedor"] },
+    "conciliado_con_proveedor_en": {
+      "oneOf": [{ "$ref": "comun.schema.json#/$defs/timestamp_utc" }, { "type": "null" }]
+    }
+  }
+}

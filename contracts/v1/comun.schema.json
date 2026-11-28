@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/comun.schema.json",
+  "title": "Definiciones comunes v1",
+  "description": "Tipos compartidos por los contratos internos de Belo Kids. Todo importe es un entero en unidades menores con su exponente y su moneda. Toda marca de tiempo es UTC en RFC 3339 con sufijo Z.",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_]{3,64}$",
+      "description": "Identificador opaco. El prefijo por tipo (fam_, kid_, prop_, dec_, apr_, aud_, usr_) es una convención de legibilidad, no una garantía."
+    },
+    "monto": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unidades_menores", "exponente", "moneda"],
+      "properties": {
+        "unidades_menores": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Importe en unidades menores de la moneda. Con exponente 2, 4500000 equivale a 45.000,00."
+        },
+        "exponente": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4,
+          "description": "Cantidad de decimales de la moneda. Declarado en cada importe para no depender de una tabla externa."
+        },
+        "moneda": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$",
+          "description": "Código ISO 4217."
+        }
+      }
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$",
+      "description": "Instante UTC, RFC 3339, con milisegundos y sufijo Z."
+    },
+    "hash_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tipo", "id"],
+      "properties": {
+        "tipo": {
+          "enum": ["hijo", "padre", "cotutor", "pombo", "motor", "detector", "sistema", "proveedor"]
+        },
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" }
+      }
+    },
+    "resultado_decision": {
+      "enum": ["PERMITIR", "PEDIR_APROBACION", "BLOQUEAR"],
+      "description": "Orden de severidad: BLOQUEAR mayor que PEDIR_APROBACION mayor que PERMITIR."
+    },
+    "estado_propuesta": {
+      "enum": [
+        "recibida",
+        "en_evaluacion",
+        "bloqueada",
+        "pendiente_aprobacion",
+        "aprobada",
+        "rechazada",
+        "expirada",
+        "cancelada",
+        "reservada",
+        "ejecutando",
+        "ejecutada",
+        "fallida",
+        "incierta",
+        "pendiente_proveedor",
+        "requiere_revision"
+      ],
+      "description": "Terminales: bloqueada, rechazada, expirada, cancelada, ejecutada, fallida. requiere_revision es terminal para la automatización. pendiente_proveedor no es terminal: el proveedor aceptó la confirmación y falta su liquidación o la aprobación del titular en la app de Belo."
+    },
+    "categoria": {
+      "enum": [
+        "juegos",
+        "comida",
+        "transporte",
+        "libros",
+        "educacion",
+        "apuestas",
+        "cripto",
+        "adultos",
+        "prestamos",
+        "divisas",
+        "otros"
+      ]
+    },
+    "codigo_motivo": {
+      "enum": [
+        "categoria_prohibida",
+        "divisas_cripto_menor_16",
+        "saldo_insuficiente",
+        "billetera_congelada",
+        "limite_periodo_excedido",
+        "horario_bloqueado",
+        "comercio_bloqueado",
+        "p2p_contacto_no_aprobado",
+        "riesgo_alto",
+        "limite_transaccion_excedido",
+        "umbral_aprobacion_superado",
+        "categoria_no_permitida",
+        "suscripcion_nueva",
+        "aprobacion_obligatoria_por_edad",
+        "riesgo_medio",
+        "tipo_no_soportado",
+        "error_interno",
+        "cumple_reglas"
+      ]
+    },
+    "clase_motivo": {
+      "enum": ["bloqueo_duro", "bloqueo_regla", "requiere_aprobacion", "riesgo", "informativo"],
+      "description": "bloqueo_duro: regla no desactivable (spec 5.4). bloqueo_regla: configurable por el titular. requiere_aprobacion: la aprobación del titular la satisface. riesgo: señales del detector."
+    }
+  }
+}

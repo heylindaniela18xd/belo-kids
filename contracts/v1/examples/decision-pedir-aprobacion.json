@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.1.0",
+  "decision_id": "dec_pase_santi_01",
+  "propuesta_id": "prop_pase_santi_01",
+  "hash_propuesta": "ab1065a40d0d75800ffa167ccf606d23348b56bded869413d05ffb726139b92d",
+  "momento": "evaluacion_inicial",
+  "resultado_motor": "PEDIR_APROBACION",
+  "resultado_riesgo": "PERMITIR",
+  "resultado_final": "PEDIR_APROBACION",
+  "motivos": [
+    {
+      "codigo": "umbral_aprobacion_superado",
+      "clase": "requiere_aprobacion",
+      "regla_id": "regla_umbral_30000",
+      "detalle": "Monto 4500000 supera el umbral 3000000 (unidades menores ARS)."
+    }
+  ],
+  "riesgo": {
+    "score": 12,
+    "nivel": "bajo",
+    "senales": []
+  },
+  "acciones": [],
+  "version_reglas": 3,
+  "saldo_version": 7,
+  "ttl_aprobacion_segundos": 1800,
+  "aprobacion_id": null,
+  "evaluado_en": "2026-11-27T19:10:00.280Z"
+}

@@ -1,0 +1,23 @@
+{
+  "decision_sugerida": "PEDIR_APROBACION",
+  "propuesta": {
+    "monto": 5000,
+    "comercio": null,
+    "categoria": "otros",
+    "concepto": "Mandarle plata a la abuela",
+    "tipo": "transferencia_p2p",
+    "recurrente": false,
+    "contraparte": {
+      "contacto_id": "contacto_abuela",
+      "nombre": "Abuela"
+    }
+  },
+  "mensaje_nino": "Anoté que quieres enviarle 5.000 a la abuela.",
+  "mensaje_padre": null,
+  "alerta_riesgo": {
+    "es_sospechoso": false,
+    "score": 0.1,
+    "motivo": "Pedido habitual para su edad."
+  },
+  "datos_faltantes": []
+}

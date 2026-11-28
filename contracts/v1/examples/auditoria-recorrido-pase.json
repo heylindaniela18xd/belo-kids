@@ -1,0 +1,408 @@
+[
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000041",
+    "secuencia": 41,
+    "ts": "2026-11-27T19:10:00.110Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "pombo",
+      "id": "pombo_agente"
+    },
+    "accion": "propuesta_recibida",
+    "de_estado": null,
+    "a_estado": "recibida",
+    "motivos": [],
+    "payload": {
+      "hash_propuesta": "ab1065a40d0d75800ffa167ccf606d23348b56bded869413d05ffb726139b92d",
+      "origen": "nino"
+    },
+    "explicacion": null,
+    "hash_previo": "0805732a0b15c4abaaf0b972ccefc60bd0659e25cd7244af55185843a878f05b",
+    "hash": "3cd92386bced4b1e06f41662314c753632906fd366f731a5fcd3cdfdf7db215f"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000042",
+    "secuencia": 42,
+    "ts": "2026-11-27T19:10:00.290Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "motor",
+      "id": "motor_reglas"
+    },
+    "accion": "evaluacion_motor",
+    "de_estado": "recibida",
+    "a_estado": "en_evaluacion",
+    "motivos": [
+      "umbral_aprobacion_superado"
+    ],
+    "payload": {
+      "version_reglas": 3,
+      "saldo_version": 7,
+      "resultado": "PEDIR_APROBACION"
+    },
+    "explicacion": null,
+    "hash_previo": "3cd92386bced4b1e06f41662314c753632906fd366f731a5fcd3cdfdf7db215f",
+    "hash": "0c664418150b7a6dadeb1a6efdc693a60f33461b392961129424ff56551299d1"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000043",
+    "secuencia": 43,
+    "ts": "2026-11-27T19:10:00.300Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "detector",
+      "id": "detector_riesgo"
+    },
+    "accion": "evaluacion_riesgo",
+    "de_estado": "en_evaluacion",
+    "a_estado": "en_evaluacion",
+    "motivos": [],
+    "payload": {
+      "score": 12,
+      "nivel": "bajo",
+      "resultado": "PERMITIR"
+    },
+    "explicacion": null,
+    "hash_previo": "0c664418150b7a6dadeb1a6efdc693a60f33461b392961129424ff56551299d1",
+    "hash": "9f036c93f3972ce8909182c49f3c5e3663b85e8fc134eeba8683e9dfe8d00caa"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000044",
+    "secuencia": 44,
+    "ts": "2026-11-27T19:10:00.350Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "motor",
+      "id": "motor_reglas"
+    },
+    "accion": "decision_emitida",
+    "de_estado": "en_evaluacion",
+    "a_estado": "pendiente_aprobacion",
+    "motivos": [
+      "umbral_aprobacion_superado"
+    ],
+    "payload": {
+      "decision_id": "dec_pase_santi_01",
+      "resultado_final": "PEDIR_APROBACION"
+    },
+    "explicacion": null,
+    "hash_previo": "9f036c93f3972ce8909182c49f3c5e3663b85e8fc134eeba8683e9dfe8d00caa",
+    "hash": "4c640e81d6ad6e72373133071c53de54a81b9bf7c43624473053c253175af7f9"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000045",
+    "secuencia": 45,
+    "ts": "2026-11-27T19:10:00.400Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "sistema",
+      "id": "servicio_aprobaciones"
+    },
+    "accion": "aprobacion_solicitada",
+    "de_estado": "pendiente_aprobacion",
+    "a_estado": "pendiente_aprobacion",
+    "motivos": [],
+    "payload": {
+      "aprobacion_id": "apr_pase_santi_01",
+      "expira_en": "2026-11-27T19:40:00.400Z"
+    },
+    "explicacion": null,
+    "hash_previo": "4c640e81d6ad6e72373133071c53de54a81b9bf7c43624473053c253175af7f9",
+    "hash": "2bd0415d2353abcf753b738e7538bf3e6aa20e0f463206176106628f9c63c88d"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000046",
+    "secuencia": 46,
+    "ts": "2026-11-27T19:10:01.900Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "pombo",
+      "id": "pombo_agente"
+    },
+    "accion": "explicacion_generada",
+    "de_estado": "pendiente_aprobacion",
+    "a_estado": "pendiente_aprobacion",
+    "motivos": [],
+    "payload": {
+      "destinatario": "padre"
+    },
+    "explicacion": {
+      "para_padre": "Santi quiere comprar el pase de temporada de Juego Demo por 45.000. Está por encima de tu límite de 30.000. Le quedarían 3.000 disponibles.",
+      "para_nino": "Le pedí permiso a tu mamá para el pase. Cuando responda te aviso 🐜",
+      "origen_texto": "llm"
+    },
+    "hash_previo": "2bd0415d2353abcf753b738e7538bf3e6aa20e0f463206176106628f9c63c88d",
+    "hash": "f7723dda65ede2ef9b0f578037e6f5c659b97966a4b9174ba93cb97d803c0d19"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000047",
+    "secuencia": 47,
+    "ts": "2026-11-27T19:10:02.050Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "sistema",
+      "id": "servicio_notificaciones"
+    },
+    "accion": "notificacion_encolada",
+    "de_estado": "pendiente_aprobacion",
+    "a_estado": "pendiente_aprobacion",
+    "motivos": [],
+    "payload": {
+      "destinatarios": [
+        "usr_mama_demo"
+      ]
+    },
+    "explicacion": null,
+    "hash_previo": "f7723dda65ede2ef9b0f578037e6f5c659b97966a4b9174ba93cb97d803c0d19",
+    "hash": "893b655b444f4697c584d019d3a4b6180b1b8a969de4e1dd81524bb784b9c0cf"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000048",
+    "secuencia": 48,
+    "ts": "2026-11-27T19:18:42.300Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "padre",
+      "id": "usr_mama_demo"
+    },
+    "accion": "aprobacion_decidida",
+    "de_estado": "pendiente_aprobacion",
+    "a_estado": "aprobada",
+    "motivos": [],
+    "payload": {
+      "aprobacion_id": "apr_pase_santi_01",
+      "resultado": "aprobar",
+      "canal": "notificacion_push"
+    },
+    "explicacion": null,
+    "hash_previo": "893b655b444f4697c584d019d3a4b6180b1b8a969de4e1dd81524bb784b9c0cf",
+    "hash": "9e05dca35b4694c7555442463ac6a5410065ef98aa2279f858e8fd5f156b6f8a"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000049",
+    "secuencia": 49,
+    "ts": "2026-11-27T19:18:42.510Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "motor",
+      "id": "motor_reglas"
+    },
+    "accion": "reevaluacion_emitida",
+    "de_estado": "aprobada",
+    "a_estado": "aprobada",
+    "motivos": [
+      "umbral_aprobacion_superado"
+    ],
+    "payload": {
+      "decision_id": "dec_pase_santi_02",
+      "resultado_final": "PERMITIR",
+      "saldo_version": 7
+    },
+    "explicacion": null,
+    "hash_previo": "9e05dca35b4694c7555442463ac6a5410065ef98aa2279f858e8fd5f156b6f8a",
+    "hash": "dca86afab284e9f6c36c0c4f5786200f51ada2e8e13695c13268b689a63dd890"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000050",
+    "secuencia": 50,
+    "ts": "2026-11-27T19:18:42.700Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "sistema",
+      "id": "orquestador"
+    },
+    "accion": "reserva_creada",
+    "de_estado": "aprobada",
+    "a_estado": "reservada",
+    "motivos": [],
+    "payload": {
+      "unidades_menores": 4500000,
+      "saldo_version_antes": 7,
+      "saldo_version_despues": 8
+    },
+    "explicacion": null,
+    "hash_previo": "dca86afab284e9f6c36c0c4f5786200f51ada2e8e13695c13268b689a63dd890",
+    "hash": "660208dadd34e82ffb1d6af5d1fd0481f69ffca7825157988c2b14bf3bb6a452"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000051",
+    "secuencia": 51,
+    "ts": "2026-11-27T19:18:42.900Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "sistema",
+      "id": "orquestador"
+    },
+    "accion": "ejecucion_solicitada",
+    "de_estado": "reservada",
+    "a_estado": "ejecutando",
+    "motivos": [],
+    "payload": {
+      "clave_idempotencia": "bk-exec-prop_pase_santi_01",
+      "intento": 1,
+      "fase": "cotizar"
+    },
+    "explicacion": null,
+    "hash_previo": "660208dadd34e82ffb1d6af5d1fd0481f69ffca7825157988c2b14bf3bb6a452",
+    "hash": "3f72d0c9117a8ac3f7e32d51171f9aa4a65c72e0e2c01950c8ea0df2db4ab48c"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000052",
+    "secuencia": 52,
+    "ts": "2026-11-27T19:18:43.000Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "proveedor",
+      "id": "belo_simulador"
+    },
+    "accion": "cotizacion_recibida",
+    "de_estado": "ejecutando",
+    "a_estado": "ejecutando",
+    "motivos": [],
+    "payload": {
+      "referencia_proveedor": "sim_tx_000123",
+      "expira_en": "2026-11-27T19:23:43.000Z"
+    },
+    "explicacion": null,
+    "hash_previo": "3f72d0c9117a8ac3f7e32d51171f9aa4a65c72e0e2c01950c8ea0df2db4ab48c",
+    "hash": "c9ec9be1e2566deac42efd6070ab0397176ccb7d42da6703a66640342239d32d",
+    "comision": {
+      "unidades_menores": 0,
+      "exponente": 2,
+      "moneda": "ARS"
+    }
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000053",
+    "secuencia": 53,
+    "ts": "2026-11-27T19:18:43.050Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "sistema",
+      "id": "orquestador"
+    },
+    "accion": "ejecucion_solicitada",
+    "de_estado": "ejecutando",
+    "a_estado": "ejecutando",
+    "motivos": [],
+    "payload": {
+      "clave_idempotencia": "bk-exec-prop_pase_santi_01",
+      "intento": 1,
+      "fase": "confirmar",
+      "referencia_proveedor": "sim_tx_000123"
+    },
+    "explicacion": null,
+    "hash_previo": "c9ec9be1e2566deac42efd6070ab0397176ccb7d42da6703a66640342239d32d",
+    "hash": "2be2dc055e8e72968050cc5b9daa7adb30ddf63456b9832c519f1afc52c605b8"
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000054",
+    "secuencia": 54,
+    "ts": "2026-11-27T19:18:43.400Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "proveedor",
+      "id": "belo_simulador"
+    },
+    "accion": "ejecucion_confirmada",
+    "de_estado": "ejecutando",
+    "a_estado": "ejecutada",
+    "motivos": [],
+    "payload": {
+      "referencia_proveedor": "sim_tx_000123",
+      "saldo_version_despues": 9
+    },
+    "explicacion": null,
+    "hash_previo": "2be2dc055e8e72968050cc5b9daa7adb30ddf63456b9832c519f1afc52c605b8",
+    "hash": "6cd9d3b595482a420a8eda176911f5434d2ed2c674c88291cdb7fbdff1fc1c7b",
+    "comision": {
+      "unidades_menores": 0,
+      "exponente": 2,
+      "moneda": "ARS"
+    }
+  },
+  {
+    "schema_version": "1.1.0",
+    "evento_id": "aud_000055",
+    "secuencia": 55,
+    "ts": "2026-11-27T19:18:44.800Z",
+    "familia_id": "fam_demo_01",
+    "billetera_id": "kid_santi",
+    "propuesta_id": "prop_pase_santi_01",
+    "correlacion_id": "corr_pase_santi_01",
+    "actor": {
+      "tipo": "pombo",
+      "id": "pombo_agente"
+    },
+    "accion": "explicacion_generada",
+    "de_estado": "ejecutada",
+    "a_estado": "ejecutada",
+    "motivos": [],
+    "payload": {
+      "destinatario": "padre_y_nino"
+    },
+    "explicacion": {
+      "para_padre": "Se ejecutó el pase de temporada de Juego Demo por 45.000 con tu aprobación. Santi gastó 57.000 de 100.000 esta semana.",
+      "para_nino": "¡Listo! Tu mamá aprobó el pase de temporada por 45.000. Te quedan 3.000 disponibles 🐜",
+      "origen_texto": "llm"
+    },
+    "hash_previo": "6cd9d3b595482a420a8eda176911f5434d2ed2c674c88291cdb7fbdff1fc1c7b",
+    "hash": "4f836105fac0d0e6248019e5bbe3ef1869ffb7b53c2f6d65ffe1b7b8f562e093"
+  }
+]

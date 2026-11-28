@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.1.0",
+  "tipo_mensaje": "cotizacion",
+  "clave_idempotencia": "bk-exec-prop_pase_santi_01",
+  "propuesta_id": "prop_pase_santi_01",
+  "referencia_proveedor": "sim_tx_000123",
+  "monto": {
+    "unidades_menores": 4500000,
+    "exponente": 2,
+    "moneda": "ARS"
+  },
+  "comision": {
+    "unidades_menores": 0,
+    "exponente": 2,
+    "moneda": "ARS"
+  },
+  "debits": [
+    {
+      "unidades_menores": 4500000,
+      "exponente": 2,
+      "moneda": "ARS"
+    }
+  ],
+  "expira_en": "2026-11-27T19:23:42.700Z",
+  "recibido_en": "2026-11-27T19:18:42.700Z"
+}

@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.1.0",
+  "decision_id": "dec_cobro_juego_05",
+  "propuesta_id": "prop_cobro_juego_05",
+  "hash_propuesta": "aa4823b0609c1e2d838b44d242a993451ab1474693cceb9dfcc5027d0b6cdff9",
+  "momento": "evaluacion_inicial",
+  "resultado_motor": "PERMITIR",
+  "resultado_riesgo": "BLOQUEAR",
+  "resultado_final": "BLOQUEAR",
+  "motivos": [
+    {
+      "codigo": "cumple_reglas",
+      "clase": "informativo",
+      "detalle": "El motor de reglas no encontro incumplimientos."
+    },
+    {
+      "codigo": "riesgo_alto",
+      "clase": "riesgo",
+      "detalle": "Score 85 con tres senales."
+    }
+  ],
+  "riesgo": {
+    "score": 85,
+    "nivel": "alto",
+    "senales": [
+      {
+        "codigo": "micropagos_repetidos",
+        "peso": 45
+      },
+      {
+        "codigo": "comercio_nuevo",
+        "peso": 30
+      },
+      {
+        "codigo": "cargo_recurrente_no_aprobado",
+        "peso": 10
+      }
+    ]
+  },
+  "acciones": [
+    "congelar_billetera",
+    "alertar_ambos",
+    "revision_padres"
+  ],
+  "version_reglas": 3,
+  "saldo_version": 12,
+  "ttl_aprobacion_segundos": null,
+  "aprobacion_id": null,
+  "evaluado_en": "2026-11-27T20:03:10.700Z"
+}
