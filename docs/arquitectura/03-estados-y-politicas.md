@@ -61,7 +61,7 @@ stateDiagram-v2
 | `expirada` | Sí | Se libera si existía | Pombo al niño y aviso al padre | Nadie decidió a tiempo, o la aprobación no se ejecutó en la ventana. Es el rechazo por defecto del spec |
 | `cancelada` | Sí | No había | Aviso a ambos | La billetera se congeló o la propuesta se retiró mientras esperaba |
 | `ejecutada` | Sí | Pasó a débito | Pombo a ambos | El proveedor confirmó (directo o por conciliación), o el simulador registró un cobro con tarjeta que ya había debitado (`cobro_registrado`, aunque la decisión sea `BLOQUEAR`; sin respaldo real en Belo) |
-| `fallida` | Sí | Se libera | Pombo a ambos | El proveedor rechazó definitivamente (incluye aprobación rechazada o vencida en la app de Belo), o la cotización trajo otro monto y no se confirmó |
+| `fallida` | Sí | Se libera | Pombo a ambos | El proveedor rechazó definitivamente (incluye aprobación rechazada o vencida en Belo), o la cotización trajo otro monto y no se confirmó |
 | `requiere_revision` | Terminal para la automatización | **Se conserva** | Aviso al titular: se está verificando | Sin transición automática. Solo sale con `resolucion_manual` auditada |
 
 Un estado terminal no admite ninguna transición automática. Una operación nueva siempre es una propuesta nueva con otra clave.
