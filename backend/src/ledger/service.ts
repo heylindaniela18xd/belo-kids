@@ -1,0 +1,1141 @@
+import type { DatabaseSync } from "node:sqlite";
+import { AuditChainService } from "../audit/service.ts";
+import type { ContractRegistry } from "../contracts/registry.ts";
+import type {
+  PeriodoSaldo,
+  PlantillaEdad,
+  Politica,
+  ReservaActiva,
+  Saldo,
+} from "../contracts/types.ts";
+import { withImmediateTransaction } from "../db/sqlite.ts";
+import {
+  DomainError,
+  assertCanDownloadAnnualTaxReport,
+  assertCanDownloadMonthlyStatement,
+  assertCanFreezeWallet,
+  assertCanReadWalletAndMovements,
+  assertCanUnfreezeWallet,
+  assertIsTitular,
+  assertSameFamilyOrNotFound,
+  type ActorSession,
+} from "../families/authorization.ts";
+import { buildTemplatePolicy } from "../families/policy-templates.ts";
+import type { FamiliesService } from "../families/service.ts";
+
+export interface CreateWalletInput {
+  billetera_id: string;
+  hijo_usuario_id: string;
+  plantilla_edad?: PlantillaEdad;
+  saldo_inicial_unidades_menores?: number;
+  meta_inicial?: {
+    meta_id: string;
+    nombre: string;
+    objetivo_unidades_menores: number;
+    acumulado_inicial_unidades_menores?: number;
+    porcentaje_mesada?: number;
+  };
+  evento_auditoria_id: string;
+  correlacion_id: string;
+  creada_en: string;
+}
+
+export interface WalletMovementItem {
+  movimiento_id: string;
+  billetera_id: string;
+  tipo: "mesada" | "ahorro_meta" | "compra" | "transferencia_p2p";
+  etiqueta: string;
+  unidades_menores: number;
+  moneda: string;
+  exponente: number;
+  ts: string;
+}
+
+export interface MonthlyStatementView {
+  billetera_id: string;
+  familia_id: string;
+  periodo_mes: string;
+  moneda: string;
+  exponente: number;
+  disponible_cierre: number;
+  ahorrado_en_metas_cierre: number;
+  movimientos: WalletMovementItem[];
+}
+
+export interface AnnualTaxReportView {
+  billetera_id: string;
+  familia_id: string;
+  anio_fiscal: number;
+  titular_responsable_id: string;
+  moneda: string;
+  exponente: number;
+  total_mesadas_unidades_menores: number;
+  total_compras_unidades_menores: number;
+  total_ahorrado_metas_unidades_menores: number;
+  saldo_cierre_unidades_menores: number;
+  cantidad_movimientos: number;
+}
+
+export interface PomboWalletReadSnapshot {
+  billetera_id: string;
+  familia_id: string;
+  apodo_nino: string;
+  plantilla_edad: PlantillaEdad;
+  zona_horaria: string;
+  moneda: string;
+  exponente: number;
+  saldo_resumen: {
+    total: number;
+    disponible: number;
+    reservado: number;
+    ahorrado_en_metas: number;
+    estado_billetera: "activa" | "congelada";
+    version: number;
+  };
+  periodos: PeriodoSaldo[];
+  metas_activas: Array<{
+    meta_id: string;
+    nombre: string;
+    objetivo: number;
+    acumulado: number;
+    porcentaje_mesada: number;
+  }>;
+  politica_version: number;
+  reglas_vigentes: Politica["reglas"];
+  agenda_contactos_p2p: string[];
+  ultimos_movimientos: WalletMovementItem[];
+}
+
+function buildDefaultPeriods(zonaHoraria: string, limiteSemanal: number | null): PeriodoSaldo[] {
+  return [
+    {
+      tipo: "dia",
+      zona_horaria: zonaHoraria,
+      desde: "2026-11-27T03:00:00.000Z",
+      hasta: "2026-11-28T03:00:00.000Z",
+      gastado: 0,
+      reservado: 0,
+      limite: null,
+    },
+    {
+      tipo: "semana",
+      zona_horaria: zonaHoraria,
+      desde: "2026-11-23T03:00:00.000Z",
+      hasta: "2026-11-30T03:00:00.000Z",
+      gastado: 0,
+      reservado: 0,
+      limite: limiteSemanal,
+    },
+    {
+      tipo: "mes",
+      zona_horaria: zonaHoraria,
+      desde: "2026-11-01T03:00:00.000Z",
+      hasta: "2026-12-01T03:00:00.000Z",
+      gastado: 0,
+      reservado: 0,
+      limite: null,
+    },
+  ];
+}
+
+function assertBalanceInvariants(saldo: Saldo): void {
+  const sumaReservas = saldo.reservas_activas.reduce((acc, item) => acc + item.unidades_menores, 0);
+  if (
+    saldo.total < 0 ||
+    saldo.reservado < 0 ||
+    saldo.ahorrado_en_metas < 0 ||
+    saldo.disponible < 0 ||
+    saldo.reservado !== sumaReservas ||
+    saldo.disponible !== saldo.total - saldo.reservado - saldo.ahorrado_en_metas
+  ) {
+    throw new DomainError({
+      codigo: "saldo_insuficiente",
+      httpStatus: 409,
+      mensaje:
+        "Invariante contable violado: disponible debe ser igual a total - reservado - ahorrado_en_metas y nunca negativo.",
+    });
+  }
+}
+
+export class LedgerService {
+  private readonly db: DatabaseSync;
+  private readonly contracts: ContractRegistry;
+  private readonly families: FamiliesService;
+  private readonly audit: AuditChainService;
+
+  constructor(options: {
+    db: DatabaseSync;
+    contracts: ContractRegistry;
+    families: FamiliesService;
+  }) {
+    this.db = options.db;
+    this.contracts = options.contracts;
+    this.families = options.families;
+    this.audit = new AuditChainService(this.db, this.contracts);
+  }
+
+  public crearBilleteraParaHijo(
+    actor: ActorSession,
+    input: CreateWalletInput
+  ): { saldo: Saldo; politica: Politica } {
+    assertIsTitular(actor, "crear una billetera para un perfil Kids");
+
+    return withImmediateTransaction(this.db, () => {
+      const childRow = this.db
+        .prepare(
+          `SELECT usuario_id, familia_id, rol, plantilla_edad
+           FROM usuarios
+           WHERE usuario_id = ?`
+        )
+        .get(input.hijo_usuario_id) as
+        | {
+            usuario_id: string;
+            familia_id: string;
+            rol: string;
+            plantilla_edad: PlantillaEdad | null;
+          }
+        | undefined;
+
+      if (!childRow || childRow.rol !== "hijo") {
+        throw new DomainError({
+          codigo: "billetera_no_encontrada",
+          httpStatus: 404,
+          mensaje: "El perfil Kids indicado no existe.",
+        });
+      }
+
+      assertSameFamilyOrNotFound(actor, childRow.familia_id, input.billetera_id);
+
+      // Guarda obligatoria BK-20 / BK-24 / BK-9: rechazar creación de billetera sin TyC activo de la versión vigente
+      this.families.assertActiveTycForChild(actor.familia_id, input.hijo_usuario_id);
+
+      const familyRow = this.db
+        .prepare(
+          `SELECT zona_horaria, moneda, exponente
+           FROM familias
+           WHERE familia_id = ?`
+        )
+        .get(actor.familia_id) as { zona_horaria: string; moneda: string; exponente: number };
+
+      const plantillaEdad = input.plantilla_edad ?? childRow.plantilla_edad ?? "10_13";
+      const politica = buildTemplatePolicy({
+        billetera_id: input.billetera_id,
+        familia_id: actor.familia_id,
+        plantilla_edad: plantillaEdad,
+        zona_horaria: familyRow.zona_horaria,
+        moneda: familyRow.moneda,
+        exponente: familyRow.exponente,
+        version: 1,
+        vigente_desde: input.creada_en,
+        editada_por: { tipo: "padre", id: actor.usuario_id },
+        meta_ahorro_default_id: input.meta_inicial?.meta_id,
+      });
+      this.contracts.assertValid("politica", politica);
+
+      const reglaSemanal = politica.reglas.find((r) => r.tipo === "limite_semanal");
+      const limiteSemanal =
+        reglaSemanal && reglaSemanal.tipo === "limite_semanal"
+          ? reglaSemanal.max.unidades_menores
+          : null;
+
+      const totalInicial = input.saldo_inicial_unidades_menores ?? 0;
+      const ahorradoInicial = input.meta_inicial?.acumulado_inicial_unidades_menores ?? 0;
+      const disponibleInicial = totalInicial - ahorradoInicial;
+
+      const saldo: Saldo = {
+        schema_version: "1.1.0",
+        billetera_id: input.billetera_id,
+        familia_id: actor.familia_id,
+        estado_billetera: "activa",
+        moneda: familyRow.moneda,
+        exponente: familyRow.exponente,
+        total: totalInicial,
+        reservado: 0,
+        ahorrado_en_metas: ahorradoInicial,
+        disponible: disponibleInicial,
+        reservas_activas: [],
+        periodos: buildDefaultPeriods(familyRow.zona_horaria, limiteSemanal),
+        version: 1,
+        as_of: input.creada_en,
+        fuente: "ledger",
+        conciliado_con_proveedor_en: input.creada_en,
+      };
+
+      assertBalanceInvariants(saldo);
+      this.contracts.assertValid("saldo", saldo);
+
+      this.db
+        .prepare(
+          `INSERT INTO billeteras (
+            billetera_id, familia_id, hijo_usuario_id, estado_billetera, moneda, exponente,
+            total, reservado, ahorrado_en_metas, disponible, reservas_activas_json, periodos_json,
+            version, as_of, fuente, conciliado_con_proveedor_en
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          saldo.billetera_id,
+          saldo.familia_id,
+          input.hijo_usuario_id,
+          saldo.estado_billetera,
+          saldo.moneda,
+          saldo.exponente,
+          saldo.total,
+          saldo.reservado,
+          saldo.ahorrado_en_metas,
+          saldo.disponible,
+          JSON.stringify(saldo.reservas_activas),
+          JSON.stringify(saldo.periodos),
+          saldo.version,
+          saldo.as_of,
+          saldo.fuente,
+          saldo.conciliado_con_proveedor_en
+        );
+
+      if (input.meta_inicial) {
+        this.db
+          .prepare(
+            `INSERT INTO metas_ahorro (
+              meta_id, billetera_id, familia_id, nombre, objetivo, acumulado, porcentaje_mesada, activa, creada_en
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`
+          )
+          .run(
+            input.meta_inicial.meta_id,
+            saldo.billetera_id,
+            saldo.familia_id,
+            input.meta_inicial.nombre,
+            input.meta_inicial.objetivo_unidades_menores,
+            ahorradoInicial,
+            input.meta_inicial.porcentaje_mesada ?? 20,
+            input.creada_en
+          );
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO politicas (
+            billetera_id, familia_id, version, plantilla_edad, zona_horaria, moneda, exponente,
+            vigente_desde, editada_por_tipo, editada_por_id, payload_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          politica.billetera_id,
+          politica.familia_id,
+          politica.version,
+          politica.plantilla_edad,
+          politica.zona_horaria,
+          politica.moneda,
+          politica.exponente,
+          politica.vigente_desde,
+          politica.editada_por.tipo,
+          politica.editada_por.id,
+          JSON.stringify(politica)
+        );
+
+      this.audit.appendInTx({
+        evento_id: input.evento_auditoria_id,
+        ts: input.creada_en,
+        familia_id: saldo.familia_id,
+        billetera_id: saldo.billetera_id,
+        propuesta_id: null,
+        correlacion_id: input.correlacion_id,
+        actor: { tipo: "padre", id: actor.usuario_id },
+        accion: "regla_modificada",
+        de_estado: null,
+        a_estado: null,
+        motivos: ["cumple_reglas"],
+        payload: {
+          alta_billetera: true,
+          plantilla_edad: politica.plantilla_edad,
+          version_reglas: politica.version,
+          saldo_version: saldo.version,
+        },
+        explicacion: null,
+      });
+
+      return { saldo, politica };
+    });
+  }
+
+  private getWalletRowOrNotFound(billeteraId: string): {
+    billetera_id: string;
+    familia_id: string;
+    hijo_usuario_id: string;
+    estado_billetera: "activa" | "congelada";
+    moneda: string;
+    exponente: number;
+    total: number;
+    reservado: number;
+    ahorrado_en_metas: number;
+    disponible: number;
+    reservas_activas_json: string;
+    periodos_json: string;
+    version: number;
+    as_of: string;
+    fuente: "ledger" | "proveedor";
+    conciliado_con_proveedor_en: string | null;
+  } {
+    const row = this.db
+      .prepare("SELECT * FROM billeteras WHERE billetera_id = ?")
+      .get(billeteraId) as
+      | {
+          billetera_id: string;
+          familia_id: string;
+          hijo_usuario_id: string;
+          estado_billetera: "activa" | "congelada";
+          moneda: string;
+          exponente: number;
+          total: number;
+          reservado: number;
+          ahorrado_en_metas: number;
+          disponible: number;
+          reservas_activas_json: string;
+          periodos_json: string;
+          version: number;
+          as_of: string;
+          fuente: "ledger" | "proveedor";
+          conciliado_con_proveedor_en: string | null;
+        }
+      | undefined;
+
+    if (!row) {
+      throw new DomainError({
+        codigo: "billetera_no_encontrada",
+        httpStatus: 404,
+        mensaje: "La billetera solicitada no existe.",
+      });
+    }
+    return row;
+  }
+
+  private hydrateSaldo(row: ReturnType<LedgerService["getWalletRowOrNotFound"]>): Saldo {
+    const saldo: Saldo = {
+      schema_version: "1.1.0",
+      billetera_id: row.billetera_id,
+      familia_id: row.familia_id,
+      estado_billetera: row.estado_billetera,
+      moneda: row.moneda,
+      exponente: row.exponente,
+      total: row.total,
+      reservado: row.reservado,
+      ahorrado_en_metas: row.ahorrado_en_metas,
+      disponible: row.disponible,
+      reservas_activas: JSON.parse(row.reservas_activas_json) as ReservaActiva[],
+      periodos: JSON.parse(row.periodos_json) as PeriodoSaldo[],
+      version: row.version,
+      as_of: row.as_of,
+      fuente: row.fuente,
+      conciliado_con_proveedor_en: row.conciliado_con_proveedor_en,
+    };
+    assertBalanceInvariants(saldo);
+    this.contracts.assertValid("saldo", saldo);
+    return saldo;
+  }
+
+  public obtenerSaldo(actor: ActorSession, billeteraId: string): Saldo {
+    const row = this.getWalletRowOrNotFound(billeteraId);
+    assertCanReadWalletAndMovements(actor, row.familia_id, row.hijo_usuario_id, billeteraId);
+    return this.hydrateSaldo(row);
+  }
+
+  public listarMovimientos(actor: ActorSession, billeteraId: string): WalletMovementItem[] {
+    const row = this.getWalletRowOrNotFound(billeteraId);
+    assertCanReadWalletAndMovements(actor, row.familia_id, row.hijo_usuario_id, billeteraId);
+
+    const movimientos = this.db
+      .prepare(
+        `SELECT movimiento_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
+         FROM movimientos_historial
+         WHERE billetera_id = ?
+         ORDER BY ts ASC`
+      )
+      .all(billeteraId) as unknown as WalletMovementItem[];
+    return movimientos;
+  }
+
+  public descargarExtractoMensual(
+    actor: ActorSession,
+    billeteraId: string,
+    periodoMes: string
+  ): MonthlyStatementView {
+    const row = this.getWalletRowOrNotFound(billeteraId);
+    assertCanDownloadMonthlyStatement(actor, row.familia_id, billeteraId);
+
+    const movimientos = this.db
+      .prepare(
+        `SELECT movimiento_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
+         FROM movimientos_historial
+         WHERE billetera_id = ? AND substr(ts, 1, 7) = ?
+         ORDER BY ts ASC`
+      )
+      .all(billeteraId, periodoMes) as unknown as WalletMovementItem[];
+
+    return {
+      billetera_id: row.billetera_id,
+      familia_id: row.familia_id,
+      periodo_mes: periodoMes,
+      moneda: row.moneda,
+      exponente: row.exponente,
+      disponible_cierre: row.disponible,
+      ahorrado_en_metas_cierre: row.ahorrado_en_metas,
+      movimientos,
+    };
+  }
+
+  public descargarReporteAnualFiscal(
+    actor: ActorSession,
+    billeteraId: string,
+    anioFiscal: number
+  ): AnnualTaxReportView {
+    const row = this.getWalletRowOrNotFound(billeteraId);
+    assertCanDownloadAnnualTaxReport(actor, row.familia_id, billeteraId);
+
+    const movimientos = this.db
+      .prepare(
+        `SELECT movimiento_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
+         FROM movimientos_historial
+         WHERE billetera_id = ? AND substr(ts, 1, 4) = ?
+         ORDER BY ts ASC`
+      )
+      .all(billeteraId, String(anioFiscal)) as unknown as WalletMovementItem[];
+
+    const totalMesadas = movimientos
+      .filter((m) => m.tipo === "mesada")
+      .reduce((acc, m) => acc + m.unidades_menores, 0);
+    const totalCompras = movimientos
+      .filter((m) => m.tipo === "compra" || m.tipo === "transferencia_p2p")
+      .reduce((acc, m) => acc + m.unidades_menores, 0);
+    const totalAhorrado = movimientos
+      .filter((m) => m.tipo === "ahorro_meta")
+      .reduce((acc, m) => acc + m.unidades_menores, 0);
+
+    return {
+      billetera_id: row.billetera_id,
+      familia_id: row.familia_id,
+      anio_fiscal: anioFiscal,
+      titular_responsable_id: actor.usuario_id,
+      moneda: row.moneda,
+      exponente: row.exponente,
+      total_mesadas_unidades_menores: totalMesadas,
+      total_compras_unidades_menores: totalCompras,
+      total_ahorrado_metas_unidades_menores: totalAhorrado,
+      saldo_cierre_unidades_menores: row.disponible,
+      cantidad_movimientos: movimientos.length,
+    };
+  }
+
+  private persistSaldoWithCasInTx(
+    expectedVersion: number,
+    updated: Saldo
+  ): Saldo {
+    assertBalanceInvariants(updated);
+    this.contracts.assertValid("saldo", updated);
+
+    const res = this.db
+      .prepare(
+        `UPDATE billeteras
+         SET estado_billetera = ?,
+             total = ?,
+             reservado = ?,
+             ahorrado_en_metas = ?,
+             disponible = ?,
+             reservas_activas_json = ?,
+             periodos_json = ?,
+             version = ?,
+             as_of = ?,
+             conciliado_con_proveedor_en = ?
+         WHERE billetera_id = ? AND version = ?`
+      )
+      .run(
+        updated.estado_billetera,
+        updated.total,
+        updated.reservado,
+        updated.ahorrado_en_metas,
+        updated.disponible,
+        JSON.stringify(updated.reservas_activas),
+        JSON.stringify(updated.periodos),
+        updated.version,
+        updated.as_of,
+        updated.conciliado_con_proveedor_en,
+        updated.billetera_id,
+        expectedVersion
+      );
+
+    if (res.changes !== 1) {
+      throw new DomainError({
+        codigo: "saldo_cambiado",
+        httpStatus: 409,
+        mensaje: `Concurrencia optimista: saldo.version cambió respecto del valor esperado (${expectedVersion}).`,
+        reintentable: true,
+      });
+    }
+
+    return updated;
+  }
+
+  public reservarFondos(params: {
+    billetera_id: string;
+    propuesta_id: string;
+    unidades_menores: number;
+    saldo_version_esperada: number;
+    evento_auditoria_id: string;
+    correlacion_id: string;
+    now_iso: string;
+  }): Saldo {
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      const current = this.hydrateSaldo(row);
+
+      if (current.version !== params.saldo_version_esperada) {
+        throw new DomainError({
+          codigo: "saldo_cambiado",
+          httpStatus: 409,
+          mensaje: `saldo.version actual (${current.version}) difiere de saldo_version_esperada (${params.saldo_version_esperada}).`,
+          reintentable: true,
+        });
+      }
+
+      if (current.estado_billetera === "congelada") {
+        throw new DomainError({
+          codigo: "billetera_congelada",
+          httpStatus: 409,
+          mensaje: "No se pueden reservar fondos en una billetera congelada.",
+        });
+      }
+
+      if (params.unidades_menores > current.disponible) {
+        throw new DomainError({
+          codigo: "saldo_insuficiente",
+          httpStatus: 409,
+          mensaje: `Saldo disponible (${current.disponible}) insuficiente para reservar ${params.unidades_menores}.`,
+        });
+      }
+
+      const nuevasReservas: ReservaActiva[] = [
+        ...current.reservas_activas,
+        {
+          propuesta_id: params.propuesta_id,
+          unidades_menores: params.unidades_menores,
+          creada_en: params.now_iso,
+          estado_ejecucion: "reservada",
+        },
+      ];
+
+      const nuevoReservado = current.reservado + params.unidades_menores;
+      const nuevoDisponible = current.total - nuevoReservado - current.ahorrado_en_metas;
+      const nuevosPeriodos = current.periodos.map((p) => ({
+        ...p,
+        reservado: p.reservado + params.unidades_menores,
+      }));
+
+      const updated: Saldo = {
+        ...current,
+        reservado: nuevoReservado,
+        disponible: nuevoDisponible,
+        reservas_activas: nuevasReservas,
+        periodos: nuevosPeriodos,
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+
+      this.persistSaldoWithCasInTx(current.version, updated);
+
+      this.audit.appendInTx({
+        evento_id: params.evento_auditoria_id,
+        ts: params.now_iso,
+        familia_id: current.familia_id,
+        billetera_id: current.billetera_id,
+        propuesta_id: params.propuesta_id,
+        correlacion_id: params.correlacion_id,
+        actor: { tipo: "sistema", id: "orquestador" },
+        accion: "reserva_creada",
+        de_estado: "aprobada",
+        a_estado: "reservada",
+        motivos: [],
+        payload: {
+          unidades_menores: params.unidades_menores,
+          saldo_version_antes: current.version,
+          saldo_version_despues: updated.version,
+        },
+        explicacion: null,
+      });
+
+      return updated;
+    });
+  }
+
+  public confirmarReservaComoDebito(params: {
+    billetera_id: string;
+    propuesta_id: string;
+    movimiento_id: string;
+    tipo_movimiento: "compra" | "transferencia_p2p";
+    etiqueta: string;
+    referencia_proveedor: string;
+    evento_auditoria_id: string;
+    correlacion_id: string;
+    now_iso: string;
+  }): Saldo {
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      const current = this.hydrateSaldo(row);
+
+      const reserva = current.reservas_activas.find((r) => r.propuesta_id === params.propuesta_id);
+      if (!reserva) {
+        throw new DomainError({
+          codigo: "saldo_cambiado",
+          httpStatus: 409,
+          mensaje: `No existe reserva activa para propuesta_id='${params.propuesta_id}'.`,
+        });
+      }
+
+      const nuevasReservas = current.reservas_activas.filter(
+        (r) => r.propuesta_id !== params.propuesta_id
+      );
+      const nuevoTotal = current.total - reserva.unidades_menores;
+      const nuevoReservado = current.reservado - reserva.unidades_menores;
+      const nuevoDisponible = nuevoTotal - nuevoReservado - current.ahorrado_en_metas;
+
+      const nuevosPeriodos = current.periodos.map((p) => ({
+        ...p,
+        gastado: p.gastado + reserva.unidades_menores,
+        reservado: Math.max(0, p.reservado - reserva.unidades_menores),
+      }));
+
+      const updated: Saldo = {
+        ...current,
+        total: nuevoTotal,
+        reservado: nuevoReservado,
+        disponible: nuevoDisponible,
+        reservas_activas: nuevasReservas,
+        periodos: nuevosPeriodos,
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+
+      this.persistSaldoWithCasInTx(current.version, updated);
+
+      this.db
+        .prepare(
+          `INSERT INTO movimientos_historial (
+            movimiento_id, familia_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          params.movimiento_id,
+          current.familia_id,
+          current.billetera_id,
+          params.tipo_movimiento,
+          params.etiqueta,
+          reserva.unidades_menores,
+          current.moneda,
+          current.exponente,
+          params.now_iso
+        );
+
+      this.audit.appendInTx({
+        evento_id: params.evento_auditoria_id,
+        ts: params.now_iso,
+        familia_id: current.familia_id,
+        billetera_id: current.billetera_id,
+        propuesta_id: params.propuesta_id,
+        correlacion_id: params.correlacion_id,
+        actor: { tipo: "proveedor", id: "belo_simulador" },
+        accion: "ejecucion_confirmada",
+        de_estado: "ejecutando",
+        a_estado: "ejecutada",
+        motivos: [],
+        comision: { unidades_menores: 0, exponente: current.exponente, moneda: current.moneda },
+        payload: {
+          referencia_proveedor: params.referencia_proveedor,
+          saldo_version_despues: updated.version,
+        },
+        explicacion: null,
+      });
+
+      return updated;
+    });
+  }
+
+  public liberarReserva(params: {
+    billetera_id: string;
+    propuesta_id: string;
+    evento_auditoria_id: string;
+    correlacion_id: string;
+    now_iso: string;
+  }): Saldo {
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      const current = this.hydrateSaldo(row);
+
+      const reserva = current.reservas_activas.find((r) => r.propuesta_id === params.propuesta_id);
+      if (!reserva) {
+        return current;
+      }
+
+      const nuevasReservas = current.reservas_activas.filter(
+        (r) => r.propuesta_id !== params.propuesta_id
+      );
+      const nuevoReservado = current.reservado - reserva.unidades_menores;
+      const nuevoDisponible = current.total - nuevoReservado - current.ahorrado_en_metas;
+      const nuevosPeriodos = current.periodos.map((p) => ({
+        ...p,
+        reservado: Math.max(0, p.reservado - reserva.unidades_menores),
+      }));
+
+      const updated: Saldo = {
+        ...current,
+        reservado: nuevoReservado,
+        disponible: nuevoDisponible,
+        reservas_activas: nuevasReservas,
+        periodos: nuevosPeriodos,
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+
+      this.persistSaldoWithCasInTx(current.version, updated);
+
+      this.audit.appendInTx({
+        evento_id: params.evento_auditoria_id,
+        ts: params.now_iso,
+        familia_id: current.familia_id,
+        billetera_id: current.billetera_id,
+        propuesta_id: params.propuesta_id,
+        correlacion_id: params.correlacion_id,
+        actor: { tipo: "sistema", id: "orquestador" },
+        accion: "reserva_liberada",
+        de_estado: "ejecutando",
+        a_estado: "fallida",
+        motivos: [],
+        payload: {
+          unidades_menores: reserva.unidades_menores,
+          saldo_version_despues: updated.version,
+        },
+        explicacion: null,
+      });
+
+      return updated;
+    });
+  }
+
+  public congelarBilletera(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): Saldo {
+    assertCanFreezeWallet(actor);
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      assertSameFamilyOrNotFound(actor, row.familia_id, params.billetera_id);
+      const current = this.hydrateSaldo(row);
+
+      if (current.estado_billetera === "congelada") {
+        return current;
+      }
+
+      const updated: Saldo = {
+        ...current,
+        estado_billetera: "congelada",
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+
+      this.persistSaldoWithCasInTx(current.version, updated);
+
+      this.audit.appendInTx({
+        evento_id: params.evento_auditoria_id,
+        ts: params.now_iso,
+        familia_id: current.familia_id,
+        billetera_id: current.billetera_id,
+        propuesta_id: null,
+        correlacion_id: params.correlacion_id,
+        actor: { tipo: actor.rol === "cotutor" ? "cotutor" : "padre", id: actor.usuario_id },
+        accion: "billetera_congelada",
+        de_estado: null,
+        a_estado: null,
+        motivos: ["billetera_congelada"],
+        payload: { saldo_version_despues: updated.version },
+        explicacion: null,
+      });
+
+      return updated;
+    });
+  }
+
+  public descongelarBilletera(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): Saldo {
+    assertCanUnfreezeWallet(actor);
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      assertSameFamilyOrNotFound(actor, row.familia_id, params.billetera_id);
+      const current = this.hydrateSaldo(row);
+
+      if (current.estado_billetera === "activa") {
+        return current;
+      }
+
+      const updated: Saldo = {
+        ...current,
+        estado_billetera: "activa",
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+
+      this.persistSaldoWithCasInTx(current.version, updated);
+
+      this.audit.appendInTx({
+        evento_id: params.evento_auditoria_id,
+        ts: params.now_iso,
+        familia_id: current.familia_id,
+        billetera_id: current.billetera_id,
+        propuesta_id: null,
+        correlacion_id: params.correlacion_id,
+        actor: { tipo: "padre", id: actor.usuario_id },
+        accion: "billetera_descongelada",
+        de_estado: null,
+        a_estado: null,
+        motivos: ["cumple_reglas"],
+        payload: { saldo_version_despues: updated.version },
+        explicacion: null,
+      });
+
+      return updated;
+    });
+  }
+
+  /**
+   * Paso 2 de la demo (belo-kids.md §8): acredita una mesada y aplica automáticamente
+   * la regla activa de ahorro_automatico (ej. 20% a la meta "bici"), escribiendo estado,
+   * movimientos y auditoría en una sola transacción BEGIN IMMEDIATE.
+   */
+  public acreditarMesada(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      propuesta_id: string;
+      unidades_menores: number;
+      movimiento_mesada_id: string;
+      movimiento_ahorro_id?: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): {
+    saldo: Saldo;
+    separado_a_meta_unidades_menores: number;
+    disponible_agregado_unidades_menores: number;
+    meta_id: string | null;
+  } {
+    assertIsTitular(actor, "acreditar una mesada");
+    if (!Number.isInteger(params.unidades_menores) || params.unidades_menores <= 0) {
+      throw new DomainError({
+        codigo: "validacion_esquema",
+        httpStatus: 422,
+        mensaje: "El importe de la mesada debe ser un entero positivo.",
+      });
+    }
+
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      assertSameFamilyOrNotFound(actor, row.familia_id, params.billetera_id);
+      const current = this.hydrateSaldo(row);
+
+      if (current.estado_billetera === "congelada") {
+        throw new DomainError({
+          codigo: "billetera_congelada",
+          httpStatus: 409,
+          mensaje: "No se puede acreditar mesada en una billetera congelada.",
+        });
+      }
+
+      const politica = this.families.obtenerPoliticaVigente(actor, params.billetera_id);
+      const reglaAhorro = politica.reglas.find(
+        (r) => r.activa && r.tipo === "ahorro_automatico"
+      );
+
+      let separadoMeta = 0;
+      let metaIdAplicada: string | null = null;
+
+      if (reglaAhorro && reglaAhorro.tipo === "ahorro_automatico") {
+        const metaRow = this.db
+          .prepare(
+            "SELECT meta_id FROM metas_ahorro WHERE billetera_id = ? AND meta_id = ? AND activa = 1"
+          )
+          .get(params.billetera_id, reglaAhorro.meta_id) as { meta_id: string } | undefined;
+
+        if (metaRow) {
+          separadoMeta = Math.floor((params.unidades_menores * reglaAhorro.porcentaje) / 100);
+          metaIdAplicada = metaRow.meta_id;
+          this.db
+            .prepare(
+              "UPDATE metas_ahorro SET acumulado = acumulado + ? WHERE billetera_id = ? AND meta_id = ?"
+            )
+            .run(separadoMeta, params.billetera_id, metaRow.meta_id);
+        }
+      }
+
+      const nuevoTotal = current.total + params.unidades_menores;
+      const nuevoAhorradoMetas = current.ahorrado_en_metas + separadoMeta;
+      const nuevoDisponible = nuevoTotal - current.reservado - nuevoAhorradoMetas;
+
+      const updated: Saldo = {
+        ...current,
+        total: nuevoTotal,
+        ahorrado_en_metas: nuevoAhorradoMetas,
+        disponible: nuevoDisponible,
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+
+      this.persistSaldoWithCasInTx(current.version, updated);
+
+      const insertMov = this.db.prepare(
+        `INSERT INTO movimientos_historial (
+          movimiento_id, familia_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+
+      insertMov.run(
+        params.movimiento_mesada_id,
+        current.familia_id,
+        current.billetera_id,
+        "mesada",
+        "Mesada acreditada",
+        params.unidades_menores,
+        current.moneda,
+        current.exponente,
+        params.now_iso
+      );
+
+      if (separadoMeta > 0 && metaIdAplicada) {
+        insertMov.run(
+          params.movimiento_ahorro_id ?? `${params.movimiento_mesada_id}_ahorro`,
+          current.familia_id,
+          current.billetera_id,
+          "ahorro_meta",
+          `Ahorro automático meta ${metaIdAplicada}`,
+          separadoMeta,
+          current.moneda,
+          current.exponente,
+          params.now_iso
+        );
+      }
+
+      this.audit.appendInTx({
+        evento_id: params.evento_auditoria_id,
+        ts: params.now_iso,
+        familia_id: current.familia_id,
+        billetera_id: current.billetera_id,
+        propuesta_id: params.propuesta_id,
+        correlacion_id: params.correlacion_id,
+        actor: { tipo: "sistema", id: "planificador" },
+        accion: "ejecucion_confirmada",
+        de_estado: "ejecutando",
+        a_estado: "ejecutada",
+        motivos: ["cumple_reglas"],
+        payload: {
+          tipo: "mesada",
+          mesada_unidades_menores: params.unidades_menores,
+          separado_a_meta_unidades_menores: separadoMeta,
+          meta_id: metaIdAplicada,
+          saldo_version_despues: updated.version,
+        },
+        explicacion: null,
+      });
+
+      return {
+        saldo: updated,
+        separado_a_meta_unidades_menores: separadoMeta,
+        disponible_agregado_unidades_menores: params.unidades_menores - separadoMeta,
+        meta_id: metaIdAplicada,
+      };
+    });
+  }
+
+  /**
+   * Pasarela de lectura de solo una billetera para Pombo (01-arquitectura.md §6 / BK-37).
+   * Entrega únicamente datos mínimos de la billetera autorizada (apodo, tramo, saldos, metas,
+   * reglas vigentes y últimos movimientos), sin exponer KYC, auditoría completa ni otras billeteras.
+   */
+  public obtenerContextoLecturaPombo(
+    actor: ActorSession,
+    billeteraId: string,
+    limiteMovimientos: number = 10
+  ): PomboWalletReadSnapshot {
+    const row = this.getWalletRowOrNotFound(billeteraId);
+    assertCanReadWalletAndMovements(actor, row.familia_id, row.hijo_usuario_id, billeteraId);
+    const saldo = this.hydrateSaldo(row);
+    const politica = this.families.obtenerPoliticaVigente(actor, billeteraId);
+
+    const userRow = this.db
+      .prepare("SELECT nombre FROM usuarios WHERE usuario_id = ?")
+      .get(row.hijo_usuario_id) as { nombre: string } | undefined;
+    const detalleRow = this.db
+      .prepare("SELECT apodo FROM perfiles_kids_detalle WHERE usuario_id = ?")
+      .get(row.hijo_usuario_id) as { apodo: string } | undefined;
+
+    const metasRows = this.db
+      .prepare(
+        `SELECT meta_id, nombre, objetivo, acumulado, porcentaje_mesada
+         FROM metas_ahorro
+         WHERE billetera_id = ? AND activa = 1
+         ORDER BY creada_en ASC`
+      )
+      .all(billeteraId) as Array<{
+      meta_id: string;
+      nombre: string;
+      objetivo: number;
+      acumulado: number;
+      porcentaje_mesada: number;
+    }>;
+
+    const ultimosMovimientos = this.db
+      .prepare(
+        `SELECT movimiento_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
+         FROM movimientos_historial
+         WHERE billetera_id = ?
+         ORDER BY ts DESC
+         LIMIT ?`
+      )
+      .all(billeteraId, Math.max(1, Math.min(50, limiteMovimientos))) as unknown as WalletMovementItem[];
+
+    const reglaP2p = politica.reglas.find(
+      (r) => r.activa && r.tipo === "contactos_p2p_aprobados"
+    );
+    const agendaContactos =
+      reglaP2p && reglaP2p.tipo === "contactos_p2p_aprobados" ? [...reglaP2p.valores] : [];
+
+    return {
+      billetera_id: saldo.billetera_id,
+      familia_id: saldo.familia_id,
+      apodo_nino: detalleRow?.apodo ?? userRow?.nombre ?? row.hijo_usuario_id,
+      plantilla_edad: politica.plantilla_edad,
+      zona_horaria: politica.zona_horaria,
+      moneda: saldo.moneda,
+      exponente: saldo.exponente,
+      saldo_resumen: {
+        total: saldo.total,
+        disponible: saldo.disponible,
+        reservado: saldo.reservado,
+        ahorrado_en_metas: saldo.ahorrado_en_metas,
+        estado_billetera: saldo.estado_billetera,
+        version: saldo.version,
+      },
+      periodos: saldo.periodos,
+      metas_activas: metasRows,
+      politica_version: politica.version,
+      reglas_vigentes: politica.reglas,
+      agenda_contactos_p2p: agendaContactos,
+      ultimos_movimientos: ultimosMovimientos,
+    };
+  }
+}
