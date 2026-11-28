@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0.0",
+  "propuesta_id": "prop_cobro_juego_05",
+  "idempotency_key": "idem_cobro_juego_0005",
+  "familia_id": "fam_demo_01",
+  "billetera_id": "kid_santi",
+  "origen": "cobro",
+  "tipo": "compra",
+  "solicitada_por": {
+    "tipo": "proveedor",
+    "id": "belo_simulador"
+  },
+  "monto": {
+    "unidades_menores": 200000,
+    "exponente": 2,
+    "moneda": "ARS"
+  },
+  "categoria": "juegos",
+  "recurrente": false,
+  "comercio": {
+    "id": "mch_tienda_nueva_demo",
+    "nombre": "Tienda Nueva Demo"
+  },
+  "creada_en": "2026-11-27T20:03:10.400Z"
+}

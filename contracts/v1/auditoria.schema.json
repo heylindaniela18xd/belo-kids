@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/auditoria.schema.json",
+  "title": "Evento de auditoría v1",
+  "description": "Registro append-only. Se escribe en la misma transacción que el cambio de estado que describe. Nunca se actualiza ni se borra. Cada evento encadena el hash del anterior de su familia para detectar manipulación.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "evento_id",
+    "secuencia",
+    "ts",
+    "familia_id",
+    "billetera_id",
+    "propuesta_id",
+    "correlacion_id",
+    "actor",
+    "accion",
+    "de_estado",
+    "a_estado",
+    "motivos",
+    "payload",
+    "explicacion",
+    "hash_previo",
+    "hash"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "evento_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "secuencia": { "type": "integer", "minimum": 1, "description": "Contador por familia, sin huecos." },
+    "ts": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+    "familia_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "propuesta_id": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9_]{3,64}$" },
+    "correlacion_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$",
+      "description": "Une todos los eventos de un mismo recorrido, desde el origen hasta el movimiento o el bloqueo."
+    },
+    "actor": { "$ref": "comun.schema.json#/$defs/actor" },
+    "accion": {
+      "enum": [
+        "propuesta_recibida",
+        "propuesta_rechazada_por_validacion",
+        "evaluacion_motor",
+        "evaluacion_riesgo",
+        "decision_emitida",
+        "aprobacion_solicitada",
+        "notificacion_encolada",
+        "aprobacion_decidida",
+        "aprobacion_expirada",
+        "aprobacion_cancelada",
+        "reevaluacion_emitida",
+        "reserva_creada",
+        "reserva_liberada",
+        "ejecucion_solicitada",
+        "ejecucion_confirmada",
+        "ejecucion_rechazada",
+        "ejecucion_incierta",
+        "conciliacion_resuelta",
+        "conciliacion_agotada",
+        "resolucion_manual",
+        "billetera_congelada",
+        "billetera_descongelada",
+        "tarjeta_gestionada",
+        "explicacion_generada",
+        "cobro_registrado",
+        "revision_padres_solicitada",
+        "regla_modificada"
+      ]
+    },
+    "de_estado": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/estado_propuesta" }, { "type": "null" }] },
+    "a_estado": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/estado_propuesta" }, { "type": "null" }] },
+    "motivos": {
+      "type": "array",
+      "items": { "$ref": "comun.schema.json#/$defs/codigo_motivo" }
+    },
+    "payload": {
+      "type": "object",
+      "description": "Datos mínimos de la acción: identificadores y versiones, nunca texto libre del niño ni secretos. Para evaluaciones, las versiones de reglas y saldo usadas."
+    },
+    "explicacion": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["para_padre", "para_nino", "origen_texto"],
+      "properties": {
+        "para_padre": { "type": "string", "maxLength": 400 },
+        "para_nino": { "type": "string", "maxLength": 280 },
+        "origen_texto": { "enum": ["llm", "plantilla"] }
+      },
+      "description": "Texto de Pombo. Es comentario, no fuente de verdad: la verdad es accion, motivos y estados."
+    },
+    "hash_previo": {
+      "oneOf": [{ "$ref": "comun.schema.json#/$defs/hash_sha256" }, { "type": "null" }],
+      "description": "null solo en el primer evento de la familia."
+    },
+    "hash": {
+      "$ref": "comun.schema.json#/$defs/hash_sha256",
+      "description": "SHA-256 del JSON canónico del evento sin el campo hash, con hash_previo incluido."
+    }
+  }
+}

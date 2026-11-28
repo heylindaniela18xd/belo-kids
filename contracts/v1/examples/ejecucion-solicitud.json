@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0.0",
+  "tipo_mensaje": "solicitud_ejecucion",
+  "operacion": "transaction.approve",
+  "clave_idempotencia": "bk-exec-prop_pase_santi_01",
+  "referencia_externa": "prop_pase_santi_01",
+  "propuesta_id": "prop_pase_santi_01",
+  "billetera_id": "kid_santi",
+  "monto": {
+    "unidades_menores": 4500000,
+    "exponente": 2,
+    "moneda": "ARS"
+  },
+  "comercio": {
+    "id": "mch_juego_demo",
+    "nombre": "Juego Demo"
+  },
+  "intento": 1,
+  "plazo_ms": 10000,
+  "solicitada_en": "2026-11-27T19:18:42.900Z"
+}

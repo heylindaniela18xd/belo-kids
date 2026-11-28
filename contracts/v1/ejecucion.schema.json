@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/ejecucion.schema.json",
+  "title": "Contrato del adaptador de Belo v1",
+  "description": "Mensajes entre el orquestador y el adaptador (Belo MCP real o simulador). Es el contrato que implementa BK-7. Solo el orquestador los emite, y solo con la propuesta en estado reservada o incierta.",
+  "oneOf": [
+    { "$ref": "#/$defs/solicitud_ejecucion" },
+    { "$ref": "#/$defs/resultado_ejecucion" },
+    { "$ref": "#/$defs/solicitud_tarjeta" },
+    { "$ref": "#/$defs/resultado_tarjeta" },
+    { "$ref": "#/$defs/consulta_referencia" },
+    { "$ref": "#/$defs/respuesta_consulta" }
+  ],
+  "$defs": {
+    "clave": {
+      "type": "string",
+      "pattern": "^bk-(exec|card)-[A-Za-z0-9_]{3,64}(-[A-Za-z0-9_]{3,64})?$",
+      "description": "Estable por operación lógica. Ejecución: bk-exec-{propuesta_id}. Tarjeta: bk-card-{billetera_id}-{evento_id}. Un reintento usa la misma clave."
+    },
+    "solicitud_ejecucion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tipo_mensaje", "operacion", "clave_idempotencia", "referencia_externa", "propuesta_id", "billetera_id", "monto", "intento", "plazo_ms", "solicitada_en"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "tipo_mensaje": { "const": "solicitud_ejecucion" },
+        "operacion": { "const": "transaction.approve" },
+        "clave_idempotencia": { "$ref": "#/$defs/clave" },
+        "referencia_externa": { "type": "string", "description": "Igual a propuesta_id. Permite al proveedor y a account.activity encontrar la operación." },
+        "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
+        "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
+        "monto": { "$ref": "comun.schema.json#/$defs/monto" },
+        "comercio": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["nombre"],
+          "properties": { "id": { "type": "string" }, "nombre": { "type": "string", "maxLength": 80 } }
+        },
+        "intento": { "type": "integer", "minimum": 1 },
+        "plazo_ms": { "type": "integer", "minimum": 1000 },
+        "solicitada_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+      }
+    },
+    "resultado_ejecucion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tipo_mensaje", "clave_idempotencia", "propuesta_id", "resultado", "referencia_proveedor", "motivo_rechazo", "causa_incertidumbre", "reintentable", "recibido_en"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "tipo_mensaje": { "const": "resultado_ejecucion" },
+        "clave_idempotencia": { "$ref": "#/$defs/clave" },
+        "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
+        "resultado": { "enum": ["confirmado", "rechazado", "incierto"] },
+        "referencia_proveedor": { "type": ["string", "null"] },
+        "motivo_rechazo": {
+          "enum": [null, "fondos_insuficientes_proveedor", "cuenta_bloqueada_proveedor", "operacion_invalida", "limite_proveedor"]
+        },
+        "causa_incertidumbre": {
+          "enum": [null, "timeout", "conexion_cortada", "respuesta_ilegible", "error_5xx"]
+        },
+        "reintentable": { "type": "boolean" },
+        "recibido_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "resultado": { "const": "confirmado" } }, "required": ["resultado"] },
+          "then": {
+            "properties": {
+              "referencia_proveedor": { "type": "string" },
+              "motivo_rechazo": { "type": "null" },
+              "causa_incertidumbre": { "type": "null" },
+              "reintentable": { "const": false }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "resultado": { "const": "rechazado" } }, "required": ["resultado"] },
+          "then": {
+            "properties": {
+              "motivo_rechazo": { "type": "string" },
+              "causa_incertidumbre": { "type": "null" },
+              "reintentable": { "const": false }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "resultado": { "const": "incierto" } }, "required": ["resultado"] },
+          "then": {
+            "properties": {
+              "referencia_proveedor": { "type": "null" },
+              "motivo_rechazo": { "type": "null" },
+              "causa_incertidumbre": { "type": "string" },
+              "reintentable": { "const": true }
+            }
+          }
+        }
+      ]
+    },
+    "consulta_referencia": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tipo_mensaje", "operacion", "referencia_externa", "billetera_id", "desde", "plazo_ms"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "tipo_mensaje": { "const": "consulta_referencia" },
+        "operacion": { "const": "account.activity" },
+        "referencia_externa": { "type": "string" },
+        "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
+        "desde": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+        "plazo_ms": { "type": "integer", "minimum": 1000 }
+      }
+    },
+    "respuesta_consulta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tipo_mensaje", "referencia_externa", "hallazgo", "referencia_proveedor", "monto", "consultado_en"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "tipo_mensaje": { "const": "respuesta_consulta" },
+        "referencia_externa": { "type": "string" },
+        "hallazgo": {
+          "enum": ["encontrada_confirmada", "encontrada_rechazada", "no_encontrada", "consulta_fallida"],
+          "description": "no_encontrada solo cuenta como ausencia si el proveedor garantiza consistencia de lectura tras escritura (pregunta abierta OQ-4). consulta_fallida mantiene la propuesta en incierta."
+        },
+        "referencia_proveedor": { "type": ["string", "null"] },
+        "monto": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/monto" }, { "type": "null" }] },
+        "consultado_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+      }
+    },
+    "solicitud_tarjeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tipo_mensaje", "operacion", "clave_idempotencia", "billetera_id", "accion", "motivo", "solicitada_en"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "tipo_mensaje": { "const": "solicitud_tarjeta" },
+        "operacion": { "const": "card.manage" },
+        "clave_idempotencia": { "$ref": "#/$defs/clave" },
+        "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
+        "accion": { "enum": ["emitir_virtual", "congelar", "descongelar"] },
+        "motivo": { "enum": ["riesgo_alto", "pedido_titular", "alta_billetera"] },
+        "solicitada_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+      }
+    },
+    "resultado_tarjeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tipo_mensaje", "clave_idempotencia", "billetera_id", "resultado", "estado_tarjeta", "reintentable", "recibido_en"],
+      "properties": {
+        "schema_version": { "const": "1.0.0" },
+        "tipo_mensaje": { "const": "resultado_tarjeta" },
+        "clave_idempotencia": { "$ref": "#/$defs/clave" },
+        "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
+        "resultado": { "enum": ["aplicado", "ya_aplicado", "rechazado", "incierto"] },
+        "estado_tarjeta": { "enum": ["activa", "congelada", "desconocido"] },
+        "reintentable": { "type": "boolean" },
+        "recibido_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+      }
+    }
+  }
+}

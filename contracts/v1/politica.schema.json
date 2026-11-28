@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/politica.schema.json",
+  "title": "Política de gasto v1",
+  "description": "Reglas configurables de una billetera hija, tal como las guarda el backend y las lee el motor. Basada en belo-kids.md 7.6. Cada cambio crea una versión nueva e inmutable; las decisiones citan esa versión en version_reglas. Las reglas duras de la sección 5.4 (categorías prohibidas, divisas y cripto para menores de 16, sin deuda) no viven aquí: están fijas en el motor y no se pueden desactivar.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "billetera_id", "familia_id", "version", "plantilla_edad", "zona_horaria", "moneda", "exponente", "reglas", "vigente_desde", "editada_por"],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "familia_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Sube en uno con cada cambio. Es el valor que el motor guarda como version_reglas en la decisión."
+    },
+    "plantilla_edad": {
+      "enum": ["6_9", "10_13", "14_17"],
+      "description": "Plantilla de partida (spec 5.2). El titular puede editar las reglas después; la plantilla queda como referencia."
+    },
+    "zona_horaria": {
+      "type": "string",
+      "pattern": "^[A-Za-z_]+(/[A-Za-z_+-]+)+$",
+      "description": "Zona IANA de la familia. Define días, semanas (lunes a domingo) y horarios bloqueados."
+    },
+    "moneda": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "exponente": { "type": "integer", "minimum": 0, "maximum": 4 },
+    "reglas": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/regla" },
+      "description": "Siempre se aplica la versión vigente al momento de evaluar o reevaluar."
+    },
+    "vigente_desde": { "$ref": "comun.schema.json#/$defs/timestamp_utc" },
+    "editada_por": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tipo", "id"],
+      "properties": {
+        "tipo": { "enum": ["padre", "cotutor"], "description": "Solo el titular, o el cotutor con permiso reglas.editar. Pombo nunca guarda una política." },
+        "id": { "$ref": "comun.schema.json#/$defs/id" }
+      }
+    }
+  },
+  "$defs": {
+    "hora": {
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+    },
+    "regla": {
+      "type": "object",
+      "required": ["regla_id", "tipo", "activa"],
+      "properties": {
+        "regla_id": { "$ref": "comun.schema.json#/$defs/id" },
+        "tipo": { "enum": ["limite_transaccion", "limite_diario", "limite_semanal", "limite_mensual", "categorias_bloqueadas", "horario_bloqueado", "ahorro_automatico"] },
+        "activa": { "type": "boolean" }
+      },
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["max", "accion"],
+          "properties": {
+            "regla_id": true,
+            "activa": true,
+            "tipo": { "enum": ["limite_transaccion", "limite_diario", "limite_semanal", "limite_mensual"] },
+            "max": { "$ref": "comun.schema.json#/$defs/monto" },
+            "accion": { "enum": ["pedir_aprobacion", "bloquear"], "description": "pedir_aprobacion: umbral que la aprobación satisface. bloquear: límite que la aprobación no salta." }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["valores", "accion"],
+          "properties": {
+            "regla_id": true,
+            "activa": true,
+            "tipo": { "const": "categorias_bloqueadas" },
+            "valores": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "comun.schema.json#/$defs/categoria" } },
+            "accion": { "const": "bloquear" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["desde", "hasta", "accion"],
+          "properties": {
+            "regla_id": true,
+            "activa": true,
+            "tipo": { "const": "horario_bloqueado" },
+            "desde": { "$ref": "#/$defs/hora" },
+            "hasta": { "$ref": "#/$defs/hora", "description": "Si hasta es menor que desde, el horario cruza la medianoche." },
+            "accion": { "const": "bloquear" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["porcentaje", "meta_id"],
+          "properties": {
+            "regla_id": true,
+            "activa": true,
+            "tipo": { "const": "ahorro_automatico" },
+            "porcentaje": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Se aplica solo a ingresos (mesada), no a gastos (OQ-10)." },
+            "meta_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{1,64}$" }
+          }
+        }
+      ]
+    }
+  }
+}

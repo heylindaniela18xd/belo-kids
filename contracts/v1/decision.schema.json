@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/decision.schema.json",
+  "title": "Decisión sobre una propuesta v1",
+  "description": "Salida del motor de reglas combinada con el detector de riesgo. El riesgo solo puede subir la severidad, nunca bajarla. En la evaluación inicial el resultado final es el de mayor severidad entre motor y riesgo. En la reevaluación posterior a una aprobación, una aprobación del titular satisface los motivos de clase requiere_aprobacion y el riesgo medio, pero nunca un bloqueo ni un riesgo alto.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "decision_id",
+    "propuesta_id",
+    "hash_propuesta",
+    "momento",
+    "resultado_motor",
+    "resultado_riesgo",
+    "resultado_final",
+    "motivos",
+    "riesgo",
+    "acciones",
+    "version_reglas",
+    "saldo_version",
+    "ttl_aprobacion_segundos",
+    "aprobacion_id",
+    "evaluado_en"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "decision_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
+    "hash_propuesta": {
+      "$ref": "comun.schema.json#/$defs/hash_sha256",
+      "description": "SHA-256 del JSON canónico (claves ordenadas, UTF-8, sin espacios) de billetera_id, tipo, monto, categoria, recurrente, comercio y contraparte. Une la aprobación a lo que el titular vio."
+    },
+    "momento": { "enum": ["evaluacion_inicial", "reevaluacion_post_aprobacion"] },
+    "resultado_motor": { "$ref": "comun.schema.json#/$defs/resultado_decision" },
+    "resultado_riesgo": { "$ref": "comun.schema.json#/$defs/resultado_decision" },
+    "resultado_final": { "$ref": "comun.schema.json#/$defs/resultado_decision" },
+    "motivos": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["codigo", "clase", "detalle"],
+        "properties": {
+          "codigo": { "$ref": "comun.schema.json#/$defs/codigo_motivo" },
+          "clase": { "$ref": "comun.schema.json#/$defs/clase_motivo" },
+          "regla_id": { "type": "string", "pattern": "^[A-Za-z0-9_]{3,64}$" },
+          "detalle": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Texto técnico sin datos personales. La redacción para el niño y el padre la hace Pombo a partir de codigo."
+          },
+          "cubierto_por_aprobacion": { "type": "boolean" }
+        }
+      }
+    },
+    "riesgo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["score", "nivel", "senales"],
+      "properties": {
+        "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "nivel": { "enum": ["bajo", "medio", "alto"] },
+        "senales": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["codigo", "peso"],
+            "properties": {
+              "codigo": {
+                "enum": [
+                  "micropagos_repetidos",
+                  "comercio_nuevo",
+                  "monto_atipico",
+                  "cargo_recurrente_no_aprobado",
+                  "transferencia_a_desconocido",
+                  "patron_estafa",
+                  "intentos_repetidos_de_bloqueo",
+                  "horario_o_dispositivo_nuevo",
+                  "posible_duplicado"
+                ]
+              },
+              "peso": { "type": "integer", "minimum": 0, "maximum": 100 }
+            }
+          }
+        }
+      }
+    },
+    "acciones": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["congelar_billetera", "alertar_padre", "alertar_ambos", "revision_padres"] },
+      "description": "Efectos que el orquestador debe ejecutar además del resultado. congelar_billetera la ordena un riesgo alto. revision_padres marca un cobro para que los padres lo revisen; la puede agregar el detector o la revisión de Pombo, y nunca cambia resultado_final."
+    },
+    "version_reglas": { "type": "integer", "minimum": 1 },
+    "saldo_version": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Versión del saldo contra la que se evaluó. La reserva falla si cambió y deja de alcanzar."
+    },
+    "ttl_aprobacion_segundos": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "description": "Obligatorio solo cuando resultado_final es PEDIR_APROBACION."
+    },
+    "aprobacion_id": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9_]{3,64}$",
+      "description": "Solo en la reevaluación posterior a una aprobación."
+    },
+    "evaluado_en": { "$ref": "comun.schema.json#/$defs/timestamp_utc" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "momento": { "const": "evaluacion_inicial" } }, "required": ["momento"] },
+      "then": {
+        "properties": { "aprobacion_id": { "type": "null" } },
+        "allOf": [
+          {
+            "if": {
+              "anyOf": [
+                { "properties": { "resultado_motor": { "const": "BLOQUEAR" } }, "required": ["resultado_motor"] },
+                { "properties": { "resultado_riesgo": { "const": "BLOQUEAR" } }, "required": ["resultado_riesgo"] }
+              ]
+            },
+            "then": { "properties": { "resultado_final": { "const": "BLOQUEAR" } } }
+          },
+          {
+            "if": {
+              "properties": {
+                "resultado_motor": { "enum": ["PERMITIR", "PEDIR_APROBACION"] },
+                "resultado_riesgo": { "enum": ["PERMITIR", "PEDIR_APROBACION"] }
+              },
+              "required": ["resultado_motor", "resultado_riesgo"],
+              "anyOf": [
+                { "properties": { "resultado_motor": { "const": "PEDIR_APROBACION" } } },
+                { "properties": { "resultado_riesgo": { "const": "PEDIR_APROBACION" } } }
+              ]
+            },
+            "then": { "properties": { "resultado_final": { "const": "PEDIR_APROBACION" } } }
+          },
+          {
+            "if": {
+              "properties": {
+                "resultado_motor": { "const": "PERMITIR" },
+                "resultado_riesgo": { "const": "PERMITIR" }
+              },
+              "required": ["resultado_motor", "resultado_riesgo"]
+            },
+            "then": { "properties": { "resultado_final": { "const": "PERMITIR" } } }
+          }
+        ]
+      }
+    },
+    {
+      "if": { "properties": { "momento": { "const": "reevaluacion_post_aprobacion" } }, "required": ["momento"] },
+      "then": {
+        "properties": {
+          "aprobacion_id": { "type": "string" },
+          "resultado_final": { "enum": ["PERMITIR", "BLOQUEAR"] }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "resultado_final": { "const": "PEDIR_APROBACION" } }, "required": ["resultado_final"] },
+      "then": { "properties": { "ttl_aprobacion_segundos": { "type": "integer" } } }
+    },
+    {
+      "if": { "properties": { "resultado_final": { "enum": ["PERMITIR", "BLOQUEAR"] } }, "required": ["resultado_final"] },
+      "then": { "properties": { "ttl_aprobacion_segundos": { "type": "null" } } }
+    }
+  ]
+}

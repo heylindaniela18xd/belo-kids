@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0.0",
+  "tipo_mensaje": "resultado_ejecucion",
+  "clave_idempotencia": "bk-exec-prop_pase_santi_01",
+  "propuesta_id": "prop_pase_santi_01",
+  "resultado": "confirmado",
+  "referencia_proveedor": "sim_tx_000123",
+  "motivo_rechazo": null,
+  "causa_incertidumbre": null,
+  "reintentable": false,
+  "recibido_en": "2026-11-27T19:18:43.400Z"
+}

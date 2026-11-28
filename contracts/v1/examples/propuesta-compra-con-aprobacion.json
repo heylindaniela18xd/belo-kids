@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0.0",
+  "propuesta_id": "prop_pase_santi_01",
+  "idempotency_key": "idem_pase_santi_0001",
+  "familia_id": "fam_demo_01",
+  "billetera_id": "kid_santi",
+  "origen": "nino",
+  "tipo": "compra",
+  "solicitada_por": {
+    "tipo": "hijo",
+    "id": "kid_santi"
+  },
+  "monto": {
+    "unidades_menores": 4500000,
+    "exponente": 2,
+    "moneda": "ARS"
+  },
+  "categoria": "juegos",
+  "recurrente": false,
+  "comercio": {
+    "id": "mch_juego_demo",
+    "nombre": "Juego Demo"
+  },
+  "contexto": {
+    "resumen_para_padre": "Santi pide el pase de temporada de Juego Demo.",
+    "solicitud_nino": "Quiero el pase de temporada"
+  },
+  "creada_en": "2026-11-27T19:10:00.050Z"
+}

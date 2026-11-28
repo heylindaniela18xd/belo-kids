@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0.0",
+  "billetera_id": "kid_santi",
+  "familia_id": "fam_demo_01",
+  "version": 3,
+  "plantilla_edad": "10_13",
+  "zona_horaria": "America/Argentina/Buenos_Aires",
+  "moneda": "ARS",
+  "exponente": 2,
+  "reglas": [
+    { "regla_id": "regla_umbral_30000", "tipo": "limite_transaccion", "activa": true, "max": { "unidades_menores": 3000000, "exponente": 2, "moneda": "ARS" }, "accion": "pedir_aprobacion" },
+    { "regla_id": "regla_semanal_60000", "tipo": "limite_semanal", "activa": true, "max": { "unidades_menores": 6000000, "exponente": 2, "moneda": "ARS" }, "accion": "bloquear" },
+    { "regla_id": "regla_categorias", "tipo": "categorias_bloqueadas", "activa": true, "valores": ["apuestas", "cripto", "adultos"], "accion": "bloquear" },
+    { "regla_id": "regla_horario_noche", "tipo": "horario_bloqueado", "activa": true, "desde": "22:00", "hasta": "07:00", "accion": "bloquear" },
+    { "regla_id": "regla_ahorro_bici", "tipo": "ahorro_automatico", "activa": true, "porcentaje": 20, "meta_id": "bici" }
+  ],
+  "vigente_desde": "2026-11-20T15:00:00.000Z",
+  "editada_por": { "tipo": "padre", "id": "usr_mama_demo" }
+}

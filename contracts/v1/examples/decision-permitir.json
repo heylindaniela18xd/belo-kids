@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0.0",
+  "decision_id": "dec_libro_santi_01",
+  "propuesta_id": "prop_libro_santi_01",
+  "hash_propuesta": "4b6b1404d96f77791848536e50bf97c462b700dce10f7036db48e96751853d72",
+  "momento": "evaluacion_inicial",
+  "resultado_motor": "PERMITIR",
+  "resultado_riesgo": "PERMITIR",
+  "resultado_final": "PERMITIR",
+  "motivos": [
+    {
+      "codigo": "cumple_reglas",
+      "clase": "informativo",
+      "detalle": "Monto bajo el umbral, categoria permitida, horario habilitado, saldo suficiente."
+    }
+  ],
+  "riesgo": {
+    "score": 8,
+    "nivel": "bajo",
+    "senales": []
+  },
+  "acciones": [],
+  "version_reglas": 3,
+  "saldo_version": 6,
+  "ttl_aprobacion_segundos": null,
+  "aprobacion_id": null,
+  "evaluado_en": "2026-11-27T18:30:00.310Z"
+}
