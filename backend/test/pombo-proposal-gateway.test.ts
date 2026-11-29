@@ -60,6 +60,17 @@ function salida(over: Partial<PomboOutput> = {}): PomboOutput {
 
 const gateway = new PomboProposalGateway(contracts);
 
+/** Contexto de riesgo mínimo y "limpio": sin historial, con el comercio y el contacto ya conocidos. */
+function riesgoLimpio(
+  over: Partial<{ comercios: string[]; contactos: string[] }> = {}
+): ContextoBackendPropuesta["riesgo_contexto"] {
+  return {
+    historial_reciente: [],
+    comercios_conocidos: over.comercios ?? ["Libreria Demo"],
+    contactos_conocidos: over.contactos ?? [],
+  };
+}
+
 // ----- Conversión de monto -----
 
 test("convertirMontoAUnidadesMenores: exacto, rejilla, negativo y ambiguo", () => {
@@ -100,7 +111,7 @@ test("una propuesta null no crea operación aunque la sugerencia no sea de las t
 // ----- Propuesta válida pasa por el motor -----
 
 test("una propuesta válida se convierte a unidades menores exactas y pasa por el motor", () => {
-  const r = gateway.procesarPropuesta(salida(), politica, saldo, ctx());
+  const r = gateway.procesarPropuesta(salida(), politica, saldo, ctx({ riesgo_contexto: riesgoLimpio() }));
   assert.equal(r.clase, "evaluado");
   if (r.clase !== "evaluado") return;
   assert.equal(r.propuesta.monto.unidades_menores, 1200000); // 12000 * 10^2
@@ -113,6 +124,65 @@ test("una propuesta válida se convierte a unidades menores exactas y pasa por e
   // El motor emitió una decisión real.
   assert.ok(["PERMITIR", "PEDIR_APROBACION", "BLOQUEAR"].includes(r.decision.resultado_final));
   assert.equal(r.decision.propuesta_id, "prop_test_01");
+});
+
+test("una compra chica dentro de reglas y sin señales de riesgo resulta PERMITIR", () => {
+  // $500 < umbral $30.000, categoría permitida, horario diurno, comercio conocido
+  // y sin historial: el detector no degrada y el motor permite.
+  const r = gateway.procesarPropuesta(
+    salida({
+      decision_sugerida: "PEDIR_APROBACION",
+      propuesta: { monto: 500, comercio: "Libreria Demo", categoria: "libros", concepto: "lápices" },
+    }),
+    politica,
+    saldo,
+    ctx({ riesgo_contexto: riesgoLimpio({ comercios: ["Libreria Demo"] }) })
+  );
+  assert.equal(r.clase, "evaluado");
+  if (r.clase !== "evaluado") return;
+  assert.equal(r.decision.resultado_final, "PERMITIR");
+});
+
+test("una compra con señales de riesgo altas (comercio nuevo + bloqueos recientes) resulta BLOQUEAR por riesgo", () => {
+  // comercio_nuevo (30) + intentos_repetidos_de_bloqueo (45) = 75 >= 70 -> BLOQUEAR.
+  const ahora = Date.parse(EVALUADO_EN);
+  const historial = [
+    {
+      propuesta_id: "prop_hist_01",
+      ts: new Date(ahora - 60_000).toISOString(),
+      monto_unidades_menores: 100000,
+      moneda: "ARS",
+      categoria: "otros",
+      resultado_decision: "BLOQUEAR" as const,
+    },
+    {
+      propuesta_id: "prop_hist_02",
+      ts: new Date(ahora - 120_000).toISOString(),
+      monto_unidades_menores: 200000,
+      moneda: "ARS",
+      categoria: "otros",
+      resultado_decision: "BLOQUEAR" as const,
+    },
+  ];
+  const r = gateway.procesarPropuesta(
+    salida({
+      decision_sugerida: "PERMITIR",
+      propuesta: { monto: 1000, comercio: "Comercio Nunca Visto", categoria: "libros", concepto: "x" },
+    }),
+    politica,
+    saldo,
+    ctx({
+      riesgo_contexto: {
+        historial_reciente: historial,
+        comercios_conocidos: [],
+        contactos_conocidos: [],
+      },
+    })
+  );
+  assert.equal(r.clase, "evaluado");
+  if (r.clase !== "evaluado") return;
+  assert.equal(r.decision.resultado_final, "BLOQUEAR");
+  assert.ok(r.decision.riesgo.score >= 70);
 });
 
 test("TODA propuesta pasa por el motor aunque Pombo sugiera PERMITIR", () => {
@@ -144,7 +214,7 @@ test("un monto ambiguo (más decimales que el exponente) falla cerrado sin crear
   assert.equal(r.clase, "propuesta_invalida");
 });
 
-test("una transferencia p2p sin contraparte falla cerrado", () => {
+test("una transferencia p2p sin contraparte se descarta (el esquema la rechaza)", () => {
   const r = gateway.procesarPropuesta(
     salida({
       decision_sugerida: "PEDIR_APROBACION",
@@ -154,7 +224,83 @@ test("una transferencia p2p sin contraparte falla cerrado", () => {
     saldo,
     ctx()
   );
+  // El esquema pombo-output exige contraparte con tipo transferencia_p2p.
   assert.equal(r.clase, "propuesta_invalida");
+  if (r.clase !== "propuesta_invalida") return;
+  assert.equal(r.codigo, "salida_fuera_de_esquema");
+});
+
+test("un monto ambiguo da un motivo de monto, no de otra causa", () => {
+  // Salida válida de esquema, pero el monto no cae en la rejilla del exponente.
+  const r = gateway.procesarPropuesta(
+    salida({ propuesta: { monto: 120.005, comercio: "X", categoria: "libros", concepto: "x" } }),
+    politica,
+    saldo,
+    ctx()
+  );
+  assert.equal(r.clase, "propuesta_invalida");
+  if (r.clase !== "propuesta_invalida") return;
+  assert.equal(r.codigo, "monto_invalido");
+});
+
+// ----- Validación de la salida de Pombo contra el esquema (contrato punto 3) -----
+
+test("una salida fuera del esquema pombo-output se descarta sin crear operación", () => {
+  const casos: Array<Record<string, unknown>> = [
+    // tipo de propuesta inexistente en el esquema (p. ej. "mesada")
+    { propuesta: { monto: 1000, comercio: "X", categoria: "libros", concepto: "x", tipo: "mesada" } },
+    // decision_sugerida desconocida
+    { decision_sugerida: "APROBAR_YA" },
+    // compra con contraparte (campo que no corresponde a una compra)
+    {
+      propuesta: {
+        monto: 1000,
+        comercio: "X",
+        categoria: "libros",
+        concepto: "x",
+        contraparte: { contacto_id: "contacto_valido_01" },
+      },
+    },
+  ];
+  for (const over of casos) {
+    const r = gateway.procesarPropuesta(salida(over as Partial<PomboOutput>), politica, saldo, ctx());
+    assert.equal(r.clase, "propuesta_invalida", JSON.stringify(over));
+    if (r.clase !== "propuesta_invalida") continue;
+    assert.equal(r.codigo, "salida_fuera_de_esquema");
+  }
+});
+
+// ----- alerta_riesgo.es_sospechoso solo escala (D16) -----
+
+test("es_sospechoso=true agrega revision_padres sin cambiar el resultado del motor", () => {
+  const base = gateway.procesarPropuesta(
+    salida({
+      decision_sugerida: "PEDIR_APROBACION",
+      propuesta: { monto: 500, comercio: "Libreria Demo", categoria: "libros", concepto: "x" },
+      alerta_riesgo: { es_sospechoso: false, score: 0, motivo: "" },
+    }),
+    politica,
+    saldo,
+    ctx({ riesgo_contexto: riesgoLimpio() })
+  );
+  const sospechoso = gateway.procesarPropuesta(
+    salida({
+      decision_sugerida: "PEDIR_APROBACION",
+      propuesta: { monto: 500, comercio: "Libreria Demo", categoria: "libros", concepto: "x" },
+      alerta_riesgo: { es_sospechoso: true, score: 0.8, motivo: "patrón raro" },
+    }),
+    politica,
+    saldo,
+    ctx({ riesgo_contexto: riesgoLimpio() })
+  );
+  assert.equal(base.clase, "evaluado");
+  assert.equal(sospechoso.clase, "evaluado");
+  if (base.clase !== "evaluado" || sospechoso.clase !== "evaluado") return;
+  // Mismo resultado_final; es_sospechoso no lo cambia.
+  assert.equal(sospechoso.decision.resultado_final, base.decision.resultado_final);
+  // Pero agrega la acción revision_padres.
+  assert.ok(sospechoso.decision.acciones.includes("revision_padres"));
+  assert.ok(!base.decision.acciones.includes("revision_padres"));
 });
 
 // ----- Inyección / monto falso no saltan el motor ni los permisos -----

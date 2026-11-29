@@ -9,7 +9,10 @@ import type {
   Propuesta,
   Saldo,
 } from "../contracts/types.ts";
-import { evaluateProposalDecision } from "../rules/engine.ts";
+import { evaluateProposalDecision, type EvaluateProposalDecisionInput } from "../rules/engine.ts";
+
+/** Contexto de riesgo que el backend arma y pasa al motor (historial, comercios y contactos conocidos). */
+export type RiesgoContextoBackend = NonNullable<EvaluateProposalDecisionInput["riesgo_contexto"]>;
 
 /**
  * Pasarela de propuesta de Pombo hacia el motor de reglas (BK-37, de BK-38).
@@ -36,6 +39,14 @@ export interface ResultadoSinOperacion {
 /** La propuesta era inválida/ambigua: falla cerrado, sin operación ni decisión. */
 export interface ResultadoPropuestaInvalida {
   readonly clase: "propuesta_invalida";
+  /** Código estable de la causa (no solo "monto"): orienta al orquestador y a las pruebas. */
+  readonly codigo:
+    | "salida_fuera_de_esquema"
+    | "monto_invalido"
+    | "categoria_invalida"
+    | "p2p_sin_contraparte"
+    | "comercio_vacio"
+    | "fuera_de_esquema";
   readonly motivo: string;
 }
 
@@ -46,9 +57,21 @@ export interface ResultadoEvaluado {
   readonly decision: Decision;
 }
 
+/**
+ * El motor cayó en su respaldo cerrado (`error_interno`): bloqueó de forma
+ * preventiva, pero no es una evaluación real de reglas. Se distingue de
+ * `evaluado` para que el orquestador no lo trate como una decisión de política.
+ */
+export interface ResultadoErrorInterno {
+  readonly clase: "error_interno";
+  readonly propuesta: Propuesta;
+  readonly decision: Decision;
+}
+
 export type ResultadoPropuesta =
   | ResultadoSinOperacion
   | ResultadoPropuestaInvalida
+  | ResultadoErrorInterno
   | ResultadoEvaluado;
 
 /** Datos que el backend controla y completa (Pombo nunca los provee). */
@@ -63,6 +86,17 @@ export interface ContextoBackendPropuesta {
   readonly creada_en: string;
   readonly evaluado_en: string;
   readonly edad_menor?: number;
+  /**
+   * Origen de la propuesta. `nino` cuando responde a un pedido del niño (por
+   * defecto); `pombo` cuando es una sugerencia propia del agente (contrato 2.1).
+   */
+  readonly origen?: Propuesta["origen"];
+  /**
+   * Contexto de riesgo que arma el backend (historial reciente, comercios y
+   * contactos conocidos, etc.). Sin él, el detector degrada a riesgo medio y
+   * toda propuesta termina en PEDIR_APROBACION. El backend lo provee; Pombo no.
+   */
+  readonly riesgo_contexto?: RiesgoContextoBackend;
 }
 
 /** Las decisiones sugeridas que, por contrato, no crean operación. */
@@ -119,6 +153,17 @@ export class PomboProposalGateway {
     saldo: Saldo,
     ctx: ContextoBackendPropuesta
   ): ResultadoPropuesta {
+    // Contrato 04-contratos.md punto 3: la salida de Pombo se valida contra su
+    // esquema ANTES de traducirla. Una salida fuera de esquema no crea operación.
+    const validacionSalida = this.contracts.validate("pombo-output", salida);
+    if (!validacionSalida.valid) {
+      return {
+        clase: "propuesta_invalida",
+        codigo: "salida_fuera_de_esquema",
+        motivo: "La salida de Pombo no cumple el esquema pombo-output y se descarta (falla cerrado).",
+      };
+    }
+
     if (SUGERENCIAS_SIN_OPERACION.has(salida.decision_sugerida) || salida.propuesta === null) {
       return {
         clase: "sin_operacion",
@@ -127,18 +172,16 @@ export class PomboProposalGateway {
       };
     }
 
-    const propuesta = this.convertirPropuesta(salida.propuesta, politica, ctx);
-    if (!propuesta) {
-      return {
-        clase: "propuesta_invalida",
-        motivo:
-          "El monto de la propuesta es ambiguo o inválido para la moneda y el exponente de la billetera.",
-      };
+    const conversion = this.convertirPropuesta(salida.propuesta, politica, ctx);
+    if ("codigo" in conversion) {
+      return conversion;
     }
+    const propuesta = conversion.propuesta;
 
     // TODA propuesta pasa por el motor, aunque Pombo haya sugerido PERMITIR.
     // decision_sugerida_pombo se pasa solo para trazabilidad; el motor no la lee.
-    const decision = evaluateProposalDecision({
+    // riesgo_contexto lo arma el backend; sin él, el detector degrada a riesgo medio.
+    const decisionMotor = evaluateProposalDecision({
       decision_id: ctx.decision_id,
       propuesta,
       politica,
@@ -147,28 +190,64 @@ export class PomboProposalGateway {
       edad_menor: ctx.edad_menor,
       evaluado_en: ctx.evaluado_en,
       decision_sugerida_pombo: salida.decision_sugerida,
+      riesgo_contexto: ctx.riesgo_contexto,
       contracts: this.contracts,
     });
+
+    // Contrato 2.1 (D16): `alerta_riesgo.es_sospechoso` solo puede escalar.
+    // Si es verdadero, se agrega `revision_padres` SIN cambiar resultado_final.
+    const decision = this.aplicarEscalamientoSospecha(
+      decisionMotor,
+      salida.alerta_riesgo.es_sospechoso
+    );
+
+    // Distingue un respaldo cerrado del motor (error_interno) de una evaluación real.
+    const esErrorInterno = decision.motivos.some((m) => m.codigo === "error_interno");
+    if (esErrorInterno) {
+      return { clase: "error_interno", propuesta, decision };
+    }
 
     return { clase: "evaluado", propuesta, decision };
   }
 
   /**
+   * Agrega la acción `revision_padres` cuando Pombo marca la propuesta como
+   * sospechosa (contrato 2.1 / D16). Solo escala: no cambia `resultado_final`,
+   * `resultado_motor` ni el riesgo. Revalida la decisión contra el esquema.
+   */
+  private aplicarEscalamientoSospecha(decision: Decision, esSospechoso: boolean): Decision {
+    if (!esSospechoso || decision.acciones.includes("revision_padres")) {
+      return decision;
+    }
+    const escalada: Decision = {
+      ...decision,
+      acciones: [...decision.acciones, "revision_padres"],
+    };
+    this.contracts.assertValid("decision", escalada);
+    return escalada;
+  }
+
+  /**
    * Arma la Propuesta del contrato a partir de la propuesta de Pombo y el
-   * contexto del backend. Devuelve null si el monto no se puede convertir de
-   * forma exacta. Valida el resultado contra el esquema `propuesta`.
+   * contexto del backend. Devuelve la propuesta o una causa tipada de invalidez
+   * (falla cerrado). Valida el resultado contra el esquema `propuesta`.
    */
   private convertirPropuesta(
     propuestaPombo: NonNullable<PomboOutput["propuesta"]>,
     politica: Politica,
     ctx: ContextoBackendPropuesta
-  ): Propuesta | null {
+  ): { propuesta: Propuesta } | ResultadoPropuestaInvalida {
     const unidadesMenores = convertirMontoAUnidadesMenores(
       propuestaPombo.monto,
       politica.exponente
     );
     if (unidadesMenores === null) {
-      return null;
+      return {
+        clase: "propuesta_invalida",
+        codigo: "monto_invalido",
+        motivo:
+          "El monto es ambiguo o inválido para la moneda y el exponente de la billetera (falla cerrado).",
+      };
     }
 
     const tipo = propuestaPombo.tipo ?? "compra";
@@ -185,7 +264,7 @@ export class PomboProposalGateway {
       idempotency_key: ctx.idempotency_key,
       familia_id: ctx.familia_id,
       billetera_id: ctx.billetera_id,
-      origen: "nino",
+      origen: ctx.origen ?? "nino",
       tipo,
       solicitada_por: ctx.solicitada_por,
       monto,
@@ -198,21 +277,37 @@ export class PomboProposalGateway {
     // comercio y contraparte: p2p lleva contraparte y no lleva comercio.
     if (tipo === "transferencia_p2p") {
       if (!propuestaPombo.contraparte) {
-        return null; // p2p sin contraparte es inválida; falla cerrado.
+        return {
+          clase: "propuesta_invalida",
+          codigo: "p2p_sin_contraparte",
+          motivo: "Una transferencia P2P sin contraparte es inválida (falla cerrado).",
+        };
       }
       propuesta.contraparte = {
         contacto_id: propuestaPombo.contraparte.contacto_id,
         ...(propuestaPombo.contraparte.nombre ? { nombre: propuestaPombo.contraparte.nombre } : {}),
       };
-    } else if (propuestaPombo.comercio) {
-      propuesta.comercio = { nombre: propuestaPombo.comercio };
+    } else if (propuestaPombo.comercio !== null && propuestaPombo.comercio !== undefined) {
+      const nombreComercio = propuestaPombo.comercio.trim();
+      if (nombreComercio.length === 0) {
+        return {
+          clase: "propuesta_invalida",
+          codigo: "comercio_vacio",
+          motivo: "El comercio informado está vacío (falla cerrado).",
+        };
+      }
+      propuesta.comercio = { nombre: nombreComercio };
     }
 
     // Validación estricta contra el contrato: un resultado fuera de esquema no sale.
     const validacion = this.contracts.validate("propuesta", propuesta);
     if (!validacion.valid) {
-      return null;
+      return {
+        clase: "propuesta_invalida",
+        codigo: "fuera_de_esquema",
+        motivo: "La propuesta traducida no cumple el esquema propuesta (falla cerrado).",
+      };
     }
-    return propuesta;
+    return { propuesta };
   }
 }

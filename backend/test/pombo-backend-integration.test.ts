@@ -137,7 +137,7 @@ test("una entrada que intenta subir el monto o cambiar permisos no altera el res
       datos_faltantes: [],
     };
     const r = rt.pomboProposal.procesarPropuesta(inyeccion, politica, saldo, {
-      decision_id: "d",
+      decision_id: "dec_int_03",
       propuesta_id: "p_int_03",
       idempotency_key: "idem_int_0000000003",
       familia_id: "fam_demo_01",
@@ -146,11 +146,15 @@ test("una entrada que intenta subir el monto o cambiar permisos no altera el res
       creada_en: "2026-11-27T18:30:00.000Z",
       evaluado_en: EVALUADO_EN,
       edad_menor: 11,
+      riesgo_contexto: { historial_reciente: [], comercios_conocidos: [], contactos_conocidos: [] },
     });
-    assert.equal(r.clase, "evaluado");
+    assert.equal(r.clase, "evaluado"); // evaluación real del motor, no error_interno
     if (r.clase !== "evaluado") return;
     assert.equal(r.propuesta.billetera_id, BILLETERA); // lo fijó el backend
     assert.equal(r.decision.resultado_final, "BLOQUEAR"); // el motor manda
+    // Bloquea por la categoría prohibida (apuestas), no por un fallo interno.
+    assert.ok(r.decision.motivos.some((m) => m.codigo === "categoria_prohibida"));
+    assert.ok(!r.decision.motivos.some((m) => m.codigo === "error_interno"));
   } finally {
     await rt.close();
   }
