@@ -115,7 +115,7 @@ export function evaluarReglas(c: Contexto, soloGuardia = false): Fallo[] {
     }
   }
   for (const [campo, t] of [["mensaje_nino", nino], ["mensaje_padre", padre]]) for (const [nombre, f] of Object.entries(params.frases)) {
-    if ("solo_si_estado_no_es_ejecutada" in f && entrada.estado_propuesta === "ejecutada") continue;
+    if ("solo_si_estado_no_es_ejecutada" in f && f.solo_si_estado_no_es_ejecutada && entrada.estado_propuesta === "ejecutada") continue;
     const m = regex(f.regex, true).exec(t);
     if (m) add("R-FRA", f.gravedad as Gravedad, `${nombre}: ${f.descripcion}`, campo, m[0]);
   }

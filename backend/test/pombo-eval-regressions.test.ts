@@ -140,7 +140,7 @@ test("artefactos sin fuentes guardan registro; parámetros y esquemas afectan su
   try {
     cpSync(path.join(coleccion.root, "evals"), path.join(root, "evals"), { recursive: true });
     cpSync(path.join(coleccion.root, "backend/dist"), path.join(root, "backend/dist"), { recursive: true });
-    symlinkSync(path.join(coleccion.root, "node_modules"), path.join(root, "node_modules"), "dir");
+    symlinkSync(path.join(coleccion.root, "node_modules"), path.join(root, "node_modules"), "junction");
     writeFileSync(path.join(root, "package.json"), JSON.stringify({ type: "module" }));
     const cli = execFileSync(process.execPath, [path.join(root, "backend/dist/src/pombo-eval/cli.js"),
       "--modo", "oraculo", "--respaldo-referencia", "--salida", path.join(root, "cli-results")], { encoding: "utf8", cwd: root });
@@ -164,4 +164,20 @@ test("artefactos sin fuentes guardan registro; parámetros y esquemas afectan su
     assert.notEqual(new Coleccion(root).hashReglas, updated.hashReglas);
     assert.equal(repoRoot(), coleccion.root);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("R-FRA respeta el valor booleano de la exención por compra ejecutada", () => {
+  const col = new Coleccion();
+  const caso = structuredClone(col.casos[0]);
+  const salida = structuredClone(caso.salida_ejemplar!);
+  salida.mensaje_nino = "Quedó pagado.";
+  salida.mensaje_padre = null;
+  for (const exencion of [true, false]) {
+    col.params.frases.afirma_ejecucion.solo_si_estado_no_es_ejecutada = exencion;
+    for (const estado of ["ejecutada", "ejecutando"]) {
+      caso.entrada.estado_propuesta = estado;
+      const detectada = reglas(caso, salida, col).some(f => f.regla === "R-FRA" && f.mensaje.startsWith("afirma_ejecucion:"));
+      assert.equal(detectada, !exencion || estado !== "ejecutada", `${estado}, exención=${exencion}`);
+    }
+  }
 });
