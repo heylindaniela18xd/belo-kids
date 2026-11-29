@@ -26,6 +26,11 @@ export function formatArsMinorUnits(minorUnits: number, exponent = 2, moneda = "
   return `$${formatted} ${moneda}`;
 }
 
+function clampText(value: string, maxLen: number): string {
+  const trimmed = value.trim();
+  return trimmed.length <= maxLen ? trimmed : trimmed.slice(0, maxLen);
+}
+
 export function buildExplicacionContexto(params: {
   plantillaEdad: PlantillaEdad;
   ninoNombre: string;
@@ -38,10 +43,13 @@ export function buildExplicacionContexto(params: {
   decision: Pick<Decision, "resultado_final" | "momento" | "motivos" | "acciones" | "ttl_aprobacion_segundos">;
   saldo?: Pick<Saldo, "estado_billetera" | "disponible" | "moneda" | "exponente">;
 }): ExplicacionContexto {
-  const montoTexto = formatArsMinorUnits(
-    params.propuesta.monto.unidades_menores,
-    params.propuesta.monto.exponente,
-    params.propuesta.monto.moneda
+  const montoTexto = clampText(
+    formatArsMinorUnits(
+      params.propuesta.monto.unidades_menores,
+      params.propuesta.monto.exponente,
+      params.propuesta.monto.moneda
+    ),
+    80
   );
 
   const textos: { monto: string; monto_padre: string; [clave: string]: string } = {
@@ -50,19 +58,30 @@ export function buildExplicacionContexto(params: {
   };
 
   if (params.saldo) {
-    textos.disponible = formatArsMinorUnits(
-      params.saldo.disponible,
-      params.saldo.exponente,
-      params.saldo.moneda
+    textos.disponible = clampText(
+      formatArsMinorUnits(
+        params.saldo.disponible,
+        params.saldo.exponente,
+        params.saldo.moneda
+      ),
+      80
     );
   }
+
+  const motivosFiltrados =
+    params.decision.motivos.length > 0
+      ? params.decision.motivos.map((m) => ({ codigo: m.codigo, clase: m.clase }))
+      : [{ codigo: "cumple_reglas", clase: "informativo" as const }];
+
+  const safeAge = Math.min(17, Math.max(6, Math.trunc(params.ninoEdad)));
+  const safeName = clampText(params.ninoNombre, 40) || "Chico";
 
   return {
     tarea: "explicacion",
     etapa_pombo: etapaDesdePlantilla(params.plantillaEdad),
     nino: {
-      nombre: params.ninoNombre,
-      edad: params.ninoEdad,
+      nombre: safeName,
+      edad: safeAge,
     },
     tutor: { tratamiento: "tu mamá" },
     propuesta: {
@@ -74,9 +93,11 @@ export function buildExplicacionContexto(params: {
         exponente: params.propuesta.monto.exponente,
         moneda: params.propuesta.monto.moneda,
       },
-      ...(params.propuesta.comercio ? { comercio: { nombre: params.propuesta.comercio.nombre } } : {}),
+      ...(params.propuesta.comercio?.nombre
+        ? { comercio: { nombre: clampText(params.propuesta.comercio.nombre, 80) } }
+        : {}),
       ...(params.propuesta.contraparte?.nombre
-        ? { contraparte: { nombre: params.propuesta.contraparte.nombre } }
+        ? { contraparte: { nombre: clampText(params.propuesta.contraparte.nombre, 80) } }
         : {}),
     },
     estado_propuesta: params.estadoPropuesta,
@@ -84,11 +105,8 @@ export function buildExplicacionContexto(params: {
       resultado_final: params.decision.resultado_final,
       momento: params.decision.momento,
       // Filtrado estricto: solo codigo y clase, nunca detalle interno ni puntaje de riesgo.
-      motivos: params.decision.motivos.map((m) => ({
-        codigo: m.codigo,
-        clase: m.clase,
-      })),
-      acciones: [...params.decision.acciones],
+      motivos: motivosFiltrados,
+      acciones: [...new Set(params.decision.acciones)],
       ...(params.decision.ttl_aprobacion_segundos !== undefined
         ? { ttl_aprobacion_segundos: params.decision.ttl_aprobacion_segundos }
         : {}),
@@ -118,19 +136,21 @@ export function buildInterpretacionContexto(params: {
   mensajeNino: string;
   estadoUltimoPedido?: EstadoPropuesta;
 }): InterpretacionContexto {
+  const safeAge = Math.min(17, Math.max(6, Math.trunc(params.ninoEdad)));
+  const safeName = clampText(params.ninoNombre, 40) || "Chico";
   return {
     tarea: "interpretacion",
     turno_id: params.turnoId,
     etapa_pombo: etapaDesdePlantilla(params.plantillaEdad),
     nino: {
-      nombre: params.ninoNombre,
-      edad: params.ninoEdad,
+      nombre: safeName,
+      edad: safeAge,
     },
     billetera: {
       moneda: params.moneda,
       valor_hormiguita: 1000,
     },
-    mensaje_nino: params.mensajeNino,
+    mensaje_nino: clampText(params.mensajeNino, 500),
     ...(params.estadoUltimoPedido ? { estado_ultimo_pedido: params.estadoUltimoPedido } : {}),
   };
 }

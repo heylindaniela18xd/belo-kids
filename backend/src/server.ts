@@ -16,8 +16,10 @@ import type {
   Decision,
   EstadoPropuesta,
   PlantillaEdad,
+  PomboOutput,
   Propuesta,
   ReglaPolitica,
+  ResultadoEjecucion,
 } from "./contracts/types.ts";
 import { seedDemoDatabase } from "./db/demo-reset.ts";
 import { openSqliteDatabase } from "./db/sqlite.ts";
@@ -71,6 +73,48 @@ const REQUIRED_TYC_BLOCKS: Readonly<Record<PaisTyc, ReadonlyArray<string>>> = {
   BR: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5", "CHK_BR_ECA_6"],
   CO: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5", "CHK_CO_COL_7"],
 };
+
+function safeFilenameSegment(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64) || "billetera";
+}
+
+function buildPomboHttpPayload(
+  actor: ActorSession,
+  params: {
+    propuesta_id?: string;
+    etapa_pombo: string;
+    origen: string;
+    motivo_respaldo: string | null;
+    salida: PomboOutput;
+  }
+) {
+  if (actor.rol === "hijo") {
+    // Redacción estricta para perfil Kids: nunca exponer mensaje_padre ni señales/score de alerta_riesgo.
+    return {
+      ...(params.propuesta_id ? { propuesta_id: params.propuesta_id } : {}),
+      etapa_pombo: params.etapa_pombo,
+      origen: params.origen,
+      motivo_respaldo: params.motivo_respaldo,
+      mensaje_nino: params.salida.mensaje_nino,
+      mensaje_padre: null,
+      salida: {
+        decision_sugerida: params.salida.decision_sugerida,
+        propuesta: params.salida.propuesta,
+        mensaje_nino: params.salida.mensaje_nino,
+        datos_faltantes: params.salida.datos_faltantes,
+      },
+    };
+  }
+  return {
+    ...(params.propuesta_id ? { propuesta_id: params.propuesta_id } : {}),
+    etapa_pombo: params.etapa_pombo,
+    origen: params.origen,
+    motivo_respaldo: params.motivo_respaldo,
+    mensaje_nino: params.salida.mensaje_nino,
+    mensaje_padre: params.salida.mensaje_padre,
+    salida: params.salida,
+  };
+}
 
 function resolveActorFromRequest(families: FamiliesService, req: FastifyRequest): ActorSession {
   const headerUserId =
@@ -300,15 +344,38 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         if (actor.rol === "hijo") {
           const rows = db
             .prepare(
-              `SELECT propuesta_id FROM propuestas
+              `SELECT propuesta_id, ultimo_resultado_ejecucion_json FROM propuestas
                WHERE billetera_id = ?
                ORDER BY actualizada_en DESC
                LIMIT 10`
             )
-            .all(billeteraId) as Array<{ propuesta_id: string }>;
-          propuestasKids = rows.map((r) => orchestrator.obtenerVistaPropuesta(actor, r.propuesta_id));
+            .all(billeteraId) as Array<{
+            propuesta_id: string;
+            ultimo_resultado_ejecucion_json: string | null;
+          }>;
+          propuestasKids = rows.map((r) => {
+            const vista = orchestrator.obtenerVistaPropuesta(actor, r.propuesta_id, nowIso);
+            let motivoRechazoBelo:
+              | "aprobacion_proveedor_rechazada"
+              | "aprobacion_proveedor_vencida"
+              | null = null;
+            if (vista.estado === "fallida" && r.ultimo_resultado_ejecucion_json) {
+              try {
+                const resEj = JSON.parse(r.ultimo_resultado_ejecucion_json) as ResultadoEjecucion;
+                if (
+                  resEj.motivo_rechazo === "aprobacion_proveedor_rechazada" ||
+                  resEj.motivo_rechazo === "aprobacion_proveedor_vencida"
+                ) {
+                  motivoRechazoBelo = resEj.motivo_rechazo;
+                }
+              } catch {
+                // ignorar JSON malformado
+              }
+            }
+            return { ...vista, motivo_rechazo_belo: motivoRechazoBelo };
+          });
         } else {
-          bandejaPadre = orchestrator.listarBandejaPadre(actor, billeteraId);
+          bandejaPadre = orchestrator.listarBandejaPadre(actor, billeteraId, nowIso);
         }
 
         return reply.status(200).send({
@@ -396,7 +463,14 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         };
 
         const nombre = typeof body.nombre === "string" ? body.nombre.trim() : "";
-        if (!nombre || nombre.length > 30 || typeof body.edad !== "number" || !Number.isInteger(body.edad)) {
+        if (
+          !nombre ||
+          nombre.length > 30 ||
+          typeof body.edad !== "number" ||
+          !Number.isInteger(body.edad) ||
+          body.edad < 6 ||
+          body.edad > 17
+        ) {
           throw new DomainError({
             codigo: "validacion_esquema",
             httpStatus: 422,
@@ -421,6 +495,19 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           });
         }
 
+        const saldoInicial =
+          typeof body.saldo_inicial_unidades_menores === "number" &&
+          Number.isInteger(body.saldo_inicial_unidades_menores) &&
+          body.saldo_inicial_unidades_menores >= 0
+            ? body.saldo_inicial_unidades_menores
+            : 0;
+        const metaObjetivo =
+          typeof body.meta_objetivo_unidades_menores === "number" &&
+          Number.isInteger(body.meta_objetivo_unidades_menores) &&
+          body.meta_objetivo_unidades_menores > 0
+            ? body.meta_objetivo_unidades_menores
+            : 12000000;
+
         const nowIso = clock().toISOString();
         const randTag = randomUUID().replace(/-/g, "").slice(0, 8);
         const slug = nombre
@@ -441,63 +528,69 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           creado_en: nowIso,
         });
 
-        const bloques = [...REQUIRED_TYC_BLOCKS[pais]];
-        families.registrarAceptacionTyc(actor, {
-          id: randomUUID(),
-          titular_user_id: actor.usuario_id,
-          hijo_id: hijoId,
-          pais,
-          version_documento: docTyc.version_documento,
-          hash_documento_sha256: docTyc.hash_documento_sha256,
-          bloques_requeridos: bloques,
-          bloques_aceptados: bloques.map((bloque_id) => ({
-            bloque_id,
-            aceptado: true as const,
-            timestamp_utc: nowIso,
-          })),
-          fecha_hora_utc: nowIso,
-          dispositivo: {
-            ip_address: req.ip || "127.0.0.1",
-            user_agent: String(req.headers["user-agent"] || "belo-kids-web"),
-            app_version: "0.1.0",
-            platform: "web",
-          },
-          metodo_aceptacion: "clickwrap_explicit_checkboxes",
-          estado: "activo",
-        });
+        try {
+          const bloques = [...REQUIRED_TYC_BLOCKS[pais]];
+          families.registrarAceptacionTyc(actor, {
+            id: randomUUID(),
+            titular_user_id: actor.usuario_id,
+            hijo_id: hijoId,
+            pais,
+            version_documento: docTyc.version_documento,
+            hash_documento_sha256: docTyc.hash_documento_sha256,
+            bloques_requeridos: bloques,
+            bloques_aceptados: bloques.map((bloque_id) => ({
+              bloque_id,
+              aceptado: true as const,
+              timestamp_utc: nowIso,
+            })),
+            fecha_hora_utc: nowIso,
+            dispositivo: {
+              ip_address: req.ip || "127.0.0.1",
+              user_agent: String(req.headers["user-agent"] || "belo-kids-web"),
+              app_version: "0.1.0",
+              platform: "web",
+            },
+            metodo_aceptacion: "clickwrap_explicit_checkboxes",
+            estado: "activo",
+          });
 
-        const saldoInicial =
-          typeof body.saldo_inicial_unidades_menores === "number" &&
-          Number.isInteger(body.saldo_inicial_unidades_menores) &&
-          body.saldo_inicial_unidades_menores >= 0
-            ? body.saldo_inicial_unidades_menores
-            : 0;
+          const createdWallet = ledger.crearBilleteraParaHijo(actor, {
+            billetera_id: hijoId,
+            hijo_usuario_id: hijoId,
+            plantilla_edad: perfil.plantilla_edad,
+            saldo_inicial_unidades_menores: saldoInicial,
+            meta_inicial: {
+              meta_id: "meta_principal",
+              nombre: body.meta_nombre?.trim() || "Mi meta de ahorro",
+              objetivo_unidades_menores: metaObjetivo,
+              acumulado_inicial_unidades_menores: 0,
+            },
+            creada_en: nowIso,
+            evento_auditoria_id: `aud_wallet_${randTag}`,
+            correlacion_id: `corr_wallet_${randTag}`,
+          });
 
-        const createdWallet = ledger.crearBilleteraParaHijo(actor, {
-          billetera_id: hijoId,
-          hijo_usuario_id: hijoId,
-          plantilla_edad: perfil.plantilla_edad,
-          saldo_inicial_unidades_menores: saldoInicial,
-          meta_inicial: {
-            meta_id: "meta_principal",
-            nombre: body.meta_nombre?.trim() || "Mi meta de ahorro",
-            objetivo_unidades_menores:
-              typeof body.meta_objetivo_unidades_menores === "number" &&
-              body.meta_objetivo_unidades_menores > 0
-                ? body.meta_objetivo_unidades_menores
-                : 12000000,
-            acumulado_inicial_unidades_menores: 0,
-          },
-          creada_en: nowIso,
-          evento_auditoria_id: `aud_wallet_${randTag}`,
-          correlacion_id: `corr_wallet_${randTag}`,
-        });
-
-        return reply.status(201).send({
-          perfil,
-          saldo: createdWallet.saldo,
-          politica: createdWallet.politica,
-        });
+          return reply.status(201).send({
+            perfil,
+            saldo: createdWallet.saldo,
+            politica: createdWallet.politica,
+          });
+        } catch (onboardingErr) {
+          // Limpiar filas huérfanas si falla TyC o creación de billetera
+          try {
+            db.prepare("DELETE FROM aceptaciones_tyc WHERE hijo_id = ? AND familia_id = ?").run(
+              hijoId,
+              actor.familia_id
+            );
+            db.prepare("DELETE FROM usuarios WHERE usuario_id = ? AND familia_id = ?").run(
+              hijoId,
+              actor.familia_id
+            );
+          } catch {
+            // best-effort cleanup
+          }
+          throw onboardingErr;
+        }
       } catch (err) {
         return sendErrorEnvelope(reply, err);
       }
@@ -532,7 +625,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
             .header("Content-Type", "text/csv; charset=utf-8")
             .header(
               "Content-Disposition",
-              `attachment; filename="extracto-${billeteraId}-${periodoMes}.csv"`
+              `attachment; filename="extracto-${safeFilenameSegment(billeteraId)}-${safeFilenameSegment(periodoMes)}.csv"`
             )
             .send(csv);
         }
@@ -564,7 +657,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
             .header("Content-Type", "text/csv; charset=utf-8")
             .header(
               "Content-Disposition",
-              `attachment; filename="reporte-anual-${billeteraId}-${parsedYear}.csv"`
+              `attachment; filename="reporte-anual-${safeFilenameSegment(billeteraId)}-${parsedYear}.csv"`
             )
             .send(csv);
         }
@@ -661,15 +754,15 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         });
 
         const turno = await pombo.procesarTurno(contexto);
-        return reply.status(200).send({
-          propuesta_id: body.propuesta_id,
-          etapa_pombo: contexto.etapa_pombo,
-          origen: turno.origen,
-          motivo_respaldo: turno.motivoRespaldo ?? null,
-          mensaje_nino: turno.salida.mensaje_nino,
-          mensaje_padre: turno.salida.mensaje_padre,
-          salida: turno.salida,
-        });
+        return reply.status(200).send(
+          buildPomboHttpPayload(actor, {
+            propuesta_id: body.propuesta_id,
+            etapa_pombo: contexto.etapa_pombo,
+            origen: turno.origen,
+            motivo_respaldo: turno.motivoRespaldo ?? null,
+            salida: turno.salida,
+          })
+        );
       } catch (err) {
         return sendErrorEnvelope(reply, err);
       }
@@ -684,11 +777,11 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           mensaje_nino?: string;
         };
         const mensaje = typeof body.mensaje_nino === "string" ? body.mensaje_nino.trim() : "";
-        if (!body.billetera_id || !mensaje) {
+        if (!body.billetera_id || !mensaje || mensaje.length > 500) {
           throw new DomainError({
             codigo: "validacion_esquema",
             httpStatus: 422,
-            mensaje: "Se requiere 'billetera_id' y 'mensaje_nino'.",
+            mensaje: "Se requiere 'billetera_id' y 'mensaje_nino' (1 a 500 caracteres).",
           });
         }
 
@@ -734,29 +827,32 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         });
 
         const turno = await pombo.procesarTurno(contexto);
-        return reply.status(200).send({
-          etapa_pombo: contexto.etapa_pombo,
-          origen: turno.origen,
-          motivo_respaldo: turno.motivoRespaldo ?? null,
-          mensaje_nino: turno.salida.mensaje_nino,
-          mensaje_padre: turno.salida.mensaje_padre,
-          salida: turno.salida,
-        });
+        return reply.status(200).send(
+          buildPomboHttpPayload(actor, {
+            etapa_pombo: contexto.etapa_pombo,
+            origen: turno.origen,
+            motivo_respaldo: turno.motivoRespaldo ?? null,
+            salida: turno.salida,
+          })
+        );
       } catch (err) {
         return sendErrorEnvelope(reply, err);
       }
     });
 
-    // BK-13 / BK-31: Reiniciar base de demo (solo en modo simulado)
-    scoped.post("/demo/reset", async (_req, reply) => {
+    // BK-13 / BK-31: Reiniciar base de demo (solo Titular en modo simulado y fuera de production)
+    scoped.post("/demo/reset", async (req, reply) => {
       try {
-        if (beloReal !== null) {
+        if (beloReal !== null || config.appEnv === "production") {
           throw new DomainError({
             codigo: "sin_permiso",
             httpStatus: 403,
-            mensaje: "El reinicio de demo está deshabilitado cuando el puente real de Belo está activo.",
+            mensaje:
+              "El reinicio de demo solo está habilitado en entornos de demo simulados.",
           });
         }
+        const actor = resolveActorFromRequest(families, req);
+        assertIsTitular(actor, "reiniciar los datos de demo");
         const summary = seedDemoDatabase(db, contracts);
         return reply.status(200).send({ ok: true, summary });
       } catch (err) {

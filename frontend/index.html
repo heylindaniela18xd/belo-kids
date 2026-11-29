@@ -83,7 +83,10 @@
         banner.className = "bk-banner info";
         banner.textContent = "Reiniciando base de datos de demo...";
         try {
-          await window.BeloKidsShared.apiFetch("/demo/reset", { method: "POST" });
+          await window.BeloKidsShared.apiFetch("/demo/reset", {
+            actorId: "usr_mama_demo",
+            method: "POST",
+          });
           banner.className = "bk-banner ok";
           banner.textContent =
             "Demo reiniciada: Santi listo con $20.000 disponibles, $60.000 en la meta Bicicleta e historial base.";

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 
@@ -34,11 +34,16 @@ function sendSafeStaticFile(
     return reply.status(400).send({ error: { codigo: "ruta_invalida", mensaje: "Ruta fuera de directorio permitido." } });
   }
 
+  const normalizeCmp = (p: string) =>
+    process.platform === "win32" || process.platform === "darwin" ? p.toLowerCase() : p;
+
   const resolvedBase = path.resolve(baseDir);
   const candidate = path.resolve(resolvedBase, decoded);
-  const basePrefix = resolvedBase.endsWith(path.sep) ? resolvedBase : `${resolvedBase}${path.sep}`;
+  const cmpBase = normalizeCmp(resolvedBase);
+  const basePrefix = cmpBase.endsWith(path.sep) ? cmpBase : `${cmpBase}${path.sep}`;
+  const cmpCandidate = normalizeCmp(candidate);
 
-  if (candidate !== resolvedBase && !candidate.startsWith(basePrefix)) {
+  if (cmpCandidate !== cmpBase && !cmpCandidate.startsWith(basePrefix)) {
     return reply.status(403).send({ error: { codigo: "acceso_denegado", mensaje: "Ruta fuera del directorio permitido." } });
   }
 
@@ -57,7 +62,15 @@ function sendSafeStaticFile(
     return reply.status(404).send({ error: { codigo: "recurso_no_encontrado", mensaje: "Recurso no encontrado." } });
   }
 
-  const content = readFileSync(candidate);
+  // Defensa contra symlinks que escapen del directorio raíz permitido
+  const realBase = normalizeCmp(realpathSync(resolvedBase));
+  const realBasePrefix = realBase.endsWith(path.sep) ? realBase : `${realBase}${path.sep}`;
+  const realCandidate = normalizeCmp(realpathSync(candidate));
+  if (realCandidate !== realBase && !realCandidate.startsWith(realBasePrefix)) {
+    return reply.status(403).send({ error: { codigo: "acceso_denegado", mensaje: "Ruta fuera del directorio permitido." } });
+  }
+
+  const content = readFileSync(realCandidate);
   return reply
     .status(200)
     .header("Content-Type", contentType)

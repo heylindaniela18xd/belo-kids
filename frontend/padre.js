@@ -8,8 +8,8 @@
     session: null,
     walletState: null,
     auditData: null,
-    pomboCache: new Map(), // propuesta_id -> pombo explanation response
-    busy: false,
+    pomboCache: new Map(), // `${propuesta_id}:${estado}` -> pombo explanation response
+    inFlight: false,
   };
 
   const els = {
@@ -61,22 +61,36 @@
     });
   }
 
-  async function fetchPomboForProposal(billeteraId, propuestaId) {
-    if (state.pomboCache.has(propuestaId)) return state.pomboCache.get(propuestaId);
+  function pomboCacheKey(propuestaId, estado) {
+    return `${propuestaId}:${estado || ""}`;
+  }
+
+  async function fetchPomboForProposal(billeteraId, propuestaId, estado) {
+    const key = pomboCacheKey(propuestaId, estado);
+    if (state.pomboCache.has(key)) return state.pomboCache.get(key);
     try {
       const data = await S.apiFetch("/pombo/explicar", {
         actorId: state.actorId,
         method: "POST",
         body: { billetera_id: billeteraId, propuesta_id: propuestaId },
       });
-      state.pomboCache.set(propuestaId, data);
+      state.pomboCache.set(key, data);
       return data;
     } catch {
       return null;
     }
   }
 
+  function isUserEditingForm() {
+    if (state.activeTab === "reglas" || state.activeTab === "alta") return true;
+    const active = document.activeElement;
+    if (!active || !els.main.contains(active)) return false;
+    return ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName);
+  }
+
   async function loadAll({ silent = false } = {}) {
+    if (state.inFlight) return;
+    state.inFlight = true;
     if (!silent) els.loadingBanner.hidden = false;
     try {
       const session = await S.apiFetch("/session", { actorId: state.actorId });
@@ -95,12 +109,24 @@
         const bandeja = state.walletState.bandeja_padre;
         const pendientes = (bandeja?.aprobaciones || []).filter((a) => a.estado === "pendiente");
         const propuestas = bandeja?.propuestas || [];
-        const proposalsToExplain = [
-          ...pendientes.map((a) => a.propuesta_id),
-          ...propuestas.slice(0, 3).map((p) => p.propuesta.propuesta_id),
-        ];
-        const uniqueIds = [...new Set(proposalsToExplain)].slice(0, 5);
-        await Promise.all(uniqueIds.map((pid) => fetchPomboForProposal(state.selectedWalletId, pid)));
+        const byId = new Map(propuestas.map((p) => [p.propuesta.propuesta_id, p.estado]));
+        const targets = [];
+        const seen = new Set();
+        for (const ap of pendientes) {
+          if (!seen.has(ap.propuesta_id)) {
+            seen.add(ap.propuesta_id);
+            targets.push({ id: ap.propuesta_id, estado: byId.get(ap.propuesta_id) || "pendiente_aprobacion" });
+          }
+        }
+        for (const p of propuestas.slice(0, 3)) {
+          if (!seen.has(p.propuesta.propuesta_id)) {
+            seen.add(p.propuesta.propuesta_id);
+            targets.push({ id: p.propuesta.propuesta_id, estado: p.estado });
+          }
+        }
+        await Promise.all(
+          targets.slice(0, 5).map((t) => fetchPomboForProposal(state.selectedWalletId, t.id, t.estado))
+        );
 
         if (state.activeTab === "auditoria") {
           state.auditData = await S.apiFetch(
@@ -112,10 +138,13 @@
 
       renderChildSelector();
       renderPendingBadge();
-      renderTab();
+      if (!silent || !isUserEditingForm()) {
+        renderTab();
+      }
     } catch (err) {
       showBanner("error", `No se pudo sincronizar con el backend: ${err.message}`);
     } finally {
+      state.inFlight = false;
       els.loadingBanner.hidden = true;
     }
   }
@@ -239,8 +268,8 @@
           <h3>Meta y Extractos (SQLite real)</h3>
           ${
             meta
-              ? `<p style="margin: 0 0 6px"><strong>${S.escapeHtml(meta.nombre)}</strong>: ${S.formatArs(meta.acumulado_unidades_menores)} de ${S.formatArs(meta.objetivo_unidades_menores)} (${meta.progreso_porcentaje}%)</p>
-                 <div class="bk-progress-track"><div class="bk-progress-fill" style="width:${Math.min(100, meta.progreso_porcentaje)}%"></div></div>
+              ? `<p style="margin: 0 0 6px"><strong>${S.escapeHtml(meta.nombre)}</strong>: ${S.formatArs(meta.acumulado_unidades_menores)} de ${S.formatArs(meta.objetivo_unidades_menores)} (${meta.porcentaje_progreso}%)</p>
+                 <div class="bk-progress-track"><div class="bk-progress-fill" style="width:${Math.min(100, meta.porcentaje_progreso)}%"></div></div>
                  <p class="bk-muted">Ahorro automático configurado: <strong>${meta.porcentaje_mesada}%</strong> de cada mesada.</p>`
               : `<p class="bk-muted">Sin meta configurada.</p>`
           }
@@ -271,7 +300,9 @@
       </section>
     `;
 
-    document.getElementById("btn-mesada")?.addEventListener("click", async () => {
+    document.getElementById("btn-mesada")?.addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
       clearBanner();
       try {
         const res = await S.apiFetch(`/billeteras/${encodeURIComponent(ws.billetera_id)}/mesadas`, {
@@ -282,11 +313,13 @@
         });
         showBanner(
           "ok",
-          `Mesada acreditada: +${S.formatArs(res.monto_disponible_unidades_menores)} disponibles y +${S.formatArs(res.monto_ahorro_unidades_menores)} a la meta.`
+          `Mesada acreditada: +${S.formatArs(res.disponible_agregado_unidades_menores)} disponibles y +${S.formatArs(res.separado_a_meta_unidades_menores)} a la meta.`
         );
         await loadAll({ silent: true });
       } catch (err) {
         showBanner("error", err.message);
+      } finally {
+        btn.disabled = false;
       }
     });
 
@@ -390,7 +423,9 @@
               const propItem = propuestasRecientes.find((p) => p.propuesta.propuesta_id === ap.propuesta_id);
               const prop = propItem?.propuesta;
               const decision = propItem?.decision_inicial;
-              const pombo = state.pomboCache.get(ap.propuesta_id);
+              const pombo = state.pomboCache.get(
+                pomboCacheKey(ap.propuesta_id, propItem?.estado || "pendiente_aprobacion")
+              );
               const comercio = prop?.comercio?.nombre || prop?.categoria || "Compra";
               const monto = prop ? S.formatArs(prop.monto.unidades_menores, prop.monto.exponente) : "—";
               const motivos = S.formatMotivos(decision?.motivos || []);
@@ -430,13 +465,15 @@
         : `<ul class="bk-list">${propuestasRecientes
             .map((item) => {
               const p = item.propuesta;
+              const ultRes = item.ultimo_resultado_ejecucion;
               const st = S.describeProposalState(item.estado, "padre", {
-                expiraEn: item.aprobacion?.expira_en || item.ejecucion_ultima?.expira_en,
+                expiraEn: ultRes?.expira_en || item.aprobacion?.expira_en,
+                motivoRechazo: ultRes?.motivo_rechazo || null,
               });
-              const pombo = state.pomboCache.get(p.propuesta_id);
-              const needsConciliate = item.estado === "incierto" || item.estado === "pendiente_proveedor";
+              const pombo = state.pomboCache.get(pomboCacheKey(p.propuesta_id, item.estado));
+              const needsConciliate = item.estado === "incierta" || item.estado === "pendiente_proveedor";
               const needsManual = item.estado === "requiere_revision";
-              const comision = item.ejecucion_ultima?.comision;
+              const comision = ultRes?.comision || item.cotizacion?.comision || null;
               return `<li class="bk-list-item" style="flex-direction:column; align-items:stretch">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
                   <div>
@@ -549,9 +586,11 @@
   function renderReglasTab() {
     const ws = state.walletState;
     const pol = ws.politica;
+    const meta = ws.metas?.metas?.[0];
     const umbral = pol.reglas.find((r) => r.tipo === "limite_transaccion")?.max?.unidades_menores ?? 3000000;
     const semanal = pol.reglas.find((r) => r.tipo === "limite_semanal")?.max?.unidades_menores ?? 10000000;
-    const ahorro = pol.reglas.find((r) => r.tipo === "ahorro_automatico")?.porcentaje ?? 20;
+    const ahorroRule = pol.reglas.find((r) => r.tipo === "ahorro_automatico");
+    const ahorro = meta ? meta.porcentaje_mesada : ahorroRule?.activa ? ahorroRule.porcentaje : 0;
     const bloqueadas = pol.reglas.find((r) => r.tipo === "categorias_bloqueadas")?.valores || [];
     const isTitular = state.session?.actor?.rol === "padre";
 
@@ -595,7 +634,10 @@
           return { ...r, max: { ...r.max, unidades_menores: newSemanal } };
         }
         if (r.tipo === "ahorro_automatico") {
-          return { ...r, porcentaje: newAhorro };
+          if (newAhorro === 0) {
+            return { ...r, activa: false, porcentaje: Math.max(1, r.porcentaje || 1) };
+          }
+          return { ...r, activa: true, porcentaje: newAhorro };
         }
         return r;
       });
@@ -606,8 +648,19 @@
           method: "PUT",
           body: { reglas: updatedReglas },
         });
-        showBanner("ok", "Reglas actualizadas en SQLite (nueva versión de política registrada en auditoría).");
+        if (meta) {
+          await S.apiFetch(
+            `/billeteras/${encodeURIComponent(ws.billetera_id)}/metas/${encodeURIComponent(meta.meta_id)}/ahorro`,
+            {
+              actorId: state.actorId,
+              method: "PUT",
+              body: { porcentaje_mesada: newAhorro },
+            }
+          );
+        }
+        showBanner("ok", "Reglas y ahorro automático actualizados en SQLite.");
         await loadAll({ silent: true });
+        renderTab();
       } catch (err) {
         showBanner("error", err.message);
       }

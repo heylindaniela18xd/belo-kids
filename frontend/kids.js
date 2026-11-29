@@ -5,8 +5,9 @@
     actorId: new URLSearchParams(window.location.search).get("kid") || "kid_santi",
     activeTab: "inicio",
     walletState: null,
-    pomboCache: new Map(), // propuesta_id -> pombo explanation
+    pomboCache: new Map(), // `${propuesta_id}:${estado}` -> pombo explanation
     pomboInterpret: null,
+    inFlight: false,
   };
 
   const els = {
@@ -28,22 +29,36 @@
     els.alertBanner.textContent = "";
   }
 
-  async function fetchPomboForProposal(billeteraId, propuestaId) {
-    if (state.pomboCache.has(propuestaId)) return state.pomboCache.get(propuestaId);
+  function pomboCacheKey(propuestaId, estado) {
+    return `${propuestaId}:${estado || ""}`;
+  }
+
+  async function fetchPomboForProposal(billeteraId, propuestaId, estado) {
+    const key = pomboCacheKey(propuestaId, estado);
+    if (state.pomboCache.has(key)) return state.pomboCache.get(key);
     try {
       const data = await S.apiFetch("/pombo/explicar", {
         actorId: state.actorId,
         method: "POST",
         body: { billetera_id: billeteraId, propuesta_id: propuestaId },
       });
-      state.pomboCache.set(propuestaId, data);
+      state.pomboCache.set(key, data);
       return data;
     } catch {
       return null;
     }
   }
 
+  function isUserEditingForm() {
+    if (state.activeTab === "pedir" || state.activeTab === "meta") return true;
+    const active = document.activeElement;
+    if (!active || !els.main.contains(active)) return false;
+    return ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName);
+  }
+
   async function loadAll({ silent = false } = {}) {
+    if (state.inFlight) return;
+    state.inFlight = true;
     if (!silent) els.loadingBanner.hidden = false;
     try {
       const ws = await S.apiFetch(`/billeteras/${encodeURIComponent(state.actorId)}/estado`, {
@@ -54,13 +69,16 @@
 
       const latest = ws.propuestas_kids?.[0];
       if (latest?.propuesta_id) {
-        await fetchPomboForProposal(ws.billetera_id, latest.propuesta_id);
+        await fetchPomboForProposal(ws.billetera_id, latest.propuesta_id, latest.estado);
       }
 
-      renderTab();
+      if (!silent || !isUserEditingForm()) {
+        renderTab();
+      }
     } catch (err) {
       showBanner("error", `No pudimos cargar tu billetera: ${err.message}`);
     } finally {
+      state.inFlight = false;
       els.loadingBanner.hidden = true;
     }
   }
@@ -80,9 +98,12 @@
     const meta = ws.metas?.metas?.[0];
     const latest = ws.propuestas_kids?.[0];
     const latestState = latest
-      ? S.describeProposalState(latest.estado, "kids", { expiraEn: latest.expira_en })
+      ? S.describeProposalState(latest.estado, "kids", {
+          expiraEn: latest.expira_en,
+          motivoRechazo: latest.motivo_rechazo_belo || null,
+        })
       : null;
-    const pomboExp = latest ? state.pomboCache.get(latest.propuesta_id) : null;
+    const pomboExp = latest ? state.pomboCache.get(pomboCacheKey(latest.propuesta_id, latest.estado)) : null;
     const pomboMood = isFrozen ? "protegiendo" : latestState?.mood || "saludando";
 
     const latestCard = latest
@@ -109,7 +130,7 @@
               </div>
               <p style="margin:0">${S.escapeHtml(
                 pomboExp?.mensaje_nino ||
-                  latest.mensaje_nino ||
+                  latest.motivo_nino ||
                   latestState.detail ||
                   "Estoy acá para ayudarte a entender cómo va tu pedido."
               )}</p>
@@ -181,10 +202,10 @@
       <section class="bk-card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px">
           <h2 style="margin:0">Meta: ${S.escapeHtml(meta.nombre)}</h2>
-          <span class="bk-pill mint">${meta.progreso_porcentaje}%</span>
+          <span class="bk-pill mint">${meta.porcentaje_progreso}%</span>
         </div>
         <div class="bk-progress-track">
-          <div class="bk-progress-fill" style="width:${Math.min(100, meta.progreso_porcentaje)}%"></div>
+          <div class="bk-progress-fill" style="width:${Math.min(100, meta.porcentaje_progreso)}%"></div>
         </div>
         <div class="bk-metrics">
           <div class="bk-metric"><small>Ahorrado</small><strong>${S.formatArs(meta.acumulado_unidades_menores)}</strong></div>
@@ -223,6 +244,7 @@
         );
         showBanner("ok", `¡Genial! Separaste ${S.formatArs(ars * 100)} más para ${meta.nombre}.`);
         await loadAll({ silent: true });
+        renderTab();
       } catch (err) {
         showBanner("error", err.message);
       }
@@ -256,10 +278,10 @@
           <div class="bk-field">
             <label for="req-categoria">Categoría</label>
             <select id="req-categoria" ${isFrozen ? "disabled" : ""}>
-              <option value="educacion">Educación / Libros</option>
+              <option value="libros">Libros</option>
+              <option value="educacion">Educación</option>
               <option value="juegos">Juegos</option>
-              <option value="comidas">Comidas / Kiosco</option>
-              <option value="entretenimiento">Entretenimiento</option>
+              <option value="comida">Comida / Kiosco</option>
               <option value="transporte">Transporte</option>
               <option value="otros">Otros</option>
               <option value="apuestas">Apuestas (prohibida)</option>
@@ -295,7 +317,7 @@
     `;
 
     const presets = {
-      libro: { comercio: "Librería Escolar - Libro", monto: 12000, categoria: "educacion" },
+      libro: { comercio: "Librería Escolar - Libro", monto: 12000, categoria: "libros" },
       pase: { comercio: "Tienda de Juegos - Pase de temporada", monto: 45000, categoria: "juegos" },
       hormiga: { comercio: "Kiosco Digital - Mini recarga", monto: 2500, categoria: "juegos" },
       fraude: { comercio: "Casino Express Online", monto: 80000, categoria: "apuestas" },

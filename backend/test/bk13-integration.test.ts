@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { buildExplicacionContexto, buildInterpretacionContexto } from "../src/api/pombo-context.ts";
+import { resolveRepoRootFromModuleDir } from "../src/config/env.ts";
 import { seedDemoDatabase } from "../src/db/demo-reset.ts";
 import { buildServer } from "../src/server.ts";
 
@@ -284,7 +288,228 @@ test("BK-13 permisos BK-9/BK-20: extracto CSV, reporte anual solo Titular, conge
     });
     assert.equal(okAlta.statusCode, 201);
     assert.equal(okAlta.json().perfil.plantilla_edad, "14_17");
+
+    // Edad fuera de rango 6..17 es rechazada antes de escribir filas
+    const badAgeAlta = await runtime.app.inject({
+      method: "POST",
+      url: "/api/v1/hijos",
+      headers: { "x-actor-id": "usr_mama_demo" },
+      payload: { nombre: "Mayor", edad: 20, pais: "AR", tyc_aceptado: true },
+    });
+    assert.equal(badAgeAlta.statusCode, 422);
+    const orphanCount = runtime.db
+      .prepare("SELECT COUNT(*) AS n FROM usuarios WHERE nombre = 'Mayor'")
+      .get() as { n: number };
+    assert.equal(orphanCount.n, 0);
   } finally {
     await runtime.close();
+  }
+});
+
+test("BK-13 review regressions: redaccion Kids en Pombo, RBAC en demo/reset, validacion de entrada Gemini y categorias Kids", async () => {
+  const { runtime } = createTestServer();
+  try {
+    // 1. Crear propuesta y verificar que /pombo/explicar redacta mensaje_padre y alerta_riesgo para rol hijo
+    const reqRes = await runtime.app.inject({
+      method: "POST",
+      url: "/api/v1/solicitudes",
+      headers: {
+        "x-actor-id": "kid_santi",
+        "idempotency-key": "bk13_redact_test_01",
+      },
+      payload: {
+        billetera_id: "kid_santi",
+        tipo: "compra",
+        categoria: "comida",
+        monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+        comercio: { nombre: "Kiosco del Club" },
+      },
+    });
+    assert.equal(reqRes.statusCode, 200);
+    const propuestaId = reqRes.json().propuesta_id;
+
+    const pomboKidsRes = await runtime.app.inject({
+      method: "POST",
+      url: "/api/v1/pombo/explicar",
+      headers: { "x-actor-id": "kid_santi" },
+      payload: { billetera_id: "kid_santi", propuesta_id: propuestaId },
+    });
+    assert.equal(pomboKidsRes.statusCode, 200);
+    const pomboKids = pomboKidsRes.json();
+    assert.ok(typeof pomboKids.mensaje_nino === "string" && pomboKids.mensaje_nino.length > 0);
+    assert.equal(pomboKids.mensaje_padre, null);
+    assert.equal("alerta_riesgo" in pomboKids.salida, false);
+    assert.equal("mensaje_padre" in pomboKids.salida, false);
+
+    // 2. /pombo/interpretar rechaza mensaje_nino > 500 caracteres y redacta salida para Kids
+    const tooLongRes = await runtime.app.inject({
+      method: "POST",
+      url: "/api/v1/pombo/interpretar",
+      headers: { "x-actor-id": "kid_santi" },
+      payload: { billetera_id: "kid_santi", mensaje_nino: "a".repeat(501) },
+    });
+    assert.equal(tooLongRes.statusCode, 422);
+
+    const interpKidsRes = await runtime.app.inject({
+      method: "POST",
+      url: "/api/v1/pombo/interpretar",
+      headers: { "x-actor-id": "kid_santi" },
+      payload: { billetera_id: "kid_santi", mensaje_nino: "Quiero comprar un libro de 12000 pesos" },
+    });
+    assert.equal(interpKidsRes.statusCode, 200);
+    assert.equal(interpKidsRes.json().mensaje_padre, null);
+    assert.equal("alerta_riesgo" in interpKidsRes.json().salida, false);
+
+    // 3. Los constructores de contexto cumplen los esquemas de entrada de Gemini (validateEntry)
+    const expCtx = buildExplicacionContexto({
+      plantillaEdad: "10_13",
+      ninoNombre: "Santi con nombre largo".repeat(3),
+      ninoEdad: 11,
+      propuesta: {
+        tipo: "compra",
+        categoria: "libros",
+        recurrente: false,
+        monto: { unidades_menores: 1200000, exponente: 2, moneda: "ARS" },
+        comercio: { nombre: "Librería ".repeat(15) },
+      },
+      estadoPropuesta: "ejecutada",
+      decision: {
+        resultado_final: "PERMITIR",
+        momento: "evaluacion_inicial",
+        motivos: [],
+        acciones: [],
+        ttl_aprobacion_segundos: null,
+      },
+      saldo: {
+        estado_billetera: "activa",
+        disponible: 800000,
+        moneda: "ARS",
+        exponente: 2,
+      },
+    });
+    const expValid = runtime.contracts.validateEntry("explicacion", {
+      schema_version: "1.0.0",
+      etapa_pombo: expCtx.etapa_pombo,
+      nino: expCtx.nino,
+      tutor: expCtx.tutor,
+      propuesta: expCtx.propuesta,
+      estado_propuesta: expCtx.estado_propuesta,
+      decision: expCtx.decision,
+      saldo: expCtx.saldo,
+      textos: expCtx.textos,
+    });
+    assert.equal(expValid.valid, true, JSON.stringify(expValid.errors));
+
+    const intCtx = buildInterpretacionContexto({
+      turnoId: "turno_12345678",
+      plantillaEdad: "10_13",
+      ninoNombre: "Santi",
+      ninoEdad: 11,
+      moneda: "ARS",
+      mensajeNino: "Quiero comprar un libro",
+    });
+    const intValid = runtime.contracts.validateEntry("interpretacion", {
+      schema_version: "1.0.0",
+      turno_id: intCtx.turno_id,
+      etapa_pombo: intCtx.etapa_pombo,
+      nino: intCtx.nino,
+      billetera: intCtx.billetera,
+      mensaje_nino: intCtx.mensaje_nino,
+    });
+    assert.equal(intValid.valid, true, JSON.stringify(intValid.errors));
+
+    // 4. POST /demo/reset exige Titular y rechaza anónimos, Kids y Co-tutor
+    const anonReset = await runtime.app.inject({ method: "POST", url: "/api/v1/demo/reset" });
+    assert.equal(anonReset.statusCode, 401);
+
+    const kidReset = await runtime.app.inject({
+      method: "POST",
+      url: "/api/v1/demo/reset",
+      headers: { "x-actor-id": "kid_santi" },
+    });
+    assert.equal(kidReset.statusCode, 403);
+
+    const cotutorReset = await runtime.app.inject({
+      method: "POST",
+      url: "/api/v1/demo/reset",
+      headers: { "x-actor-id": "usr_cotutor_demo" },
+    });
+    assert.equal(cotutorReset.statusCode, 403);
+
+    const titularReset = await runtime.app.inject({
+      method: "POST",
+      url: "/api/v1/demo/reset",
+      headers: { "x-actor-id": "usr_mama_demo" },
+    });
+    assert.equal(titularReset.statusCode, 200);
+
+    // 5. Verificar que todas las categorías del <select> de frontend/kids.js son válidas en contrato
+    const repoRoot = resolveRepoRootFromModuleDir(import.meta.dirname);
+    const kidsJs = readFileSync(path.join(repoRoot, "frontend", "kids.js"), "utf8");
+    const validCategories = new Set([
+      "juegos",
+      "comida",
+      "transporte",
+      "libros",
+      "educacion",
+      "apuestas",
+      "cripto",
+      "adultos",
+      "prestamos",
+      "divisas",
+      "otros",
+    ]);
+    const optionValues = [...kidsJs.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]);
+    assert.ok(optionValues.length > 0);
+    for (const val of optionValues) {
+      assert.ok(validCategories.has(val), `Categoría inválida en frontend/kids.js: ${val}`);
+    }
+
+    // 6. Progreso de meta expone porcentaje_progreso numérico y permite configurar 0%
+    const setZeroRes = await runtime.app.inject({
+      method: "PUT",
+      url: "/api/v1/billeteras/kid_santi/metas/bici/ahorro",
+      headers: { "x-actor-id": "usr_mama_demo" },
+      payload: { porcentaje_mesada: 0 },
+    });
+    assert.equal(setZeroRes.statusCode, 200);
+
+    const estadoRes = await runtime.app.inject({
+      method: "GET",
+      url: "/api/v1/billeteras/kid_santi/estado",
+      headers: { "x-actor-id": "usr_mama_demo" },
+    });
+    assert.equal(estadoRes.statusCode, 200);
+    const meta = estadoRes.json().metas.metas[0];
+    assert.equal(typeof meta.porcentaje_progreso, "number");
+    assert.equal(meta.porcentaje_mesada, 0);
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("BK-13 demo/reset rechazado en APP_ENV=production", async () => {
+  const prodRuntime = buildServer({
+    sqlitePathOverride: ":memory:",
+    rawEnv: {
+      APP_ENV: "production",
+      HOST: "127.0.0.1",
+      PORT: "3000",
+      BELO_PROVIDER: "mock",
+      BELO_REAL_ENABLED: "false",
+      POMBO_PROVIDER: "mock",
+      POMBO_FORCE_MOCK: "true",
+    },
+  });
+  try {
+    seedDemoDatabase(prodRuntime.db, prodRuntime.contracts);
+    const res = await prodRuntime.app.inject({
+      method: "POST",
+      url: "/api/v1/demo/reset",
+      headers: { "x-actor-id": "usr_mama_demo" },
+    });
+    assert.equal(res.statusCode, 403);
+  } finally {
+    await prodRuntime.close();
   }
 });

@@ -134,10 +134,29 @@ window.BeloKidsShared = (() => {
   }
 
   /**
-   * Etiquetas y clases de estado alineadas con BK-8 y BK-13.
+   * Etiquetas y clases de estado alineadas con contracts/v1 (EstadoPropuesta), BK-8 y BK-13.
    */
   function describeProposalState(estado, role = "padre", extra = {}) {
     const exp = extra.expiraEn ? ` (vence ${formatDateTime(extra.expiraEn)})` : "";
+    const motivoRechazo = extra.motivoRechazo || null;
+
+    if (estado === "fallida" && motivoRechazo === "aprobacion_proveedor_rechazada") {
+      return {
+        label: "Aprobación rechazada en Belo",
+        pillClass: "danger",
+        mood: "triste",
+        detail: "Aprobación rechazada en Belo, sin débito.",
+      };
+    }
+    if (estado === "fallida" && motivoRechazo === "aprobacion_proveedor_vencida") {
+      return {
+        label: "Aprobación vencida en Belo",
+        pillClass: "danger",
+        mood: "triste",
+        detail: "Aprobación vencida en Belo (15 min), sin débito.",
+      };
+    }
+
     switch (estado) {
       case "ejecutada":
         return {
@@ -147,7 +166,6 @@ window.BeloKidsShared = (() => {
           detail: "Operación confirmada con débito registrado.",
         };
       case "pendiente_aprobacion":
-      case "esperando_aprobacion":
         return {
           label: "Pendiente en Belo Kids",
           pillClass: "warn",
@@ -156,6 +174,15 @@ window.BeloKidsShared = (() => {
             role === "padre"
               ? `Esperando tu decisión en Belo Kids${exp}.`
               : `Esperando la decisión en Belo Kids${exp}. Sin cobro todavía.`,
+        };
+      case "aprobada":
+      case "reservada":
+      case "ejecutando":
+        return {
+          label: "Procesando en Belo Kids",
+          pillClass: "warn",
+          mood: "husmeando",
+          detail: "Aprobada en Belo Kids; esperando confirmación final.",
         };
       case "pendiente_proveedor":
         return {
@@ -167,15 +194,15 @@ window.BeloKidsShared = (() => {
               ? `Belo Kids ya decidió; falta tu aprobación en Belo${exp}.`
               : `Aprobado en Belo Kids; esperando confirmación final en Belo${exp}.`,
         };
-      case "incierto":
+      case "incierta":
       case "requiere_revision":
         return {
-          label: estado === "incierto" ? "Resultado incierto (conciliar)" : "Requiere revisión manual",
+          label: estado === "incierta" ? "Resultado incierto (conciliar)" : "Requiere revisión manual",
           pillClass: "warn",
           mood: "protegiendo",
           detail: "Aún no hay confirmación final (solo success confirma movimiento de dinero).",
         };
-      case "rechazada_padre":
+      case "rechazada":
         return {
           label: "Rechazada en Belo Kids",
           pillClass: "danger",
@@ -189,25 +216,21 @@ window.BeloKidsShared = (() => {
           mood: "triste",
           detail: "Venció el plazo de aprobación en Belo Kids. Sin débito.",
         };
-      case "rechazada_proveedor":
-      case "aprobacion_rechazada_en_belo":
+      case "cancelada":
         return {
-          label: "Aprobación rechazada en Belo",
+          label: "Cancelada (billetera congelada)",
           pillClass: "danger",
-          mood: "triste",
-          detail: "Aprobación rechazada en Belo, sin débito.",
+          mood: "protegiendo",
+          detail: "Cancelada por seguridad al congelar la billetera, sin débito.",
         };
-      case "expirada_proveedor":
-      case "aprobacion_vencida_en_belo":
+      case "fallida":
         return {
-          label: "Aprobación vencida en Belo",
+          label: "Rechazada por el proveedor",
           pillClass: "danger",
           mood: "triste",
-          detail: "Aprobación vencida en Belo (15 min), sin débito.",
+          detail: "La operación no se completó y no hubo débito.",
         };
       case "bloqueada":
-      case "bloqueada_riesgo":
-      case "cancelada_billetera_congelada":
         return {
           label: "Bloqueada por seguridad",
           pillClass: "danger",
@@ -227,16 +250,24 @@ window.BeloKidsShared = (() => {
   function formatMotivos(motivos) {
     if (!Array.isArray(motivos) || motivos.length === 0) return "Sin motivos registrados";
     const labels = {
-      supera_umbral_aprobacion: "Supera umbral de aprobación",
-      categoria_bloqueada: "Categoría bloqueada",
-      limite_semanal_excedido: "Supera límite semanal",
+      umbral_aprobacion_superado: "Supera umbral de aprobación",
+      limite_transaccion_excedido: "Supera límite por operación",
+      limite_periodo_excedido: "Supera límite de período",
+      categoria_prohibida: "Categoría prohibida",
+      categoria_no_permitida: "Categoría requiere permiso",
+      divisas_cripto_menor_16: "Divisas/cripto bloqueado para menores de 16",
       saldo_insuficiente: "Saldo insuficiente",
       billetera_congelada: "Billetera congelada",
-      riesgo_alto: "Señal de fraude / riesgo alto",
-      gastos_hormiga: "Gastos hormiga repetidos",
       horario_bloqueado: "Horario nocturno bloqueado",
+      comercio_bloqueado: "Comercio bloqueado",
+      p2p_contacto_no_aprobado: "Contacto P2P fuera de agenda",
+      suscripcion_nueva: "Suscripción nueva requiere permiso",
+      aprobacion_obligatoria_por_edad: "Requiere permiso por etapa de edad",
+      riesgo_medio: "Riesgo medio (requiere permiso)",
+      riesgo_alto: "Señal de fraude / riesgo alto",
+      tipo_no_soportado: "Operación no soportada",
+      error_interno: "Error interno de evaluación",
       cumple_reglas: "Dentro de las reglas",
-      aprobacion_requerida_edad: "Requiere permiso por etapa de edad",
     };
     return motivos
       .map((m) => {
