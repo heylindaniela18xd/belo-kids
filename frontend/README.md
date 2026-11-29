@@ -293,3 +293,15 @@ Los Range no entendidos se ignoran (200); solo intervalos válidos imposibles
 reciben416. El filtro de voz preserva montos rotulados y fechas válidas al
 inspeccionar teléfonos. Con voz global no disponible no consulta nombres; cuando
 está disponible solo carga nombres y apodos de la familia de la billetera.
+
+
+### Tercera revisión BK-43
+
+El filtro de voz protege nombres completos y primeros nombres/apodos; no
+reemplaza cada palabra de un apellido o comercio (paz/luna/prueba). Un cambio
+exclusivo de voz conserva la validez financiera de los borradores de Pombo.
+El PUT parcial sin reglas ni permiso de voz mantiene el comportamiento de
+restaurar la plantilla; un cambio exclusivo de voz conserva reglas actuales.
+Las respuestas WebM, completas y parciales, comparten CSP y X-Frame-Options con
+el resto de archivos estáticos. Un fallo transitorio de saldos permite recuperar
+el panel sin repetir OAuth ni la confirmación humana de cuentas.

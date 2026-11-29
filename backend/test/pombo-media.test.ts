@@ -114,8 +114,10 @@ test("HTTP video: tipo, rangos Safari, sufijo, HEAD e intervalos inválidos", as
     const all = await r.app.inject({ url });
     assert.equal(all.statusCode, 200); assert.equal(all.headers["content-type"], "video/webm");
     assert.equal(all.headers["accept-ranges"], "bytes");
+    assert.equal(all.headers["x-frame-options"], "DENY"); assert.ok(all.headers["content-security-policy"]);
     const range = await r.app.inject({ url, headers: { range: "bytes=0-15" } });
     assert.equal(range.statusCode, 206); assert.equal(range.rawPayload.length, 16);
+    assert.equal(range.headers["x-frame-options"],all.headers["x-frame-options"]); assert.equal(range.headers["content-security-policy"],all.headers["content-security-policy"]);
     assert.equal(range.headers["content-range"], `bytes 0-15/${all.rawPayload.length}`);
     assert.deepEqual(range.rawPayload, all.rawPayload.subarray(0, 16));
     const suffix = await r.app.inject({ url, headers: { range: "bytes=-10" } });

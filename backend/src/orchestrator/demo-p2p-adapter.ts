@@ -9,6 +9,7 @@ interface PaymentRow { clave: string; propuesta: string; billetera: string; firm
 /** Adaptación P2P COP de la demo autorizada: nunca ejecuta compras/tarjetas ni reenvía un confirm. */
 export class DemoP2PAdapter implements BeloAdapter {
   readonly mode = "real" as const;
+  readonly requiresQuoteApproval = true;
   private readonly confirming = new Set<string>();
   private readonly quoting = new Set<string>();
   constructor(private readonly options: { db: DatabaseSync; contracts: ContractRegistry; bridge: BeloMcpBridge;
@@ -24,11 +25,16 @@ export class DemoP2PAdapter implements BeloAdapter {
       if (previous && previous.firma !== signature) throw new Error("La configuración financiera no coincide con la demo persistida; no se reinicia su presupuesto.");
       options.db.prepare("INSERT OR IGNORE INTO demo_p2p_config(id,firma) VALUES(1,?)").run(signature);
     });
+    // Un consentimiento local que nunca llegó a confirmar no se recupera tras un reinicio.
+    options.db.prepare("UPDATE demo_p2p_pagos SET aceptada_hash=NULL,aceptada_por=NULL WHERE comprometido=0").run();
   }
   private now() { return (this.options.clock?.() ?? new Date()).toISOString(); }
   private get(key: string) { return this.options.db.prepare("SELECT * FROM demo_p2p_pagos WHERE clave=?").get(key) as unknown as PaymentRow | undefined; }
   budget() {
     this.options.db.prepare("UPDATE demo_p2p_pagos SET estado='vencida' WHERE comprometido=0 AND estado IN ('cotizando','cotizada') AND julianday(expira)<=julianday(?)").run(this.now());
+    return this.budgetSnapshot();
+  }
+  private budgetSnapshot() {
     const row = this.options.db.prepare("SELECT COALESCE(SUM(CASE WHEN comprometido=1 THEN debito_cop ELSE 0 END),0) AS comprometido, COALESCE(SUM(CASE WHEN comprometido=0 AND estado IN ('cotizando','cotizada') THEN debito_cop ELSE 0 END),0) AS reservado FROM demo_p2p_pagos").get() as { comprometido: number; reservado: number };
     return { total: this.options.total, committed: row.comprometido, reserved: row.reservado, available: Math.max(0,this.options.total-row.comprometido-row.reservado), currency: "COP" };
   }
@@ -37,6 +43,12 @@ export class DemoP2PAdapter implements BeloAdapter {
     return row ? { quote_hash: row.cotizacion ? sha256Hex(canonicalJson(JSON.parse(row.cotizacion))) : null, approval_url: row.enlace,
       failure: row.estado === "limite_con_comision" ? "El importe más la comisión supera el límite por pago o el presupuesto disponible. Pedí un importe menor." : null,
       status: row.estado, committed: row.comprometido === 1, origin: this.options.origin, destination: this.options.shop } : null;
+  }
+  aprobacionCotizacionPendiente(proposal:string) {
+    return Boolean((this.options.db.prepare("SELECT aceptada_hash FROM demo_p2p_pagos WHERE propuesta=?").get(proposal) as {aceptada_hash:string|null}|undefined)?.aceptada_hash);
+  }
+  limpiarAprobacionCotizacion(proposal:string) {
+    this.options.db.prepare("UPDATE demo_p2p_pagos SET aceptada_hash=NULL,aceptada_por=NULL WHERE propuesta=? AND comprometido=0").run(proposal);
   }
   confirmacionRealEnCurso(proposal:string){return this.confirming.has(proposal);}
   cotizacionRealEnCurso(proposal:string){return this.quoting.has(proposal);}
@@ -48,7 +60,7 @@ export class DemoP2PAdapter implements BeloAdapter {
   registrarAprobacionCotizacion(proposal: string, reference: string, hash: string, actor: string) {
     const row = this.options.db.prepare("SELECT * FROM demo_p2p_pagos WHERE propuesta=?").get(proposal) as unknown as PaymentRow | undefined;
     if (!row?.cotizacion || row.estado !== "cotizada" || !row.expira || Date.parse(row.expira)<=Date.parse(this.now()) || row.referencia !== reference || sha256Hex(canonicalJson(JSON.parse(row.cotizacion))) !== hash) throw new BeloRequestNotSentError("La cotización cambió, fue cancelada o venció; pedí una nueva. No se envió ningún pago a Belo.");
-    this.options.db.prepare("UPDATE demo_p2p_pagos SET aceptada_hash=?,aceptada_por=? WHERE clave=?").run(hash,actor,row.clave);
+    return this.options.db.prepare("UPDATE demo_p2p_pagos SET aceptada_hash=?,aceptada_por=? WHERE clave=? AND aceptada_hash IS NULL").run(hash,actor,row.clave).changes===1;
   }
   private reject(request: SolicitudEjecucion, reason: ResultadoEjecucion["motivo_rechazo"] = "operacion_invalida"): ResultadoEjecucion {
     return { schema_version: "1.1.0", tipo_mensaje: "resultado_ejecucion", clave_idempotencia: request.clave_idempotencia, propuesta_id: request.propuesta_id,
@@ -87,7 +99,7 @@ export class DemoP2PAdapter implements BeloAdapter {
         this.options.contracts.assertValid("ejecucion",output);
         withImmediateTransaction(this.options.db,()=>{
           if(this.get(request.clave_idempotencia)?.estado!=="cotizando")throw new Error("La cotización quedó vencida o cancelada.");
-          if (!Number.isSafeInteger(debit) || debit>this.options.maxPayment || fee.unidades_menores>this.budget().available) { feeExceedsLimit = true; throw new Error("La comisión excede el presupuesto autorizado."); }
+          if (!Number.isSafeInteger(debit) || debit>this.options.maxPayment || fee.unidades_menores>this.budgetSnapshot().available) { feeExceedsLimit = true; throw new Error("La comisión excede el presupuesto autorizado."); }
           this.options.db.prepare("UPDATE demo_p2p_pagos SET estado='cotizada',referencia=?,cotizacion=?,debito_cop=?,expira=?,proveedor_json=? WHERE clave=?").run(quote.referencia_proveedor,JSON.stringify(output),debit,expires,JSON.stringify(quote.provider_payload??{}),request.clave_idempotencia);
         });
         return output;

@@ -4,9 +4,10 @@ const NAME_PARTICLES = new Set(["de", "del", "la", "las", "los", "el", "y", "e",
 export function speechText(text: string, privateValues: readonly string[]): string | null {
   let result = text.normalize("NFC");
   for (const value of privateValues) {
-    // El nombre completo sigue protegido; las partículas aisladas son lenguaje común.
+    // Protege el nombre completo y el primer nombre/apodo; no trata cada apellido
+    // o palabra de un comercio como identificador aislado.
     const normalized = value.normalize("NFC").trim();
-    const parts = [normalized, ...normalized.split(/\s+/u)]
+    const parts = [normalized, normalized.split(/\s+/u)[0]]
       .filter(p => p.length >= 2 && !NAME_PARTICLES.has(p.toLocaleLowerCase("es")));
     for (const part of new Set(parts)) {
       const escaped = part.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

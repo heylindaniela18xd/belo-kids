@@ -73,7 +73,7 @@ export function registerDemoBalances(app: FastifyInstance, options: {
         const result = await new RealBeloMcpBridge({ caller: readOnly }).consultarSaldoTitular(item.belotag);
         item.balances = result.saldos.map(value => ({ currency: value.currency, amount: value.amount_decimal, decimals: value.decimals }));
         item.updated = result.consultado_en; item.error = false;
-      } catch { bindingConfirmed = false; item.error = true; item.connected = false; item.balances = []; item.updated = null; }
+      } catch { item.error = true; item.balances = []; item.updated = null; }
       finally { delete item.pending; }
     })();
     return item.pending;

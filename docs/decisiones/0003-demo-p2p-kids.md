@@ -52,3 +52,11 @@ Este diseño no es apropiado para un servicio público ni cuentas reales de meno
 La prueba offline usa proveedores simulados y no mueve fondos. Activar OAuth y
 confirmar un pago requiere al titular frente a la cotización concreta. Documentar
 el resultado real solo después de obtener evidencia del proveedor.
+
+
+La integración reutiliza la pasarela `HolderMcpOrchestratorGateway` del titular,
+incluido su registro de operaciones y bloqueo por incertidumbre. La capacidad
+interna `requiresQuoteApproval` explicita el segundo consentimiento; el modo
+real no cambia por sí solo el flujo genérico. El adapter conserva el estado de
+ese consentimiento. Un cambio solo de voz permite confirmar borradores si toda
+la historia financiera intermedia sigue igual; no elimina versiones ni auditoría.

@@ -716,7 +716,7 @@ export class FamiliesService {
       const nuevaPlantilla = params.plantilla_edad ?? current.plantilla_edad;
       const nuevasReglas =
         params.reglas ??
-        (params.plantilla_edad === undefined ? current.reglas : buildTemplatePolicy({
+        (params.plantilla_edad === undefined && params.voz_pombo_habilitada !== undefined ? current.reglas : buildTemplatePolicy({
           billetera_id: current.billetera_id,
           familia_id: current.familia_id,
           plantilla_edad: nuevaPlantilla,
@@ -926,7 +926,7 @@ export class FamiliesService {
 
     return withImmediateTransaction(this.db, () => {
       const actual = this.obtenerPoliticaVigente(actor, row.billetera_id);
-      if (actual.version !== row.politica_version_base) {
+      if (actual.version !== row.politica_version_base && !this.reglasSinCambiosDesde(actor,row.billetera_id,row.politica_version_base)) {
         throw new DomainError({
           codigo: "hash_no_coincide",
           httpStatus: 409,

@@ -78,7 +78,7 @@ test("Panel Belo: fallo de lectura limpia el saldo en vez de presentarlo como vi
     await f.runtime.app.inject({ url: "/belo/demo/callback/origen?code=code&state=valid" });
     f.callers.origen.fail = true;
     const state = (await f.runtime.app.inject({ url: "/api/v1/demo/belo/estado", headers })).json();
-    assert.equal(state.accounts[0].error, true); assert.equal(state.accounts[0].connected, false);
+    assert.equal(state.accounts[0].error, true); assert.equal(state.accounts[0].connected, true);
     assert.deepEqual(state.accounts[0].balances, []); assert.equal(state.accounts[0].updated, null);
   } finally { await f.close(); }
 });

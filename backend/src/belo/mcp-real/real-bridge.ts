@@ -106,7 +106,12 @@ export class RealBeloMcpBridge implements BeloMcpBridge {
       throw new BeloResponseError("La cotización de Belo no coincide con el destino, la moneda o el monto pedidos.");
     }
     return {
-      debits: Array.isArray(data.debits) ? data.debits.map(value => { const debit = value as Record<string,unknown>; return parseBeloAmount(requireString(debit,"amount"),requireString(debit,"currency")); }) : undefined,
+      // Los débitos ajenos al contrato no invalidan el preview del titular.
+      // La demo exige el conjunto completo soportado; nunca filtrar solo los conocidos.
+      debits: (() => { try { return Array.isArray(data.debits) ? data.debits.map(value => {
+        const debit = value as Record<string,unknown>;
+        return parseBeloAmount(requireString(debit,"amount"),requireString(debit,"currency"));
+      }) : undefined; } catch { return undefined; } })(),
       exchange_rate: data.exchangeRate ?? null,
       provider_payload: data,
       referencia_proveedor: requireString(data, "id"),

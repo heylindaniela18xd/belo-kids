@@ -261,3 +261,9 @@ for(const enabled of [false,true])test(`HTTP voz: nombres de la familia solament
   else {assert.equal(reads,0);assert.equal(captured.length,0);assert.equal(response.json().respuesta_voz_id,null);}
  }finally{SpeechService.prototype.register=original;await r.close();}
 });
+
+test("Privacidad: no reemplaza palabras comunes de apellidos o nombres compuestos",()=>{
+ assert.equal(speechText("Tu pago de prueba está en revisión.",["Titular de prueba","Cotutor de prueba"]),"Tu pago de prueba está en revisión.");
+ assert.equal(speechText("La luna trae paz; mirá la cruz del mapa.",["Ana Paz","Juan Luna","María de la Cruz"]),"La luna trae paz; mirá la cruz del mapa.");
+ assert.equal(speechText("Ana Paz y Juan, tu pedido está listo.",["Ana Paz","Juan Luna"]),"amigo y amigo, tu pedido está listo.");
+});

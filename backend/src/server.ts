@@ -39,7 +39,7 @@ import {
 } from "./families/service.ts";
 import { LedgerService } from "./ledger/service.ts";
 import { createDemoPinVerifier } from "./demo/operator-pin.ts";
-import { DemoP2PAdapter } from "./orchestrator/demo-p2p-adapter.ts";
+import { createGuardedDemoP2PAdapter } from "./orchestrator/demo-p2p-runtime.ts";
 import { registerDemoBalances, type DemoBalanceCaller } from "./orchestrator/demo-balances.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
 import { PomboExplanationGateway } from "./orchestrator/pombo-explanation-gateway.ts";
@@ -347,7 +347,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const demoBalances = registerDemoBalances(app, { raw: options.rawEnv ?? process.env, config, repoRoot,
     isTitular: request => { try { return resolveActorFromRequest(families, request).rol === "padre"; } catch { return false; } }, callers: options.demoBalanceCallers });
   if(demoBalances.executionEnabled && dbPath === ":memory:" && !options.demoBalanceCallers) throw new Error("El pago real requiere una base persistente; no se reinicia su presupuesto en memoria.");
-  const demoPayments = demoBalances.paymentContext ? new DemoP2PAdapter({ db, contracts, ...demoBalances.paymentContext, clock }) : null;
+  const demoPayments = demoBalances.paymentContext ? createGuardedDemoP2PAdapter({ db, contracts, ...demoBalances.paymentContext, clock }) : null;
   if(demoPayments)demoBalances.attachBudget(()=>demoPayments.budget());
   const verifyDemoPin=demoPayments?createDemoPinVerifier((options.rawEnv??process.env).BELO_DEMO_OPERATOR_PIN_HASH??""):null;
   const orchestrator = demoPayments ? new ProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock,belo:demoPayments})

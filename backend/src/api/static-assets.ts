@@ -74,6 +74,10 @@ function sendSafeStaticFile(
     return reply.status(403).send({ error: { codigo: "acceso_denegado", mensaje: "Ruta fuera del directorio permitido." } });
   }
 
+  reply.type(contentType).header("X-Content-Type-Options", "nosniff")
+    .header("X-Frame-Options", "DENY")
+    .header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none'")
+    .header("Cache-Control", ext === ".html" ? "no-cache" : "public, max-age=300");
   // Safari y los lectores nativos de video solicitan intervalos; conservar el
   // mismo control de rutas y tipos antes de procesar Range.
   if (ext === ".webm") {
@@ -91,25 +95,13 @@ function sendSafeStaticFile(
       if (valid && (start >= stat.size || start > end)) {
         return reply.code(416).header("Content-Range", `bytes */${stat.size}`).send();
       }
-      if (valid) return reply.code(206).type(contentType).header("X-Content-Type-Options", "nosniff")
-        .header("Cache-Control", "public, max-age=300").header("Content-Range", `bytes ${start}-${end}/${stat.size}`)
+      if (valid) return reply.code(206).header("Content-Range", `bytes ${start}-${end}/${stat.size}`)
         .header("Content-Length", end - start + 1).send(headOnly ? Readable.from([]) : createReadStream(realCandidate, {start, end}));
     }
-    return reply.code(200).type(contentType).header("X-Content-Type-Options", "nosniff")
-      .header("Cache-Control", "public, max-age=300").header("Content-Length", stat.size)
+    return reply.code(200).header("Content-Length", stat.size)
       .send(headOnly ? Readable.from([]) : createReadStream(realCandidate));
   }
-  return reply
-    .status(200)
-    .header("Content-Type", contentType)
-    .header("X-Content-Type-Options", "nosniff")
-    .header("X-Frame-Options", "DENY")
-    .header(
-      "Content-Security-Policy",
-      "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none'"
-    )
-    .header("Cache-Control", ext === ".html" ? "no-cache" : "public, max-age=300")
-    .send(readFileSync(realCandidate));
+  return reply.status(200).send(readFileSync(realCandidate));
 }
 
 /**

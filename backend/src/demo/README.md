@@ -122,3 +122,24 @@ correctamente fechas antiguas con offset. Una tasa nula o exactamente unitaria
 es admisible solo con destino/importe coincidentes y un único débito COP por
 principal más comisión. Esto cubre respuestas equivalentes sin habilitar FX y
 no afirma una nueva prueba con el proveedor real.
+
+
+### Frontera y recuperación
+
+El orquestador consulta la capacidad `requiresQuoteApproval`, no el modo real.
+El adapter es dueño del consentimiento de cotización y sus estados persistidos;
+no se crean ni consultan tablas de demo desde el orquestador genérico. Un
+consentimiento que no llegó a comprometer un confirm se limpia al arrancar.
+
+La composición de ejecución usa `HolderMcpOrchestratorGateway` para sesión del
+titular adulto, destino permitido, máximo y bloqueo por transferencia incierta.
+La asignación de Kids y el presupuesto de demo siguen sus propias guardias.
+Una intención de confirm que falla antes del envío tiene una contrapartida
+explícita `belo_no_enviado` en la auditoría. Un fallo de saldo borra el importe y
+la frescura, pero conserva autorización/asociación: `ready` vuelve solo después
+de una lectura válida. Nunca se reenvía un confirm como parte de esa recuperación.
+
+La validación final del presupuesto usa una lectura sin barrido de vencimientos
+para que una cotización lenta conserve su principal reservado dentro de esa
+transacción. El puente compartido tolera débitos no representables en el contrato
+fiat; la demo rechaza el preview completo si falta el conjunto válido de débitos.

@@ -15,6 +15,9 @@ import type { BeloToolCaller, BeloToolCallResult } from "../src/belo/mcp-real/to
 import type { CotizacionEjecucion, Monto, ResultadoEjecucion, SolicitudEjecucion } from "../src/contracts/types.ts";
 import { DemoP2PAdapter } from "../src/orchestrator/demo-p2p-adapter.ts";
 import { seedCopPaymentDemo } from "../src/demo/cop-seed.ts";
+import { MockBeloAdapter } from "../src/belo/mock-adapter.ts";
+import { createGuardedDemoP2PAdapter } from "../src/orchestrator/demo-p2p-runtime.ts";
+import { ProposalOrchestrator } from "../src/orchestrator/proposal-orchestrator.ts";
 import { buildServer } from "../src/server.ts";
 import type { DemoBalanceCaller } from "../src/orchestrator/demo-balances.ts";
 
@@ -367,11 +370,12 @@ test("cotización aceptada pero nunca confirmada vence y libera; luego no se pue
 // ---------- Integración con el servidor: actor titular, política, congelación y rutas bloqueadas ----------
 
 class DemoCaller implements DemoBalanceCaller {
-  confirms = 0; previews = 0; amount = "500"; omitFee = false; quoteLifetime = 60000;
+  confirms = 0; previews = 0; amount = "500"; failBalances = false; omitFee = false; quoteLifetime = 60000;
   async connect() { return { estado: "conectado" as const }; }
   async finishAuthorization() {}
   async close() {}
   async callTool(name: string, args: Record<string, unknown>) {
+    if (name === "belo_get_balances" && this.failBalances) throw Error("temporary network failure");
     if (name === "belo_get_balances") return { isError: false, text: JSON.stringify({ data: [{ currencyCode: "COLt", available: "5000", decimals: 0 }] }) };
     if (name === "belo_preview_transfer") {
       this.previews++; this.amount = String(args.quoteAmount);
@@ -424,7 +428,7 @@ test("solo el titular confirma la cotización real: hijo y cotutor reciben 403 y
     }
     assert.equal(d.callers.origen.confirms, 0);
     assert.equal(d.final().estado, "ejecutando");
-    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as { n: number }).n, 0, "ningún rechazo deja una aprobación registrada");
+    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_p2p_pagos WHERE aceptada_hash IS NOT NULL").get() as { n: number }).n, 0, "ningún rechazo deja una aprobación registrada");
     // El titular sigue pudiendo confirmar esa misma cotización, una sola vez.
     const ok = await d.runtime.app.inject({ method: "POST", url: d.url, headers: d.titular, payload: d.payload });
     assert.equal(ok.statusCode, 200);
@@ -502,7 +506,7 @@ test("aprobación vencida con cotización vigente: no envía ni retiene reservas
     assert.equal(d.final().estado,"fallida");
     assert.equal(d.final().saldo.reservado,0);
     assert.equal(d.final().saldo.disponible,1500);
-    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
+    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_p2p_pagos WHERE aceptada_hash IS NOT NULL").get() as {n:number}).n,0);
     await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
     assert.equal(d.callers.origen.confirms,0);
   } finally {await d.cleanup();}
@@ -527,7 +531,7 @@ test("elegir rol Padre no autoriza pagos sin PIN privado", async () => {
       assert.equal(reply.statusCode,403);
     }
     assert.equal(d.callers.origen.confirms,0);
-    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
+    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_p2p_pagos WHERE aceptada_hash IS NOT NULL").get() as {n:number}).n,0);
     assert.equal((await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload})).statusCode,200);
     assert.equal(d.callers.origen.confirms,1);
   } finally {await d.cleanup();}
@@ -644,7 +648,7 @@ test("cotización caduca antes que aprobación: libera sin registrar consentimie
     const response=await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
     assert.equal(response.statusCode,200);assert.equal(d.callers.origen.confirms,0);
     assert.equal(d.final().estado,"fallida");assert.equal(d.final().saldo.reservado,0);
-    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
+    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_p2p_pagos WHERE aceptada_hash IS NOT NULL").get() as {n:number}).n,0);
   }finally{await d.cleanup();}
 });
 
@@ -656,7 +660,7 @@ test("confirm sin cuentas listas:409 no enviado, sin consentimiento ni lock inci
   const reply=await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
   assert.equal(reply.statusCode,409);assert.match(reply.json().error.mensaje,/No se envió/);
   assert.equal(reply.json().error.detalle.confirmacion_enviada,false);assert.equal(d.callers.origen.confirms,0);
-  assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
+  assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_p2p_pagos WHERE aceptada_hash IS NOT NULL").get() as {n:number}).n,0);
   await d.runtime.app.inject({method:"POST",url:"/api/v1/demo/belo/confirmar-cuentas",headers:d.titular,payload:{origin:"demo_origin",shop:"demo_shop_tag",identity_ack:true}});
   assert.equal((await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload})).statusCode,200);
   assert.equal(d.callers.origen.confirms,1);
@@ -670,7 +674,7 @@ test("rechazo al aceptar cotización cancelada devuelve409 antes de enviar",asyn
   const reply=await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
   assert.equal(reply.statusCode,409);assert.match(reply.json().error.mensaje,/No se envió/);
   assert.equal(d.callers.origen.confirms,0);
-  assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
+  assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_p2p_pagos WHERE aceptada_hash IS NOT NULL").get() as {n:number}).n,0);
  }finally{await d.cleanup();}
 });
 
@@ -695,3 +699,103 @@ for(const rate of [1,"1","1.000"]){
   finally{h.db.close();}
  });
 }
+
+for(const other of [0,400])test(`preview lento conserva principal reservado al validar comisión (otra reserva ${other})`,async()=>{
+ const h=harness();
+ try{
+  h.s.shape=q=>({...q,expira_en:new Date(h.s.now.getTime()+600000).toISOString()});
+  if(other)await h.adapter.ejecutar(request("pago_reserva_previa",other));
+  h.s.fee=200;h.s.shape=q=>{h.advance(121000);return {...q,expira_en:new Date(h.s.now.getTime()+60000).toISOString()};};
+  const attempt=h.adapter.ejecutar(request("pago_lento",1000));
+  if(other)await assert.rejects(attempt,/comisión/);else assert.equal((await attempt).tipo_mensaje,"cotizacion");
+  const b=h.adapter.budget();assert.ok(b.reserved+b.committed<=b.total);assert.equal(b.reserved,other?400:1200);
+ }finally{h.db.close();}
+});
+
+for(const debits of [[{currency:"USDT",amount:"0.001"}],[{currency:"COLt",amount:"bad"}],[{currency:"BTC"}]] as const){
+ test(`bridge compartido tolera débitos no soportados sin habilitarlos en demo: ${JSON.stringify(debits)}`,async()=>{
+  const caller=new PreviewCaller();caller.override={debits};
+  const bridge=new RealBeloMcpBridge({caller,now:()=>initial.toISOString()});
+  const quote=await bridge.cotizarTransferenciaTitular({titular_id:"demo_origin",belotag_destino:"demo_shop_tag",monto:cop(500),solicitada_en:initial.toISOString()});
+  assert.equal(quote.debits,undefined);assert.deepEqual(quote.monto,cop(500));
+  const h=harness();
+  try{
+   const adapter=new DemoP2PAdapter({db:h.db,contracts,bridge,origin:"demo_origin",shop:"demo_shop_tag",maxPayment:1500,total:1500,ready:()=>true,clock:()=>initial});
+   await assertNotQuoted(()=>adapter.ejecutar(request("pago_debito_no_soportado",500)));assert.equal(caller.confirms,0);
+  }finally{h.db.close();}
+ });
+}
+
+test("no enviado tiene contrapartida de auditoría y no retiene consentimiento",async()=>{
+ const d=await startQuotedPayment();
+ try{
+  await d.runtime.app.inject({method:"POST",url:"/api/v1/demo/belo/cuentas/origen/conectar",headers:d.titular});
+  const reply=await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});assert.equal(reply.statusCode,409);
+  const events=d.runtime.db.prepare("SELECT payload_json FROM eventos_auditoria WHERE propuesta_id=? ORDER BY secuencia").all(d.proposal) as Array<{payload_json:string}>;
+  const entries=events.map(e=>JSON.parse(e.payload_json));
+  assert.ok(entries.some(e=>e.accion==="ejecucion_rechazada"&&e.payload.confirmacion_enviada===false));
+  assert.equal(d.callers.origen.confirms,0);assert.ok(d.runtime.audit.verifyFamilyAuditChain("fam_demo_01").valid);
+  assert.equal(d.runtime.db.prepare("SELECT name FROM sqlite_master WHERE name='demo_quote_approvals'").get(),undefined);
+ }finally{await d.cleanup();}
+});
+
+
+test("fallo temporal de saldo conserva cuentas y confirmación; una lectura buena recupera ready",async()=>{
+ const d=await startQuotedPayment();const realNow=Date.now;
+ try{
+  Date.now=()=>realNow()+20000;d.callers.origen.failBalances=true;
+  let response=(await d.runtime.app.inject({url:"/api/v1/demo/belo/estado",headers:d.titular})).json();
+  assert.equal(response.ready,false);assert.equal(response.account_binding_confirmed,true);
+  assert.equal(response.accounts[0].connected,true);assert.deepEqual(response.accounts[0].balances,[]);
+  d.callers.origen.failBalances=false;
+  response=(await d.runtime.app.inject({url:"/api/v1/demo/belo/estado",headers:d.titular})).json();
+  assert.equal(response.ready,true);assert.equal(response.account_binding_confirmed,true);
+  assert.equal(d.callers.origen.confirms,0);
+ }finally{Date.now=realNow;await d.cleanup();}
+});
+
+test("la demo usa la guardia del titular y bloquea previews con transferencias inciertas",async()=>{
+ const d=await startQuotedPayment();
+ try{
+  const existing=d.runtime.db.prepare("SELECT titular_id,estado FROM transferencias_titular_belo").get() as {titular_id:string;estado:string};
+  assert.equal(existing.titular_id,"usr_mama_demo");assert.equal(existing.estado,"cotizada");
+  d.runtime.db.prepare("UPDATE transferencias_titular_belo SET estado='incierta'").run();
+  const child=d.runtime.families.resolveActorSession("kid_santi");
+  let view=await d.runtime.orchestrator.procesarSolicitud(child,{billetera_id:"kid_santi",idempotency_key:"guard_blocked_01",tipo:"transferencia_p2p",monto:cop(100),categoria:"otros",contraparte:{contacto_id:"demo_shop",nombre:"Tienda de prueba"}});
+  view=await d.runtime.orchestrator.decidirAprobacion(d.adult,{aprobacion_id:view.aprobacion!.aprobacion_id,resultado:"aprobar",hash_propuesta:view.hash_propuesta,idempotency_key:"guard_blocked_02"});
+  assert.equal(view.estado,"fallida");assert.equal(d.callers.origen.previews,1);assert.equal(d.callers.origen.confirms,0);
+ }finally{await d.cleanup();}
+});
+
+test("otro adapter real sin capacidad de aprobación no hereda tablas ni pausa de demo",async()=>{
+ const runtime=buildServer({rawEnv:{APP_ENV:"test",POMBO_PROVIDER:"mock",POMBO_FORCE_MOCK:"true"},sqlitePathOverride:":memory:",clock:()=>initial});
+ try{
+  seedCopPaymentDemo(runtime.db,runtime.contracts,1500,initial.toISOString());
+  const mock=new MockBeloAdapter({db:runtime.db,contracts:runtime.contracts,clock:()=>initial});
+  const belo={mode:"real" as const,ejecutar:mock.ejecutar.bind(mock),consultarOperacion:mock.consultarOperacion.bind(mock),gestionarTarjeta:mock.gestionarTarjeta.bind(mock)};
+  const o=new ProposalOrchestrator({db:runtime.db,contracts:runtime.contracts,audit:runtime.audit,families:runtime.families,ledger:runtime.ledger,approvals:runtime.approvals,belo,clock:()=>initial});
+  assert.equal(runtime.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'demo_quote_%' OR name='demo_p2p_pagos'").get(),undefined);
+  const child=runtime.families.resolveActorSession("kid_santi"),adult=runtime.families.resolveActorSession("usr_mama_demo");
+  let view=await o.procesarSolicitud(child,{billetera_id:"kid_santi",idempotency_key:"generic_real_001",tipo:"transferencia_p2p",monto:cop(100),categoria:"otros",contraparte:{contacto_id:"demo_shop",nombre:"Tienda"}});
+  view=await o.decidirAprobacion(adult,{aprobacion_id:view.aprobacion!.aprobacion_id,resultado:"aprobar",hash_propuesta:view.hash_propuesta,idempotency_key:"generic_real_002"});
+  assert.equal(view.estado,"ejecutada");
+ }finally{await runtime.close();}
+});
+
+
+test("pasarela protegida conserva incertidumbre tras reinicio y concilia sin reenviar",async()=>{
+ const h=harness();
+ try{
+  seedCopPaymentDemo(h.db,contracts,1500,initial.toISOString());h.s.outcome="incierto";
+  const options={db:h.db,contracts,bridge:h.bridge,origin:"demo_origin",shop:"demo_shop_tag",maxPayment:1500,total:1500,ready:()=>true,clock:()=>h.s.now};
+  const first=createGuardedDemoP2PAdapter(options),r=request("pago_guard_restart",500);
+  const quote=await first.ejecutar(r) as CotizacionEjecucion;
+  first.registrarAprobacionCotizacion(r.propuesta_id,quote.referencia_proveedor,sha256Hex(canonicalJson(quote)),"usr_mama_demo");
+  const confirm={...r,fase:"confirmar" as const,referencia_proveedor:quote.referencia_proveedor};
+  assert.equal((await first.ejecutar(confirm) as ResultadoEjecucion).resultado,"incierto");
+  const second=createGuardedDemoP2PAdapter(options);
+  assert.equal((await second.ejecutar(confirm) as ResultadoEjecucion).resultado,"incierto");
+  assert.equal((await second.consultarOperacion(consulta(confirm))).hallazgo,"encontrada_confirmada");
+  assert.equal(h.s.confirms,1);assert.equal(second.budget().committed,500);
+ }finally{h.db.close();}
+});

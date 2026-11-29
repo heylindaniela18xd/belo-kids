@@ -326,10 +326,6 @@ export class ProposalOrchestrator {
     this.clock = options.clock ?? (() => new Date());
     this.maxReconciliationAttempts = options.maxReconciliationAttempts ?? 3;
     this.db.exec(ORCHESTRATOR_SQLITE_DDL);
-    if (this.belo.mode === "real") {
-      this.db.exec("CREATE TABLE IF NOT EXISTS demo_quote_approvals (propuesta_id TEXT PRIMARY KEY, referencia TEXT NOT NULL, hash TEXT NOT NULL, actor TEXT NOT NULL, aprobada_en TEXT NOT NULL)");
-      if(this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='demo_p2p_pagos'").get())this.db.exec("DELETE FROM demo_quote_approvals WHERE propuesta_id IN (SELECT propuesta FROM demo_p2p_pagos WHERE comprometido=0)");
-    }
   }
 
   public async procesarSolicitud(
@@ -1017,7 +1013,7 @@ export class ProposalOrchestrator {
   }
 
   public vencerCotizacionesReales(actor:ActorSession,billeteraId:string):void {
-    if(this.belo.mode!=="real")return;
+    if(this.belo.requiresQuoteApproval!==true)return;
     this.ledger.obtenerSaldo(actor,billeteraId);
     const nowIso=this.nowIso(),now=Date.parse(nowIso);
     const rows=this.db.prepare("SELECT * FROM propuestas WHERE billetera_id=? AND estado='ejecutando'").all(billeteraId) as unknown as PropuestaRow[];
@@ -1029,13 +1025,13 @@ export class ProposalOrchestrator {
       const approvalExpired=approval && Date.parse(approval.expira_en)<=now;
       if(!approvalExpired && (quote?Date.parse(quote.expira_en)>now:Date.parse(current.actualizada_en)+120000>now))return;
       this.belo.cancelarCotizacionNoEnviada?.(row.propuesta_id);
-      this.db.prepare("DELETE FROM demo_quote_approvals WHERE propuesta_id=?").run(row.propuesta_id);
+      this.belo.limpiarAprobacionCotizacion?.(row.propuesta_id);
       this.handlePreConfirmFailure({propuesta:JSON.parse(current.propuesta_json) as Propuesta,correlacionId:current.correlacion_id,nowIso,isNotSent:true,reason:approvalExpired?"aprobacion_vencida_sin_confirmar":quote?"cotizacion_vencida_sin_confirmar":"cotizacion_interrumpida_sin_confirmar"});
     });
   }
 
   public async confirmarCotizacionReal(actor: ActorSession, input: { propuesta_id: string; referencia_proveedor: string; hash_cotizacion: string }): Promise<PropuestaViewPadre> {
-    if (actor.rol !== "padre" || this.belo.mode !== "real" || !this.belo.registrarAprobacionCotizacion) throw new DomainError({codigo:"sin_permiso",httpStatus:403,mensaje:"Solo el titular puede aprobar la cotización real."});
+    if (actor.rol !== "padre" || this.belo.requiresQuoteApproval !== true || !this.belo.registrarAprobacionCotizacion) throw new DomainError({codigo:"sin_permiso",httpStatus:403,mensaje:"Solo el titular puede aprobar la cotización real."});
     let row=this.getPropuestaRowOrNotFound(input.propuesta_id);
     assertSameFamilyOrNotFound(actor,row.familia_id,row.billetera_id);
     this.vencerCotizacionesReales(actor,row.billetera_id);
@@ -1059,16 +1055,14 @@ export class ProposalOrchestrator {
     }
     try {
       const accepted=withImmediateTransaction(this.db,()=>{
-        const previous=this.db.prepare("SELECT propuesta_id FROM demo_quote_approvals WHERE propuesta_id=?").get(row.propuesta_id);
-        if(previous)return false;
-        this.belo.registrarAprobacionCotizacion!(row.propuesta_id,input.referencia_proveedor,input.hash_cotizacion,actor.usuario_id);
-        this.db.prepare("INSERT INTO demo_quote_approvals(propuesta_id,referencia,hash,actor,aprobada_en) VALUES(?,?,?,?,?)").run(row.propuesta_id,input.referencia_proveedor,input.hash_cotizacion,actor.usuario_id,nowIso);
+        if(this.belo.aprobacionCotizacionPendiente?.(row.propuesta_id))return false;
+        if(!this.belo.registrarAprobacionCotizacion!(row.propuesta_id,input.referencia_proveedor,input.hash_cotizacion,actor.usuario_id))return false;
         this.audit.appendInTx({evento_id:this.nextId("aud"),ts:nowIso,familia_id:row.familia_id,billetera_id:row.billetera_id,propuesta_id:row.propuesta_id,correlacion_id:row.correlacion_id,actor:{tipo:"padre",id:actor.usuario_id},accion:"aprobacion_decidida",de_estado:"ejecutando",a_estado:"ejecutando",motivos:[],payload:{aprobacion_cotizacion_real:true,referencia_proveedor:input.referencia_proveedor,hash_cotizacion:input.hash_cotizacion},explicacion:null});
         return true;
       });
       if(accepted){
         try { await this.reintentarConfirmTrasNoEncontrada(actor,row,JSON.parse(row.propuesta_json) as Propuesta,nowIso,true); }
-        finally { if(this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false)this.db.prepare("DELETE FROM demo_quote_approvals WHERE propuesta_id=?").run(row.propuesta_id); }
+        finally { if(this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false)this.belo.limpiarAprobacionCotizacion?.(row.propuesta_id); }
       }
     } catch(error) {
       if(error instanceof BeloRequestNotSentError && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false){
@@ -1089,8 +1083,8 @@ export class ProposalOrchestrator {
     assertSameFamilyOrNotFound(actor, row.familia_id, row.billetera_id);
 
     if(this.belo.confirmacionRealEnCurso?.(row.propuesta_id))return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,nowIso);
-    const realConfirmPending = this.belo.mode === "real" && row.estado === "ejecutando" && Boolean(this.db.prepare("SELECT propuesta_id FROM demo_quote_approvals WHERE propuesta_id=?").get(row.propuesta_id));
-    const realNeedsReview=this.belo.mode==="real" && row.estado==="requiere_revision" && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===true;
+    const realConfirmPending = this.belo.requiresQuoteApproval === true && row.estado === "ejecutando" && this.belo.aprobacionCotizacionPendiente?.(row.propuesta_id)===true;
+    const realNeedsReview=this.belo.requiresQuoteApproval===true && row.estado==="requiere_revision" && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===true;
     if (row.estado !== "incierta" && row.estado !== "pendiente_proveedor" && !realConfirmPending && !realNeedsReview) {
       return this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso);
     }
@@ -1865,9 +1859,9 @@ export class ProposalOrchestrator {
       return;
     }
 
-    // En real se conserva la reserva y la cotización; el titular debe aprobar esa
+    // Si el adapter requiere aprobación de cotización, se conserva la reserva; el titular debe aprobar esa
     // cotización exacta en una acción posterior antes de enviar el confirm.
-    if (this.belo.mode === "real") return;
+    if (this.belo.requiresQuoteApproval === true) return;
 
     // Guardia previa al confirm (03-estados §6): entre cotizar y confirmar pudo congelarse la billetera,
     // cambiar la propuesta o la reserva, o vencer la cotización.
@@ -2398,7 +2392,10 @@ export class ProposalOrchestrator {
         resultado = raw;
       }
     } catch (error) {
-      if(primeraConfirmacionReal && error instanceof BeloRequestNotSentError && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false)throw error;
+      if(primeraConfirmacionReal && error instanceof BeloRequestNotSentError && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false){
+        withImmediateTransaction(this.db,()=>this.audit.appendInTx({evento_id:this.nextId("aud"),ts:this.nowIso(),familia_id:row.familia_id,billetera_id:row.billetera_id,propuesta_id:row.propuesta_id,correlacion_id:row.correlacion_id,actor:{tipo:"sistema",id:"orquestador"},accion:"ejecucion_rechazada",de_estado:desde,a_estado:desde,motivos:[],payload:{motivo:"belo_no_enviado",fase:"confirmar",confirmacion_enviada:false,referencia_proveedor:cotizacion.referencia_proveedor},explicacion:null}));
+        throw error;
+      }
       if (error instanceof ExecutionGuardError) {
         if(primeraConfirmacionReal && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false){
           this.belo.cancelarCotizacionNoEnviada?.(row.propuesta_id);
