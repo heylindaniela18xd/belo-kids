@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
 import { formatAnnualTaxReportCsv, formatMonthlyStatementCsv } from "./api/csv-reports.ts";
@@ -42,6 +43,7 @@ import {
   createSimulatedProposalOrchestrator,
 } from "./orchestrator/proposal-orchestrator.ts";
 import { PomboRuntime } from "./pombo/runtime.ts";
+import { SpeechService } from "./pombo/speech-service.ts";
 
 export interface BuildServerOptions {
   rawEnv?: Record<string, string | undefined>;
@@ -49,6 +51,7 @@ export interface BuildServerOptions {
   sqlitePathOverride?: string;
   clock?: () => Date;
   approvalTtlSeconds?: number;
+  speechFetch?: typeof fetch;
 }
 
 export interface BackendRuntime {
@@ -342,6 +345,13 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     validarSalida: (payload) => contracts.validate("pombo-output", payload),
     validarEntrada: (tarea, entrada) => contracts.validateEntry(tarea, entrada),
   });
+  const speech = new SpeechService(options.rawEnv ?? process.env,
+    dbPath === ":memory:" ? null : `${dbPath}.pombo-voice-usage.json`, clock, options.speechFetch);
+  function registerSpeech(wallet: string, stage: PlantillaEdad, text: string, extraPrivate: string[] = []): string | null {
+    const names = db.prepare("SELECT nombre FROM usuarios").all() as Array<{ nombre: string }>;
+    const nicknames = db.prepare("SELECT apodo FROM perfiles_kids_detalle").all() as Array<{ apodo: string }>;
+    return speech.register(wallet, stage, text, [...names.map(n => n.nombre), ...nicknames.map(n => n.apodo), ...extraPrivate].filter(Boolean));
+  }
 
   const app = Fastify({
     logger: false,
@@ -558,6 +568,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
             ? {
                 version: politica.version,
                 plantilla_edad: politica.plantilla_edad,
+                voz_pombo_habilitada: politica.voz_pombo_habilitada === true,
+                voz_pombo_disponible: speech.available(politica.plantilla_edad),
                 umbral_unidades_menores: umbralRule?.max.unidades_menores ?? null,
                 limite_semanal_unidades_menores: semanalRule?.max.unidades_menores ?? null,
               }
@@ -593,13 +605,18 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         const body = (req.body ?? {}) as {
           plantilla_edad?: PlantillaEdad;
           reglas?: ReglaPolitica[];
+          voz_pombo_habilitada?: boolean;
         };
+        if (body.voz_pombo_habilitada !== undefined && typeof body.voz_pombo_habilitada !== "boolean") {
+          throw unprocessable("El permiso de audio debe ser booleano.");
+        }
         const nowIso = clock().toISOString();
         const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
         const updated = families.actualizarPolitica(actor, {
           billetera_id: billeteraId,
           plantilla_edad: body.plantilla_edad,
           reglas: body.reglas,
+          voz_pombo_habilitada: body.voz_pombo_habilitada,
           evento_auditoria_id: `aud_pol_${randTag}`,
           correlacion_id: `corr_pol_${randTag}`,
           actualizada_en: nowIso,
@@ -793,6 +810,32 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     });
 
     // BK-13 / BK-36: Explicación de Pombo (par espejo niño + padre, con respaldo automático sin bloqueo)
+    // Solo referencias opacas del servidor. Nunca se admite texto libre para facturar TTS.
+    scoped.post("/pombo/voz", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const body = req.body as Record<string, unknown> | null;
+        if (!body || typeof body !== "object" || Array.isArray(body) ||
+            Object.keys(body).some(k => !["billetera_id", "respuesta_id"].includes(k)) ||
+            typeof body.billetera_id !== "string" || typeof body.respuesta_id !== "string") {
+          throw unprocessable("Se requieren billetera_id y respuesta_id, sin texto adicional.");
+        }
+        const policy = families.obtenerPoliticaVigente(actor, body.billetera_id);
+        if (!speech.owns(body.respuesta_id, body.billetera_id)) return reply.status(204).send();
+        if (!policy.voz_pombo_habilitada) return reply.status(204).send();
+        const audio = speech.audio(body.respuesta_id, body.billetera_id);
+        const first = await audio.next();
+        if (first.done) return reply.status(204).send();
+        async function* bodyStream() {
+          try { yield first.value; yield* audio; }
+          finally { await audio.return(undefined); }
+        }
+        return reply.header("Content-Type", "audio/mpeg")
+          .header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff")
+          .send(Readable.from(bodyStream()));
+      } catch (err) { return sendErrorEnvelope(reply, err); }
+    });
+
     scoped.post("/pombo/explicar", async (req, reply) => {
       try {
         const actor = resolveActorFromRequest(families, req);
@@ -880,13 +923,14 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
         const turno = await pombo.procesarTurno(contexto);
         return reply.status(200).send(
-          buildPomboHttpPayload(actor, {
+          { ...buildPomboHttpPayload(actor, {
             propuesta_id: body.propuesta_id,
             etapa_pombo: contexto.etapa_pombo,
             origen: turno.origen,
             motivo_respaldo: turno.motivoRespaldo ?? null,
             salida: turno.salida,
-          })
+          }), respuesta_voz_id: registerSpeech(body.billetera_id, walletRow.plantilla_edad ?? "10_13",
+            turno.salida.mensaje_nino ?? "", [propuesta.comercio?.nombre ?? "", propuesta.contraparte?.nombre ?? ""]) }
         );
       } catch (err) {
         return sendErrorEnvelope(reply, err);

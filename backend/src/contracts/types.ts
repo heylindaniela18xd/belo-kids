@@ -137,7 +137,8 @@ export type ReglaPolitica =
     };
 
 export interface Politica {
-  schema_version: "1.1.0";
+  schema_version: "1.1.0" | "1.2.0";
+  voz_pombo_habilitada?: boolean;
   billetera_id: string;
   familia_id: string;
   version: number;

@@ -37,14 +37,17 @@
     const key = pomboCacheKey(propuestaId, estado);
     if (state.pomboCache.has(key)) return state.pomboCache.get(key);
     try {
+      window.PomboPanel.thinking();
       const data = await S.apiFetch("/pombo/explicar", {
         actorId: state.actorId,
         method: "POST",
         body: { billetera_id: billeteraId, propuesta_id: propuestaId },
       });
       state.pomboCache.set(key, data);
+      window.PomboPanel.answer(data, estado);
       return data;
     } catch {
+      window.PomboPanel.rest();
       return null;
     }
   }
@@ -65,6 +68,7 @@
         actorId: state.actorId,
       });
       state.walletState = ws;
+      window.PomboPanel.update(ws, state.actorId);
       els.kidBadge.textContent = `${ws.hijo.apodo || ws.hijo.nombre} · ${ws.hijo.edad} años`;
 
       const latest = ws.propuestas_kids?.[0];
@@ -374,16 +378,20 @@
       const msg = document.getElementById("pombo-msg").value.trim();
       if (!msg) return;
       try {
+        window.PomboPanel.thinking();
         state.pomboInterpret = await S.apiFetch("/pombo/interpretar", {
           actorId: state.actorId,
           method: "POST",
           body: { billetera_id: ws.billetera_id, mensaje_nino: msg },
         });
+        window.PomboPanel.answer(state.pomboInterpret);
         renderPedir();
       } catch (err) {
+        window.PomboPanel.rest();
         showBanner("error", err.message);
       }
     });
+    document.getElementById("pombo-msg").addEventListener("input", () => window.PomboPanel.listening());
   }
 
   function renderTarjeta() {

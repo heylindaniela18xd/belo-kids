@@ -19,6 +19,29 @@ npm run render -- Pombo-Movil-Bucle out/pombo-movil-bucle.webm --codec=vp8 --pix
 npm run render -- Pombo-Movil-Pensando out/pombo-movil-pensando.webm --codec=vp8 --pixel-format=yuva420p --image-format=png
 ```
 
+## BK-43: entrada y bucle de bebé y niño
+
+`Pombo-bebe-Entrada`, `Pombo-bebe-Bucle`, `Pombo-nino-Entrada` y
+`Pombo-nino-Bucle` articulan las piezas de los rigs existentes, sin redibujar a
+Pombo. Reusan el recorrido y los tiempos de `PomboMovil`: entrada de 440 frames
+(14,667 s), saludo desde el frame 200, bucle de 120 frames (4 s), siempre 30 fps.
+Niño conserva la cara original sin parpadeo por autorización del usuario; faltan
+ojos independientes y variantes de párpados. El encargo de deconstrucción se
+preparó como borrador de comentario para Jira BK-43.
+
+```sh
+npm run render -- Pombo-bebe-Entrada out/pombo-bebe-entrada.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
+npm run render -- Pombo-bebe-Bucle out/pombo-bebe-bucle.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
+npm run render -- Pombo-nino-Entrada out/pombo-nino-entrada.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
+npm run render -- Pombo-nino-Bucle out/pombo-nino-bucle.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
+```
+
+Las composiciones fuente son 1080×1920; los renders de revisión a escala 0,5 son
+540×960. Las evidencias locales están en `.ai/tasks/BK-43/evidencia/` del checkout
+principal. **Pendientes de aprobación visual antes de conectarlas a Kids.** No se
+han portado el maestro SVG ni el pensando vectorial a bebé/niño. El formato web,
+estados y presupuestos de poses se describen en [frontend/README.md](../frontend/README.md).
+
 ## Maestro SVG de Pombo adolescente
 
 En Remotion Studio, abre la carpeta `Pombo-vectorial`. `Pombo-Maestro-Secuencia` reúne el saludo, la escucha, la respuesta y el reposo en ocho segundos. Cada estado también tiene una composición propia. Las cinco composiciones usan el [mismo SVG maestro](public/maestros/pombo-adolescente-maestro.svg).

@@ -597,6 +597,13 @@
     els.main.innerHTML = `
       <section class="bk-card">
         <h2>Reglas vigentes de ${S.escapeHtml(ws.hijo.nombre)} (v${pol.version})</h2>
+        <div class="bk-field">
+          <label for="pombo-voice-permission">
+            <input id="pombo-voice-permission" type="checkbox" ${pol.voz_pombo_habilitada === true ? "checked" : ""} ${!isTitular ? "disabled" : ""} />
+            Permitir que Pombo hable con audio
+          </label>
+          <p class="bk-muted">Usa una voz de Sol. Tu hijo puede silenciarla. El permiso no cambia sus límites de gasto; el audio estará disponible cuando se complete su configuración.</p>
+        </div>
         ${!isTitular ? `<div class="bk-banner warn">Estás en sesión Co-tutor. Guardar cambios será rechazado por el backend (403) porque solo el Titular edita reglas.</div>` : ""}
         <form id="rules-form">
           <div class="bk-field">
@@ -618,6 +625,23 @@
         </form>
       </section>
     `;
+
+    document.getElementById("pombo-voice-permission").addEventListener("change", async (e) => {
+      const control = e.target;
+      control.disabled = true;
+      try {
+        await S.apiFetch(`/billeteras/${encodeURIComponent(ws.billetera_id)}/politica`, {
+          actorId: state.actorId, method: "PUT", body: { voz_pombo_habilitada: control.checked },
+        });
+        await loadAll({ silent: true });
+        renderTab();
+      } catch (err) {
+        control.checked = pol.voz_pombo_habilitada === true;
+        showBanner("error", err.message);
+      } finally {
+        control.disabled = !isTitular;
+      }
+    });
 
     document.getElementById("rules-form").addEventListener("submit", async (e) => {
       e.preventDefault();

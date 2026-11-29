@@ -130,7 +130,7 @@ window.BeloKidsShared = (() => {
       "durmiendo",
     ]);
     if (!allowed.has(fileMood)) fileMood = "base";
-    return `/pombo/${folder}/pombo-${folder}-${fileMood}.png`;
+    return `/app/assets/pombo/${folder}/pombo-${folder}-${fileMood}.png`;
   }
 
   /**

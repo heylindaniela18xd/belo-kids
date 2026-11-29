@@ -101,6 +101,15 @@ const individual = rigs.map((rig) => {
 function Root() {
   return <>
     <Folder name="Pombo-movil">
+      {['bebe', 'nino'].map(stage => {
+        const rig = rigs.find(rig => rig.pose === `pombo-${stage}-saludando`);
+        return <Folder key={stage} name={`Movil-${stage}`}>
+          <Composition id={`Pombo-${stage}-Entrada`} component={PomboMovil} durationInFrames={mobileFrames}
+            fps={fps} width={mobileWidth} height={mobileHeight} defaultProps={{fondo: 'transparent', rig, bucle: false}} />
+          <Composition id={`Pombo-${stage}-Bucle`} component={PomboMovil} durationInFrames={mobileLoopFrames}
+            fps={fps} width={mobileWidth} height={mobileHeight} defaultProps={{fondo: 'transparent', rig, bucle: true}} />
+        </Folder>;
+      })}
       <Composition id="Pombo-Movil-Entrada" component={PomboMovil} durationInFrames={mobileFrames}
         fps={fps} width={mobileWidth} height={mobileHeight} schema={z.object({fondo: z.string(), bucle: z.literal(false)})}
         defaultProps={{fondo: 'transparent', bucle: false}} />

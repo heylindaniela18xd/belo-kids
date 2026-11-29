@@ -1,0 +1,140 @@
+# Pombo en Kids · BK-43
+
+## Estado de la entrega local
+
+El panel y la voz usan las rutas de BK-13/BK-36 presentes en `52b775d`.
+No se presupone que BK-37/PR 16 esté mezclado. Las secuencias largas nuevas
+de bebé y niño se entregan para revisión visual: todavía **no están conectadas
+a la web**, siguiendo el punto de aprobación de BK-43. El panel usa poses PNG
+existentes optimizadas; no debe presentarse como integración de A2 terminada.
+
+## A1: estados comunes
+
+| Estado | Disparador real | Bebé | Niño | Adolescente |
+| --- | --- | --- | --- | --- |
+| Entrada | Abrir el panel con el botón Pombo | saludando | saludando | saludando |
+| Reposo | Conversación abierta, sin espera ni audio | base | base | base |
+| Escucha | Escribir en la consulta | base | base | base |
+| Pensando | Petición pendiente de explicar o interpretar | husmeando | husmeando | husmeando |
+| Responde | Respuesta validada recibida o audio reproduciéndose | saludando | saludando | saludando |
+| Celebra | Estado ejecutada confirmado por el backend | celebrando | feliz | feliz |
+| Protege | Bloqueada/cancelada o billetera congelada | protegiendo | protegiendo | protegiendo |
+| Triste | Rechazada, fallida o expirada | triste | triste | triste |
+| Duerme | 30 s sin actividad en reposo, panel abierto | durmiendo | durmiendo | durmiendo |
+
+No se infiere autorización de pago a partir de lo que dice Pombo. Gemini y el
+respaldo validado pasan por el mismo estado de espera y respuesta. La etapa se
+toma de la billetera del hijo de la sesión. El cierre, cambio de pestaña del
+navegador o revocación del permiso detienen el audio. La respuesta queda en texto.
+
+Para la integración posterior a la revisión: reproducir entrada una vez
+(440 fotogramas / 14,667 s), encadenar bucle (120 fotogramas / 4 s), y conservar
+la fase/posición del saludo. El fotograma 200 inicia dos vueltas completas del
+bucle en la entrada. Bebé y niño usan el mismo guion espacial y temporal de
+`Pombo-Movil-Entrada`; niño conserva la cara sin parpadeo, aprobado por el usuario.
+No se recrearon el maestro SVG ni el pensando vectorial para esas dos etapas.
+
+## A3/A5: formato, peso y accesibilidad
+
+- PNG RGBA de 256 px de ancho para poses: compatibles por formato con Chrome,
+  Safari iPhone y Chrome Android. No se afirma una prueba física en esos móviles.
+- Máximo 160.000 bytes por pose y 800.000 por etapa (verificación offline en
+  `npm run verify:pombo-assets`). Tamaños del conjunto de siete poses: bebé
+  324.067 bytes, niño 360.869, adolescente 315.510. Solo se solicita la pose visible;
+  no se precargan las otras etapas ni los rigs de unos 16 MB.
+- Los WebM con alfa de revisión son de 540×960 a 30 fps. No se sirven a Kids aún.
+  El presupuesto y la solución final de transparencia de las secuencias largas
+  deben cerrarse después de revisar los renders; Safari no garantiza alfa WebM.
+  PNG es el respaldo obligatorio. No añadir un WebM opaco sobre la interfaz.
+- `prefers-reduced-motion`: pose fija; el panel no arranca videos. En la conexión
+  futura, la preferencia debe impedir incluso solicitar el video.
+- Botón en la cabecera y diálogo con nombre accesible, cierre, Escape, texto
+  alternativo y estado de espera. Pombo no se superpone a los controles del saldo.
+- No hay micrófono ni entrada de audio del niño.
+
+Regenerar las poses con las dependencias de video instaladas:
+
+```sh
+node video/scripts/export-web-poses.cjs
+npm run verify:pombo-assets
+```
+
+El exportador reusa FFmpeg de Remotion; acepta una ruta explícita a FFmpeg como
+primer argumento para otras plataformas. Los PNG resultantes se versionan y
+`npm run verify` no depende de Remotion ni de FFmpeg.
+
+## B1–B7: permiso y reproducción
+
+La política acepta `voz_pombo_habilitada` en revisión 1.2.0. Si falta, es falso.
+Solo el titular puede cambiarlo desde Padre. La opción crea una nueva versión
+sin regenerar reglas de dinero ni modificar saldos. Kids puede silenciar, pero
+no concederse el permiso. El estado reducido de la política expone permiso y
+disponibilidad, nunca la clave del proveedor.
+
+Para configurar el servidor, copiar los nombres de `backend/.env.example` a
+variables privadas del proceso. `SOL_API_KEY` solo se configura en el servidor;
+no se coloca en el frontend, informes ni archivos versionados. La voz queda
+apagada con `POMBO_VOICE_ENABLED=false` o sin clave, voces o términos confirmados.
+`SOL_MINORS_TERMS_APPROVED` solo se activa tras respuesta aceptable de Sol.
+
+El usuario confirmó para las tres etapas **México, masculina joven**, preset
+`v_5huxpwyxb8qsxo`, existente en el catálogo consultado el 2026-11-29.
+No hay voz infantil confirmada. No se sustituye el ID si no está disponible.
+La prueba neutra solo verifica esa voz, no su adecuación para menores.
+
+1. `/pombo/explicar` genera y valida la explicación con el runtime existente.
+   El servidor retiene una referencia opaca con vencimiento de diez minutos.
+2. `POST /api/v1/pombo/voz` exige identidad de sesión de demo y acceso a esa
+   billetera, permiso actual del titular y referencia propia. Solo admite
+   `billetera_id` y `respuesta_id`, nunca texto libre. La identidad sigue siendo
+   la cabecera local de demo, según el ADR; no es autenticación de producción.
+3. Se eliminan nombres/apodos conocidos y nombres de comercio/contraparte.
+   Correos, teléfonos, identificadores, direcciones evidentes, enlaces y etiquetas
+   provocan silencio. Solo se envían texto depurado, ID de voz, velocidad y
+   formato; ni el mensaje original del niño ni identificadores de la familia.
+   Esta barrera es determinista y conservadora, no un detector universal de datos
+   personales inventados por un modelo. La revisión de privacidad y términos
+   sigue siendo condición para habilitarla fuera de la prueba neutra.
+4. Consulta `free_remaining` antes de sintetizar. Sol documenta que consume el
+   saldo gratuito primero; el saldo total o de suscripción nunca lo sustituye.
+   Topes locales: 8 peticiones y 1.500 caracteres por hijo/día UTC; 2.500 caracteres
+   globales/día. Un proceso de servidor por base y cuenta reservada a esta demo:
+   otros consumidores externos podrían agotar el saldo entre consulta y síntesis.
+   Los contadores persisten en un JSON privado junto a la base SQLite, sin tocar
+   el esquema financiero; una reserva fallida o un stream cortado no se devuelve.
+5. Una síntesis en curso, separación mínima de 600 ms, referencia no reintentable,
+   y caché limitada a 16 audios cortos/4 MB. El texto largo se divide sin perder
+   caracteres por frases (o espacios si una frase excede 3.000 caracteres), aunque
+   el tope diario actual normalmente impide alcanzar ese tamaño. No se reintenta
+   automáticamente un TTS ni un stream interrumpido. Límite de 15 s por petición
+   incluyendo el cuerpo. 401/402 apagan; 429 respeta `Retry-After`; 5xx conserva texto.
+6. Kids empieza silenciado incluso con permiso. El toque «Escuchar a Pombo»
+   habilita reproducción mientras el panel está abierto; «Silenciar» permanece
+   visible. MSE `audio/mpeg` transmite fragmentos a un SourceBuffer en orden.
+   Sin ese soporte se descarga el audio completo como respaldo: no se denomina
+   reproducción incremental. Un bloqueo de autoplay conserva el texto.
+
+Solo las explicaciones de propuestas generan audio por ahora. La interpretación
+de texto conserva la respuesta visual sin enviar el mensaje del niño a TTS.
+Mientras suena se mantiene «responde» y al terminar vuelve a reposo.
+
+## B0/B8: evidencia y límites pendientes
+
+Documentación oficial consultada: [API](https://www.buildsol.ai/docs) y
+[guía](https://www.buildsol.ai/sol-api.md), 2026-11-29. REST con Bearer, binario
+MP3 incremental, máximo 3.000 caracteres Unicode, sin reintentos a ciegas. No se
+encontró divergencia en el contrato TTS respecto del ticket. La documentación
+aclara además el orden gratuito → suscripción → recargas.
+
+Consultas reales: catálogo, controles y saldo. Saldo inicial gratuito 10.000;
+renovación anunciada `2026-12-01T00:00:00+00:00`. Prueba real única: «Hola, soy
+Pombo. Estoy aquí para ayudarte.» (42 caracteres), 52.608 bytes MP3, 24 kHz mono,
+3,288 s. Saldo gratuito posterior 9.958; saldo de suscripción sin cambios. No hubo
+clonación, borrado, traducción, transcripción ni lotes.
+
+Las pruebas automatizadas usan `fetch` simulado: binario, Unicode, cancelación,
+timeout, 401/402/429/5xx, permisos, referencias y cuotas. No consumen saldo.
+Los borradores de consulta a Sol y comentario de ojos para Jira están en el
+directorio local `.ai/communications/drafts/`, pendientes de aprobación para envío.
+Faltan aprobación visual de las secuencias, integración final de A2 y pruebas en
+dispositivos; términos aceptables de Sol antes de habilitar voz en uso infantil.

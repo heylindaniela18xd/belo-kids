@@ -16,6 +16,7 @@
           <span id="kid-badge" class="bk-pill mint">Santi · 11 años</span>
           <a class="bk-btn small" href="/padre" target="_blank" rel="noopener">Abrir Padre</a>
           <button id="btn-refresh" class="bk-btn small">Actualizar</button>
+          <button id="pombo-open" class="bk-btn mint small" aria-haspopup="dialog" aria-controls="pombo-panel">Pombo</button>
         </div>
       </header>
 
@@ -36,7 +37,19 @@
       </p>
     </div>
 
+    <dialog id="pombo-panel" aria-labelledby="pombo-title">
+      <div class="bk-pombo-panel-header">
+        <h2 id="pombo-title">Pombo te acompaña</h2>
+        <button id="pombo-close" class="bk-btn small">Cerrar</button>
+      </div>
+      <button id="pombo-mute" class="bk-btn small" aria-pressed="false" disabled>Escuchar a Pombo</button>
+      <img id="pombo-actor" width="240" height="240" alt="Pombo" loading="lazy" />
+      <p id="pombo-status" class="bk-muted" role="status">Pombo está con vos</p>
+      <p id="pombo-answer" aria-live="polite">Cuando hagas un pedido, te voy a contar qué pasó.</p>
+      <p class="bk-muted">Las compras siguen las reglas de tu familia y los permisos de tus adultos.</p>
+    </dialog>
     <script src="/app/app-shared.js"></script>
+    <script src="/app/pombo-panel.js"></script>
     <script src="/app/kids.js"></script>
   </body>
 </html>

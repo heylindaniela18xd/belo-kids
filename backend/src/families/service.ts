@@ -683,6 +683,7 @@ export class FamiliesService {
     params: {
       billetera_id: string;
       plantilla_edad?: PlantillaEdad;
+      voz_pombo_habilitada?: boolean;
       reglas?: ReglaPolitica[];
       evento_auditoria_id: string;
       correlacion_id: string;
@@ -690,13 +691,18 @@ export class FamiliesService {
     }
   ): Politica {
     const editadaPor = assertCanEditPolicy(actor);
+    if (params.voz_pombo_habilitada !== undefined &&
+        (actor.rol !== "padre" || typeof params.voz_pombo_habilitada !== "boolean")) {
+      throw new DomainError({ codigo: "sin_permiso", httpStatus: 403,
+        mensaje: "Solo el titular puede cambiar el permiso de audio de Pombo." });
+    }
 
     return withImmediateTransaction(this.db, () => {
       const current = this.obtenerPoliticaVigente(actor, params.billetera_id);
       const nuevaPlantilla = params.plantilla_edad ?? current.plantilla_edad;
       const nuevasReglas =
         params.reglas ??
-        buildTemplatePolicy({
+        (params.plantilla_edad === undefined ? current.reglas : buildTemplatePolicy({
           billetera_id: current.billetera_id,
           familia_id: current.familia_id,
           plantilla_edad: nuevaPlantilla,
@@ -706,10 +712,13 @@ export class FamiliesService {
           version: current.version + 1,
           vigente_desde: params.actualizada_en,
           editada_por: editadaPor,
-        }).reglas;
+        }).reglas);
 
       const nuevaPolitica: Politica = {
-        schema_version: "1.1.0",
+        schema_version: params.voz_pombo_habilitada !== undefined ? "1.2.0" : current.schema_version,
+        ...(params.voz_pombo_habilitada !== undefined || current.voz_pombo_habilitada !== undefined
+          ? { voz_pombo_habilitada: params.voz_pombo_habilitada ?? current.voz_pombo_habilitada ?? false }
+          : {}),
         billetera_id: current.billetera_id,
         familia_id: current.familia_id,
         version: current.version + 1,
