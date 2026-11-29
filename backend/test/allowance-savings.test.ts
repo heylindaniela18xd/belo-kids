@@ -9,6 +9,8 @@ import { DomainError } from "../src/families/authorization.ts";
 import { FamiliesService } from "../src/families/service.ts";
 import {
   LedgerService,
+  MAX_UNIDADES_MENORES_OPERACION,
+  MAX_UNIDADES_MENORES_SALDO,
   calcularDivisionAhorroMesada,
 } from "../src/ledger/service.ts";
 import { buildServer } from "../src/server.ts";
@@ -321,7 +323,6 @@ test("BK-12 HTTP: endpoints de mesada y metas en Fastify aplican RBAC, exponen p
       },
       payload: {
         unidades_menores: 5000000,
-        now_iso: "2026-11-27T18:00:00.000Z",
       },
     });
     assert.equal(resMesada.statusCode, 200);
@@ -339,7 +340,6 @@ test("BK-12 HTTP: endpoints de mesada y metas en Fastify aplican RBAC, exponen p
       },
       payload: {
         unidades_menores: 5000000,
-        now_iso: "2026-11-27T18:01:00.000Z",
       },
     });
     assert.equal(resMesadaReplay.statusCode, 200);
@@ -354,7 +354,6 @@ test("BK-12 HTTP: endpoints de mesada y metas en Fastify aplican RBAC, exponen p
       },
       payload: {
         unidades_menores: 500000,
-        now_iso: "2026-11-27T18:02:00.000Z",
       },
     });
     assert.equal(resAporte.statusCode, 200);
@@ -374,6 +373,341 @@ test("BK-12 HTTP: endpoints de mesada y metas en Fastify aplican RBAC, exponen p
     assert.equal(metasBody.disponible_unidades_menores, 5500000);
     assert.equal(metasBody.ahorrado_en_metas_unidades_menores, 7500000);
     assert.equal(metasBody.metas[0].acumulado_unidades_menores, 7500000);
+  } finally {
+    await runtime.close();
+  }
+});
+
+// --- Revisión PR 13 ---------------------------------------------------------------------------
+
+function insertarMetaExtra(
+  db: ReturnType<typeof openSqliteDatabase>,
+  metaId: string,
+  porcentaje: number
+) {
+  db.prepare(
+    `INSERT INTO metas_ahorro (
+      meta_id, billetera_id, familia_id, nombre, objetivo, acumulado, porcentaje_mesada, activa, creada_en
+    ) VALUES (?, 'kid_santi', 'fam_demo_01', ?, 5000000, 0, ?, 1, '2026-11-28T00:00:00.000Z')`
+  ).run(metaId, metaId, porcentaje);
+}
+
+function mesadaParams(clave: string, unidades: number, tag: string) {
+  return {
+    billetera_id: "kid_santi",
+    clave_idempotencia: clave,
+    propuesta_id: `prop_${tag}`,
+    unidades_menores: unidades,
+    movimiento_mesada_id: `mov_mesada_${tag}`,
+    movimiento_ahorro_id: `mov_ahorro_${tag}`,
+    evento_auditoria_id: `aud_mesada_${tag}`,
+    correlacion_id: `corr_mesada_${tag}`,
+    now_iso: "2026-11-28T12:00:00.000Z",
+  };
+}
+
+test("BK-12 redondeo: la división es exacta para importes grandes y conserva unidades (propiedad contra BigInt)", () => {
+  const exacto = (u: number, p: number) => Number((BigInt(u) * BigInt(p)) / 100n);
+  const importes: number[] = [];
+  for (let u = 1; u <= 3000; u++) importes.push(u);
+  let semilla = 7;
+  for (let i = 0; i < 500; i++) {
+    semilla = (semilla * 48271) % 2147483647;
+    importes.push(1 + ((semilla * 46) % MAX_UNIDADES_MENORES_OPERACION));
+  }
+  importes.push(MAX_UNIDADES_MENORES_OPERACION, MAX_UNIDADES_MENORES_OPERACION - 1);
+
+  for (const u of importes) {
+    for (const p of [0, 1, 7, 20, 33, 50, 99, 100]) {
+      const r = calcularDivisionAhorroMesada(u, p);
+      assert.equal(r.separado_a_meta_unidades_menores, exacto(u, p), `u=${u} p=${p}`);
+      assert.equal(r.separado_a_meta_unidades_menores + r.disponible_agregado_unidades_menores, u);
+    }
+  }
+
+  const r100 = calcularDivisionAhorroMesada(1000, 100);
+  assert.equal(r100.separado_a_meta_unidades_menores, 1000);
+  assert.equal(r100.disponible_agregado_unidades_menores, 0);
+
+  for (const u of [MAX_UNIDADES_MENORES_OPERACION + 1, Number.MAX_SAFE_INTEGER, 0, -5, 1.5]) {
+    assert.throws(() => calcularDivisionAhorroMesada(u, 20), esError("validacion_esquema", 422), `u=${u}`);
+  }
+});
+
+test("BK-12 topes: mesada por encima del máximo por operación o del saldo máximo responde 422 sin tocar el saldo", () => {
+  const { db, families, ledger } = setup();
+  try {
+    const mama = families.resolveActorSession("usr_mama_demo");
+    const santi = families.resolveActorSession("kid_santi");
+
+    assert.throws(
+      () => ledger.procesarEventoMesada(mama, mesadaParams("evt_mesada_enorme_01", Number.MAX_SAFE_INTEGER, "enorme")),
+      esError("validacion_esquema", 422)
+    );
+    assert.throws(
+      () =>
+        ledger.separarAhorroDisponibleAMeta(santi, {
+          billetera_id: "kid_santi",
+          meta_id: "bici",
+          clave_idempotencia: "evt_aporte_enorme_01",
+          unidades_menores: MAX_UNIDADES_MENORES_OPERACION + 1,
+          movimiento_ahorro_id: "mov_aporte_enorme",
+          evento_auditoria_id: "aud_aporte_enorme",
+          correlacion_id: "corr_aporte_enorme",
+          now_iso: "2026-11-28T12:00:00.000Z",
+        }),
+      esError("validacion_esquema", 422)
+    );
+
+    const antes = ledger.obtenerSaldo(santi, "kid_santi");
+    const margen = MAX_UNIDADES_MENORES_SALDO - antes.total - 100;
+    db.prepare(
+      "UPDATE billeteras SET total = total + ?, disponible = disponible + ? WHERE billetera_id = 'kid_santi'"
+    ).run(margen, margen);
+
+    assert.throws(
+      () => ledger.procesarEventoMesada(mama, mesadaParams("evt_mesada_tope_saldo", 101, "tope")),
+      esError("validacion_esquema", 422)
+    );
+    assert.equal(ledger.obtenerSaldo(santi, "kid_santi").total, MAX_UNIDADES_MENORES_SALDO - 100);
+
+    const justo = ledger.procesarEventoMesada(mama, mesadaParams("evt_mesada_justo_saldo", 100, "justo"));
+    assert.equal(justo.saldo.total, MAX_UNIDADES_MENORES_SALDO);
+  } finally {
+    db.close();
+  }
+});
+
+test("BK-12 repetición: la misma clave con otro propuesta_id devuelve la propuesta original, la misma que audita la cadena", () => {
+  const { db, families, ledger, audit } = setup();
+  try {
+    const mama = families.resolveActorSession("usr_mama_demo");
+    const primera = ledger.procesarEventoMesada(mama, mesadaParams("evt_mesada_repeticion", 1000, "rep_a"));
+    const repetida = ledger.procesarEventoMesada(mama, {
+      ...mesadaParams("evt_mesada_repeticion", 1000, "rep_b"),
+      now_iso: "2026-11-28T13:00:00.000Z",
+    });
+
+    assert.equal(repetida.replayed, true);
+    assert.equal(repetida.propuesta.propuesta_id, "prop_rep_a");
+    assert.equal(repetida.propuesta.creada_en, primera.propuesta.creada_en);
+    assert.deepEqual(repetida.propuesta, primera.propuesta);
+
+    const auditadas = audit
+      .listFamilyEvents("fam_demo_01")
+      .filter((e) => (e.payload as { tipo?: string } | null)?.tipo === "mesada");
+    assert.equal(auditadas.length, 1);
+    assert.equal(auditadas[0].propuesta_id, "prop_rep_a");
+  } finally {
+    db.close();
+  }
+});
+
+test("BK-12 aportes: permisos, billetera congelada, meta inexistente, clave reutilizada y rollback", () => {
+  const { db, families, ledger } = setup();
+  try {
+    const mama = families.resolveActorSession("usr_mama_demo");
+    const santi = families.resolveActorSession("kid_santi");
+    const cotutor = families.resolveActorSession("usr_cotutor_demo");
+    const otraFamilia = families.crearFamilia({
+      familia_id: "fam_lopez_02",
+      nombre: "Familia López",
+      pais: "MX",
+      zona_horaria: "America/Mexico_City",
+      titular: { usuario_id: "usr_papa_lopez", nombre: "Pedro López" },
+      creada_en: "2026-11-28T16:00:00.000Z",
+    });
+
+    const aporte = (actor: typeof santi, clave: string, unidades: number, metaId = "bici") =>
+      ledger.separarAhorroDisponibleAMeta(actor, {
+        billetera_id: "kid_santi",
+        meta_id: metaId,
+        clave_idempotencia: clave,
+        unidades_menores: unidades,
+        movimiento_ahorro_id: `mov_${clave}`,
+        evento_auditoria_id: `aud_${clave}`,
+        correlacion_id: `corr_${clave}`,
+        now_iso: "2026-11-28T12:00:00.000Z",
+      });
+
+    // Matriz 01-arquitectura §5: el cotutor no pide ahorro; otra familia no ve la billetera.
+    assert.throws(() => aporte(cotutor, "evt_aporte_cotutor_01", 1000), esError("sin_permiso", 403));
+    assert.throws(() => aporte(otraFamilia, "evt_aporte_ajeno_001", 1000), esError("billetera_no_encontrada", 404));
+    assert.equal(aporte(mama, "evt_aporte_titular_01", 1000).replayed, false);
+
+    // Clave con formato distinto al de la propuesta y meta inexistente.
+    assert.throws(() => aporte(santi, "corta", 1000), esError("idempotency_key_requerida", 400));
+    assert.throws(() => aporte(santi, "evt_aporte_sin_meta1", 1000, "no_existe"), esError("validacion_esquema", 422));
+
+    // Misma clave con otro importe.
+    aporte(santi, "evt_aporte_reuso_0001", 1000);
+    assert.throws(() => aporte(santi, "evt_aporte_reuso_0001", 2000), esError("idempotency_key_reuse", 422));
+
+    // Rollback: un aporte mayor al disponible no deja rastros.
+    const antes = ledger.obtenerProgresoMetas(mama, "kid_santi");
+    const contarMovimientos = () =>
+      (db.prepare("SELECT COUNT(*) AS n FROM movimientos_historial").get() as { n: number }).n;
+    const movsAntes = contarMovimientos();
+    assert.throws(
+      () => aporte(santi, "evt_aporte_excesivo1", antes.disponible_unidades_menores + 1),
+      esError("saldo_insuficiente", 409)
+    );
+    assert.deepEqual(ledger.obtenerProgresoMetas(mama, "kid_santi"), antes);
+    assert.equal(contarMovimientos(), movsAntes);
+
+    // Billetera congelada.
+    ledger.congelarBilletera(mama, {
+      billetera_id: "kid_santi",
+      evento_auditoria_id: "aud_congelar_aporte",
+      correlacion_id: "corr_congelar_aporte",
+      now_iso: "2026-11-28T12:30:00.000Z",
+    });
+    assert.throws(() => aporte(santi, "evt_aporte_congelada", 1000), esError("billetera_congelada", 409));
+  } finally {
+    db.close();
+  }
+});
+
+test("BK-12 una regla para todas las metas: no se reapunta en silencio; con 0 % en la meta actual se puede mover", () => {
+  const { db, families, ledger } = setup();
+  try {
+    const mama = families.resolveActorSession("usr_mama_demo");
+    insertarMetaExtra(db, "skate", 0);
+    const configurar = (metaId: string, porcentaje: number, tag: string) =>
+      ledger.configurarAhorroMeta(mama, {
+        billetera_id: "kid_santi",
+        meta_id: metaId,
+        porcentaje_mesada: porcentaje,
+        evento_auditoria_id: `aud_cfg_${tag}`,
+        correlacion_id: `corr_cfg_${tag}`,
+        actualizada_en: "2026-11-28T12:00:00.000Z",
+      });
+
+    assert.throws(() => configurar("skate", 10, "skate_10"), esError("validacion_esquema", 422));
+    assert.throws(() => configurar("skate", 0, "skate_0"), esError("validacion_esquema", 422));
+    const bici = ledger.obtenerProgresoMetas(mama, "kid_santi").metas.find((m) => m.meta_id === "bici");
+    assert.equal(bici?.porcentaje_mesada, 20);
+
+    configurar("bici", 0, "bici_0");
+    const { politica } = configurar("skate", 15, "skate_15");
+    const regla = politica.reglas.find((r) => r.tipo === "ahorro_automatico");
+    assert.ok(regla && regla.tipo === "ahorro_automatico");
+    assert.equal(regla.meta_id, "skate");
+    assert.equal(regla.activa, true);
+    assert.equal(regla.porcentaje, 15);
+
+    const mesada = ledger.procesarEventoMesada(mama, mesadaParams("evt_mesada_skate_15", 1000, "skate"));
+    assert.equal(mesada.meta_id, "skate");
+    assert.equal(mesada.separado_a_meta_unidades_menores, 150);
+  } finally {
+    db.close();
+  }
+});
+
+test("BK-12 alta de billetera: meta_inicial.porcentaje_mesada es la única fuente del porcentaje de la regla", () => {
+  const casos: Array<[number, number]> = [
+    [0, 0],
+    [35, 350],
+  ];
+  for (const [porcentaje, separadoEsperado] of casos) {
+    const { db, families, ledger } = setup();
+    try {
+      const mama = families.resolveActorSession("usr_mama_demo");
+      const ahora = "2026-11-28T15:00:00.000Z";
+      const documento = families.obtenerDocumentoTycVigente("fam_demo_01");
+      const bloques = ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5"];
+      families.registrarAceptacionTyc(mama, {
+        id: "550e8400-e29b-41d4-a716-446655440099",
+        titular_user_id: "usr_mama_demo",
+        hijo_id: "kid_valen",
+        pais: documento.pais,
+        version_documento: documento.version_documento,
+        hash_documento_sha256: documento.hash_documento_sha256,
+        bloques_requeridos: bloques,
+        bloques_aceptados: bloques.map((bloque_id) => ({ bloque_id, aceptado: true, timestamp_utc: ahora })),
+        fecha_hora_utc: ahora,
+        dispositivo: {
+          ip_address: "192.0.2.1",
+          user_agent: "BeloKidsTest/1.0",
+          app_version: "1.0.0",
+          platform: "web",
+          locale: "es-AR",
+        },
+        metodo_aceptacion: "clickwrap_explicit_checkboxes",
+        estado: "activo",
+      });
+      ledger.crearBilleteraParaHijo(mama, {
+        billetera_id: "kid_valen",
+        hijo_usuario_id: "kid_valen",
+        plantilla_edad: "6_9",
+        saldo_inicial_unidades_menores: 1500000,
+        meta_inicial: {
+          meta_id: "patines",
+          nombre: "Patines",
+          objetivo_unidades_menores: 4000000,
+          porcentaje_mesada: porcentaje,
+        },
+        evento_auditoria_id: `aud_alta_valen_${porcentaje}`,
+        correlacion_id: `corr_alta_valen_${porcentaje}`,
+        creada_en: ahora,
+      });
+
+      const regla = families
+        .obtenerPoliticaVigente(mama, "kid_valen")
+        .reglas.find((r) => r.tipo === "ahorro_automatico");
+      assert.ok(regla && regla.tipo === "ahorro_automatico");
+      assert.equal(regla.activa, porcentaje > 0);
+      if (porcentaje > 0) assert.equal(regla.porcentaje, porcentaje);
+
+      const mesada = ledger.procesarEventoMesada(mama, {
+        ...mesadaParams(`evt_mesada_valen_pct_${porcentaje}`, 1000, `valen_${porcentaje}`),
+        billetera_id: "kid_valen",
+      });
+      assert.equal(mesada.separado_a_meta_unidades_menores, separadoEsperado);
+    } finally {
+      db.close();
+    }
+  }
+});
+
+test("BK-12 HTTP: clave no textual responde 400 y los ids del cuerpo no se usan (sin UNIQUE crudo)", async () => {
+  const runtime = buildServer({ sqlitePathOverride: ":memory:" });
+  try {
+    seedDemoDatabase(runtime.db, runtime.contracts);
+    const headers = { "x-actor-id": "usr_mama_demo" };
+
+    const numerica = await runtime.app.inject({
+      method: "POST",
+      url: "/v1/billeteras/kid_santi/mesadas",
+      headers,
+      payload: { clave_idempotencia: 12345678901234567, unidades_menores: 1000 },
+    });
+    assert.equal(numerica.statusCode, 400);
+    assert.equal(numerica.json().error.codigo, "idempotency_key_requerida");
+
+    for (const clave of ["http_mesada_ids_body_01", "http_mesada_ids_body_02"]) {
+      const res = await runtime.app.inject({
+        method: "POST",
+        url: "/v1/billeteras/kid_santi/mesadas",
+        headers,
+        payload: {
+          clave_idempotencia: clave,
+          unidades_menores: 1000,
+          movimiento_mesada_id: "mov_repetido",
+          evento_auditoria_id: "aud_repetido",
+        },
+      });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.notEqual(res.json().movimientos_registrados[0].movimiento_id, "mov_repetido");
+    }
+
+    const aporteNumerico = await runtime.app.inject({
+      method: "POST",
+      url: "/v1/billeteras/kid_santi/metas/bici/aportes",
+      headers: { "x-actor-id": "kid_santi" },
+      payload: { clave_idempotencia: 42, unidades_menores: 1000 },
+    });
+    assert.equal(aporteNumerico.statusCode, 400);
   } finally {
     await runtime.close();
   }

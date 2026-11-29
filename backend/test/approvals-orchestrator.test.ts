@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { ApprovalsService } from "../src/approvals/service.ts";
 import { AuditChainService } from "../src/audit/service.ts";
 import { MockBeloAdapter } from "../src/belo/mock-adapter.ts";
+import type { BeloAdapter } from "../src/belo/ports.ts";
 import { ContractRegistry } from "../src/contracts/registry.ts";
 import { seedDemoDatabase } from "../src/db/demo-reset.ts";
 import { openSqliteDatabase } from "../src/db/sqlite.ts";
@@ -737,5 +738,467 @@ describe("BK-11: Orquestacion de propuestas, aprobaciones, reevaluacion y concil
     const audBody = audRes.json() as { cadena_valida: boolean; eventos: unknown[] };
     assert.equal(audBody.cadena_valida, true);
     assert.ok(audBody.eventos.length > 0);
+  });
+});
+
+// --- Revisión PR 14 ---------------------------------------------------------------------------
+
+function esErrorDominio(codigo: string, httpStatus?: number) {
+  return (err: unknown) =>
+    err instanceof DomainError &&
+    err.codigo === codigo &&
+    (httpStatus === undefined || err.httpStatus === httpStatus);
+}
+
+async function pedirPase(
+  h: ReturnType<typeof createTestHarness>,
+  propuestaId: string,
+  idem: string,
+  unidades = 4500000
+) {
+  const sol = await h.orchestrator.procesarSolicitud(h.hijo, {
+    billetera_id: h.billeteraId,
+    idempotency_key: idem,
+    propuesta_id: propuestaId,
+    tipo: "compra",
+    monto: { unidades_menores: unidades, exponente: 2, moneda: "ARS" },
+    categoria: "juegos",
+    comercio: { id: "mch_juego", nombre: "Juego Demo" },
+  });
+  assert.equal(sol.estado, "pendiente_aprobacion");
+  return sol;
+}
+
+/** Orquestador sobre la misma base con un adaptador que ejecuta `antesDeConfirmar` tras cada cotización. */
+function orquestadorConGancho(
+  h: ReturnType<typeof createTestHarness>,
+  antesDeConfirmar: () => void
+): ProposalOrchestrator {
+  const adaptador: BeloAdapter = {
+    mode: "mock",
+    ejecutar: async (solicitud) => {
+      const res = await h.mockBelo.ejecutar(solicitud);
+      if (solicitud.fase === "cotizar") {
+        antesDeConfirmar();
+      }
+      return res;
+    },
+    consultarOperacion: (consulta) => h.mockBelo.consultarOperacion(consulta),
+    gestionarTarjeta: (solicitud) => h.mockBelo.gestionarTarjeta(solicitud),
+  };
+  return new ProposalOrchestrator({
+    db: h.db,
+    contracts: h.contracts,
+    audit: h.audit,
+    families: h.families,
+    ledger: h.ledger,
+    approvals: h.approvals,
+    belo: adaptador,
+    clock: h.clock,
+    maxReconciliationAttempts: 3,
+  });
+}
+
+function confirmsEnviados(h: ReturnType<typeof createTestHarness>, propuestaId: string): number {
+  return (
+    h.db
+      .prepare("SELECT COUNT(*) AS n FROM ejecuciones_belo WHERE fase = 'confirmar' AND propuesta_id = ?")
+      .get(propuestaId) as { n: number }
+  ).n;
+}
+
+describe("BK-11 revisión PR 14", () => {
+  it("Un fallo a mitad de la decisión no deja la propuesta colgada: la aprobación sigue pendiente y la misma clave completa el flujo", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    const sol = await pedirPase(h, "prop_rev_colgada", "idem_rev_colgada_0001");
+
+    const original = h.families.obtenerPoliticaVigente.bind(h.families);
+    let fallar = true;
+    h.families.obtenerPoliticaVigente = ((...args: Parameters<typeof original>) => {
+      if (fallar) {
+        fallar = false;
+        throw new Error("fallo simulado al leer la política");
+      }
+      return original(...args);
+    }) as typeof original;
+
+    const decision = {
+      aprobacion_id: sol.aprobacion!.aprobacion_id,
+      resultado: "aprobar" as const,
+      hash_propuesta: sol.hash_propuesta,
+      idempotency_key: "idem_dec_rev_colgada_1",
+    };
+    await assert.rejects(() => h.orchestrator.decidirAprobacion(h.titular, decision), /fallo simulado/);
+
+    const intermedia = h.orchestrator.obtenerVistaPropuesta(h.titular, "prop_rev_colgada");
+    assert.equal(intermedia.estado, "pendiente_aprobacion");
+    assert.equal(h.approvals.obtenerPorPropuestaId("prop_rev_colgada")?.estado, "pendiente");
+    assert.equal(
+      h.audit.listFamilyEvents(h.familiaId).filter((e) => e.propuesta_id === "prop_rev_colgada" && e.accion === "aprobacion_decidida").length,
+      0
+    );
+
+    const reintento = await h.orchestrator.decidirAprobacion(h.titular, decision);
+    assert.equal(reintento.estado, "ejecutada");
+    assert.equal(reintento.saldo.disponible, 1500000);
+    assert.equal(confirmsEnviados(h, "prop_rev_colgada"), 1);
+    assert.equal(h.audit.verifyFamilyAuditChain(h.familiaId).valid, true);
+  });
+
+  it("Si la ejecución se corta tras aprobar, la repetición con la misma clave la reanuda sin doble cargo", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    const sol = await pedirPase(h, "prop_rev_reanuda", "idem_rev_reanuda_0001");
+
+    // Simula que el proceso se corta justo después de confirmar la decisión y antes de reservar.
+    const interno = h.orchestrator as unknown as { reservarYEjecutarPropuesta: (...args: unknown[]) => Promise<void> };
+    const original = interno.reservarYEjecutarPropuesta.bind(h.orchestrator);
+    let fallar = true;
+    interno.reservarYEjecutarPropuesta = (...args: unknown[]) => {
+      if (fallar) {
+        fallar = false;
+        return Promise.reject(new Error("corte simulado antes de reservar"));
+      }
+      return original(...args);
+    };
+
+    const decision = {
+      aprobacion_id: sol.aprobacion!.aprobacion_id,
+      resultado: "aprobar" as const,
+      hash_propuesta: sol.hash_propuesta,
+      idempotency_key: "idem_dec_rev_reanuda_1",
+    };
+    await assert.rejects(() => h.orchestrator.decidirAprobacion(h.titular, decision), /corte simulado/);
+    assert.equal(h.orchestrator.obtenerVistaPropuesta(h.titular, "prop_rev_reanuda").estado, "aprobada");
+
+    const repetida = await h.orchestrator.decidirAprobacion(h.titular, decision);
+    assert.equal(repetida.replayed, true);
+    assert.equal(repetida.estado, "ejecutada");
+    assert.equal(repetida.saldo.disponible, 1500000);
+    assert.equal(confirmsEnviados(h, "prop_rev_reanuda"), 1);
+  });
+
+  it("Decisiones en paralelo: la misma decisión repetida cobra una sola vez y una decisión distinta recibe ya_decidida", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    const sol = await pedirPase(h, "prop_rev_paralelo", "idem_rev_paralelo_001");
+    const base = {
+      aprobacion_id: sol.aprobacion!.aprobacion_id,
+      hash_propuesta: sol.hash_propuesta,
+    };
+
+    const resultados = await Promise.allSettled([
+      h.orchestrator.decidirAprobacion(h.titular, { ...base, resultado: "aprobar", idempotency_key: "idem_dec_paralelo_01" }),
+      h.orchestrator.decidirAprobacion(h.titular, { ...base, resultado: "aprobar", idempotency_key: "idem_dec_paralelo_01" }),
+      h.orchestrator.decidirAprobacion(h.cotutor, { ...base, resultado: "rechazar", idempotency_key: "idem_dec_paralelo_02" }),
+    ]);
+
+    assert.equal(resultados[0].status, "fulfilled");
+    assert.equal(resultados[1].status, "fulfilled");
+    assert.equal(resultados[2].status, "rejected");
+    assert.ok(esErrorDominio("ya_decidida", 409)((resultados[2] as PromiseRejectedResult).reason));
+
+    const final = h.orchestrator.obtenerVistaPropuesta(h.titular, "prop_rev_paralelo");
+    assert.equal(final.estado, "ejecutada");
+    assert.equal(final.saldo.disponible, 1500000);
+    assert.equal(confirmsEnviados(h, "prop_rev_paralelo"), 1);
+    const cargos = h.db
+      .prepare("SELECT COUNT(*) AS n FROM movimientos_historial WHERE etiqueta = 'Juego Demo'")
+      .get() as { n: number };
+    assert.equal(cargos.n, 1);
+  });
+
+  it("Guardia previa al confirm: billetera congelada o cotización vencida entre cotizar y confirmar no confirman y liberan la reserva", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+
+    const conCongelamiento = orquestadorConGancho(h, () => {
+      h.ledger.congelarBilletera(h.titular, {
+        billetera_id: h.billeteraId,
+        evento_auditoria_id: "aud_rev_congelar_entre",
+        correlacion_id: "corr_rev_congelar_entre",
+        now_iso: h.clock().toISOString(),
+      });
+    });
+    const congelada = await conCongelamiento.procesarSolicitud(h.hijo, {
+      billetera_id: h.billeteraId,
+      idempotency_key: "idem_rev_guardia_cong1",
+      propuesta_id: "prop_rev_guardia_cong",
+      tipo: "compra",
+      monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+      categoria: "libros",
+      comercio: { nombre: "Libreria Guardia" },
+    });
+    assert.equal(congelada.estado, "fallida");
+    assert.equal(congelada.saldo.reservado, 0);
+    assert.equal(congelada.saldo.disponible, 6000000);
+    assert.equal(confirmsEnviados(h, "prop_rev_guardia_cong"), 0);
+    const rechazo = h.audit
+      .listFamilyEvents(h.familiaId)
+      .find((e) => e.propuesta_id === "prop_rev_guardia_cong" && e.accion === "ejecucion_rechazada");
+    assert.equal((rechazo?.payload as { motivo?: string }).motivo, "billetera_congelada");
+
+    h.ledger.descongelarBilletera(h.titular, {
+      billetera_id: h.billeteraId,
+      evento_auditoria_id: "aud_rev_descongelar",
+      correlacion_id: "corr_rev_descongelar",
+      now_iso: h.clock().toISOString(),
+    });
+
+    const conVencimiento = orquestadorConGancho(h, () => {
+      h.advanceSeconds(301);
+    });
+    const vencida = await conVencimiento.procesarSolicitud(h.hijo, {
+      billetera_id: h.billeteraId,
+      idempotency_key: "idem_rev_guardia_venc1",
+      propuesta_id: "prop_rev_guardia_venc",
+      tipo: "compra",
+      monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+      categoria: "libros",
+      comercio: { nombre: "Libreria Vencida" },
+    });
+    assert.equal(vencida.estado, "fallida");
+    assert.equal(vencida.saldo.reservado, 0);
+    assert.equal(confirmsEnviados(h, "prop_rev_guardia_venc"), 0);
+    assert.equal(h.audit.verifyFamilyAuditChain(h.familiaId).valid, true);
+  });
+
+  it("Conciliación no_encontrada repite el mismo confirm con la misma referencia, conserva la reserva y agota a requiere_revision", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    h.mockBelo.setExecutionScenario("prop_rev_no_encontrada", {
+      outcome: "incierto",
+      causa_incertidumbre: "timeout",
+      final_lookup_hallazgo: "no_encontrada",
+    });
+    const inc = await h.orchestrator.procesarSolicitud(h.hijo, {
+      billetera_id: h.billeteraId,
+      idempotency_key: "idem_rev_no_encontr01",
+      propuesta_id: "prop_rev_no_encontrada",
+      tipo: "compra",
+      monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+      categoria: "juegos",
+      comercio: { nombre: "Tienda Sin Rastro" },
+    });
+    assert.equal(inc.estado, "incierta");
+    const referencia = inc.referencia_proveedor;
+
+    for (let i = 1; i <= 3; i++) {
+      const paso = await h.orchestrator.conciliarPropuesta(h.titular, { propuesta_id: "prop_rev_no_encontrada" });
+      assert.equal(paso.saldo.reservado, 500000, `intento ${i}: la reserva se conserva`);
+      assert.equal(paso.estado, i < 3 ? "incierta" : "requiere_revision");
+    }
+
+    const reintentos = h.audit
+      .listFamilyEvents(h.familiaId)
+      .filter(
+        (e) =>
+          e.propuesta_id === "prop_rev_no_encontrada" &&
+          e.accion === "ejecucion_solicitada" &&
+          (e.payload as { hallazgo_previo?: string }).hallazgo_previo === "no_encontrada"
+      );
+    assert.equal(reintentos.length, 3);
+    for (const evento of reintentos) {
+      const payload = evento.payload as { referencia_proveedor: string; fase: string; intento: number };
+      assert.equal(payload.referencia_proveedor, referencia);
+      assert.equal(payload.fase, "confirmar");
+      assert.ok(payload.intento >= 2);
+    }
+    // Nunca una cotización nueva.
+    assert.equal(
+      (h.db.prepare("SELECT COUNT(*) AS n FROM ejecuciones_belo WHERE fase = 'cotizar' AND propuesta_id = ?").get("prop_rev_no_encontrada") as { n: number }).n,
+      1
+    );
+    assert.equal(h.audit.verifyFamilyAuditChain(h.familiaId).valid, true);
+  });
+
+  it("Solo compra, suscripción y P2P pasan por solicitudes; mesada y ahorro_meta responden 422", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    for (const tipo of ["mesada", "ahorro_meta"] as const) {
+      await assert.rejects(
+        () =>
+          h.orchestrator.procesarSolicitud(h.hijo, {
+            billetera_id: h.billeteraId,
+            idempotency_key: `idem_rev_tipo_${tipo}_01`,
+            tipo,
+            monto: { unidades_menores: 100000, exponente: 2, moneda: "ARS" },
+            categoria: "otros",
+          }),
+        esErrorDominio("validacion_esquema", 422)
+      );
+    }
+    assert.equal(h.ledger.obtenerSaldo(h.hijo, h.billeteraId).disponible, 6000000);
+  });
+
+  it("Tras congelar, decidir una aprobación cancelada responde billetera_congelada; solo se notifica a quien puede decidir; las explicaciones de plantilla no se atribuyen a Pombo", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    h.db
+      .prepare(
+        `INSERT INTO usuarios (usuario_id, familia_id, rol, nombre, edad, plantilla_edad, permisos_json, creado_en)
+         VALUES ('usr_cotutor_lectura', 'fam_demo_01', 'cotutor', 'Lectura', 50, NULL, '["billetera.congelar"]', '2026-11-28T18:00:00.000Z')`
+      )
+      .run();
+
+    const sol = await pedirPase(h, "prop_rev_congelada", "idem_rev_congelada_01");
+    const notificacion = h.audit
+      .listFamilyEvents(h.familiaId)
+      .find((e) => e.propuesta_id === "prop_rev_congelada" && e.accion === "notificacion_encolada");
+    const destinatarios = (notificacion?.payload as { destinatarios: string[] }).destinatarios;
+    assert.ok(destinatarios.includes("usr_mama_demo"));
+    assert.ok(destinatarios.includes("usr_cotutor_demo"));
+    assert.equal(destinatarios.includes("usr_cotutor_lectura"), false);
+
+    await h.orchestrator.congelarBilleteraYCancelarPendientes(h.titular, { billetera_id: h.billeteraId });
+    await assert.rejects(
+      () =>
+        h.orchestrator.decidirAprobacion(h.titular, {
+          aprobacion_id: sol.aprobacion!.aprobacion_id,
+          resultado: "aprobar",
+          hash_propuesta: sol.hash_propuesta,
+          idempotency_key: "idem_dec_rev_cong_001",
+        }),
+      esErrorDominio("billetera_congelada", 409)
+    );
+
+    const explicaciones = h.audit.listFamilyEvents(h.familiaId).filter((e) => e.accion === "explicacion_generada");
+    assert.ok(explicaciones.length > 0);
+    assert.ok(explicaciones.every((e) => e.actor.tipo !== "pombo"));
+  });
+
+  it("HTTP: ttl_aprobacion_segundos del cuerpo se ignora; el TTL sale de la configuración de la familia", async (t) => {
+    const server = buildServer({
+      sqlitePathOverride: ":memory:",
+      clock: () => new Date("2026-11-28T20:00:00.000Z"),
+      approvalTtlSeconds: 120,
+    });
+    t.after(() => server.close());
+    seedDemoDatabase(server.db, server.contracts);
+    server.ledger.acreditarMesada(server.families.resolveActorSession("usr_mama_demo"), {
+      billetera_id: "kid_santi",
+      clave_idempotencia: "idem_http_rev_ttl_mesada",
+      propuesta_id: "prop_http_rev_ttl_mesada",
+      unidades_menores: 5000000,
+      movimiento_mesada_id: "mov_http_rev_ttl_m",
+      movimiento_ahorro_id: "mov_http_rev_ttl_a",
+      evento_auditoria_id: "aud_http_rev_ttl_m",
+      correlacion_id: "corr_http_rev_ttl_m",
+      now_iso: "2026-11-28T20:00:00.000Z",
+    });
+
+    const res = await server.app.inject({
+      method: "POST",
+      url: "/v1/solicitudes",
+      headers: { "x-actor-id": "usr_mama_demo", "idempotency-key": "idem_http_rev_ttl_0001" },
+      payload: {
+        billetera_id: "kid_santi",
+        tipo: "compra",
+        monto: { unidades_menores: 4500000, exponente: 2, moneda: "ARS" },
+        categoria: "juegos",
+        comercio: { nombre: "Tienda TTL" },
+        ttl_aprobacion_segundos: 86400,
+      },
+    });
+    assert.equal(res.statusCode, 200, res.body);
+    const body = res.json() as { aprobacion: { ttl_segundos: number; expira_en: string; solicitada_en: string } };
+    assert.notEqual(body.aprobacion.ttl_segundos, 86400);
+    assert.equal(
+      (Date.parse(body.aprobacion.expira_en) - Date.parse(body.aprobacion.solicitada_en)) / 1000,
+      body.aprobacion.ttl_segundos
+    );
+  });
+});
+
+describe("BK-11 revisión PR 14, ronda 2", () => {
+  async function compraIncierta(h: ReturnType<typeof createTestHarness>, propuestaId: string, idem: string) {
+    h.mockBelo.setExecutionScenario(propuestaId, {
+      outcome: "incierto",
+      causa_incertidumbre: "timeout",
+      final_lookup_hallazgo: "no_encontrada",
+    });
+    const inc = await h.orchestrator.procesarSolicitud(h.hijo, {
+      billetera_id: h.billeteraId,
+      idempotency_key: idem,
+      propuesta_id: propuestaId,
+      tipo: "compra",
+      monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+      categoria: "juegos",
+      comercio: { nombre: "Tienda Incierta" },
+    });
+    assert.equal(inc.estado, "incierta");
+    assert.equal(inc.saldo.reservado, 500000);
+    return inc;
+  }
+
+  function sinLiberacion(h: ReturnType<typeof createTestHarness>, propuestaId: string) {
+    const eventos = h.audit.listFamilyEvents(h.familiaId).filter((e) => e.propuesta_id === propuestaId);
+    assert.equal(eventos.some((e) => e.accion === "reserva_liberada"), false);
+    assert.equal(eventos.some((e) => e.a_estado === "fallida"), false);
+    const agotada = eventos.find((e) => e.accion === "conciliacion_agotada");
+    assert.ok(agotada, "audita conciliacion_agotada");
+    assert.equal(agotada.de_estado, "incierta");
+    assert.equal(agotada.a_estado, "requiere_revision");
+    return agotada.payload as { motivo?: string };
+  }
+
+  it("Conciliación con la cotización vencida: no confirma ni libera; pasa a requiere_revision con la reserva retenida", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    await compraIncierta(h, "prop_r2_cot_vencida", "idem_r2_cot_vencida_1");
+
+    h.advanceSeconds(3600);
+    const res = await h.orchestrator.conciliarPropuesta(h.titular, { propuesta_id: "prop_r2_cot_vencida" });
+    assert.equal(res.estado, "requiere_revision");
+    assert.equal(res.saldo.reservado, 500000);
+    assert.equal(sinLiberacion(h, "prop_r2_cot_vencida").motivo, "cotizacion_vencida");
+    assert.equal(confirmsEnviados(h, "prop_r2_cot_vencida"), 1);
+    assert.equal(h.audit.verifyFamilyAuditChain(h.familiaId).valid, true);
+  });
+
+  it("Conciliación con la billetera congelada: no confirma ni libera; pasa a requiere_revision con la reserva retenida", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    await compraIncierta(h, "prop_r2_congelada", "idem_r2_congelada_001");
+
+    h.ledger.congelarBilletera(h.titular, {
+      billetera_id: h.billeteraId,
+      evento_auditoria_id: "aud_r2_congelar",
+      correlacion_id: "corr_r2_congelar",
+      now_iso: h.clock().toISOString(),
+    });
+    const res = await h.orchestrator.conciliarPropuesta(h.titular, { propuesta_id: "prop_r2_congelada" });
+    assert.equal(res.estado, "requiere_revision");
+    assert.equal(res.saldo.reservado, 500000);
+    assert.equal(sinLiberacion(h, "prop_r2_congelada").motivo, "billetera_congelada");
+    assert.equal(confirmsEnviados(h, "prop_r2_congelada"), 1);
+  });
+
+  it("Conciliación con la aprobación parental vencida: el confirm no sale y la reserva queda retenida en requiere_revision", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    h.mockBelo.setExecutionScenario("prop_r2_apr_vencida", {
+      outcome: "incierto",
+      causa_incertidumbre: "timeout",
+      final_lookup_hallazgo: "no_encontrada",
+    });
+    const sol = await pedirPase(h, "prop_r2_apr_vencida", "idem_r2_apr_vencida_1");
+    h.advanceSeconds(30);
+    const inc = await h.orchestrator.decidirAprobacion(h.titular, {
+      aprobacion_id: sol.aprobacion!.aprobacion_id,
+      resultado: "aprobar",
+      hash_propuesta: sol.hash_propuesta,
+      idempotency_key: "idem_dec_r2_apr_venc1",
+    });
+    assert.equal(inc.estado, "incierta");
+
+    // Pasa la vigencia de la aprobación (120 s) pero no la de la cotización (5 min).
+    h.advanceSeconds(150);
+    const res = await h.orchestrator.conciliarPropuesta(h.titular, { propuesta_id: "prop_r2_apr_vencida" });
+    assert.equal(res.estado, "requiere_revision");
+    assert.equal(res.saldo.reservado, 4500000);
+    assert.match(sinLiberacion(h, "prop_r2_apr_vencida").motivo ?? "", /^autorizacion_no_vigente:/);
+    assert.equal(confirmsEnviados(h, "prop_r2_apr_vencida"), 1);
   });
 });

@@ -256,6 +256,27 @@ function resolveActorFromRequest(families: FamiliesService, req: FastifyRequest)
   return families.resolveActorSession(headerUserId);
 }
 
+function readIdempotencyKey(req: FastifyRequest, bodyKey: unknown, accion: string): string {
+  if (bodyKey !== undefined && typeof bodyKey !== "string") {
+    throw new DomainError({
+      codigo: "idempotency_key_requerida",
+      httpStatus: 400,
+      mensaje: `${accion}: 'clave_idempotencia' debe ser un texto.`,
+    });
+  }
+  const headerIdem =
+    typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].trim() : "";
+  const clave = (bodyKey as string | undefined)?.trim() || headerIdem;
+  if (!clave) {
+    throw new DomainError({
+      codigo: "idempotency_key_requerida",
+      httpStatus: 400,
+      mensaje: `${accion} exige 'clave_idempotencia' o cabecera 'Idempotency-Key'.`,
+    });
+  }
+  return clave;
+}
+
 function sendErrorEnvelope(reply: FastifyReply, err: unknown): FastifyReply {
   if (err instanceof DomainError) {
     return reply.status(err.httpStatus).send(err.toEnvelope());
@@ -1008,8 +1029,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           comercio?: { id?: string; nombre: string };
           contraparte?: { contacto_id: string; nombre?: string };
           contexto?: { resumen_para_padre?: string; solicitud_nino?: string };
-          creada_en?: string;
-          ttl_aprobacion_segundos?: number;
         };
 
         const idempotencyKey = body.idempotency_key?.trim() || headerIdem;
@@ -1040,7 +1059,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           contraparte: body.contraparte,
           contexto: body.contexto,
           creada_en: clock().toISOString(),
-          ttl_aprobacion_segundos: body.ttl_aprobacion_segundos,
         });
 
         return reply.status(200).send(actor.rol === "hijo" ? orchestrator.toKidsView(view) : view);
@@ -1088,7 +1106,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           canal?: "app_padre" | "notificacion_push";
           comentario?: string;
           idempotency_key?: string;
-          decidido_en?: string;
         };
 
         const idempotencyKey = body.idempotency_key?.trim() || headerIdem;
@@ -1147,7 +1164,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       try {
         const actor = resolveActorFromRequest(families, req);
         const { propuestaId } = req.params as { propuestaId: string };
-        const body = (req.body ?? {}) as { resolucion?: "confirmar" | "liberar"; now_iso?: string };
+        const body = (req.body ?? {}) as { resolucion?: "confirmar" | "liberar" };
         if (body.resolucion !== "confirmar" && body.resolucion !== "liberar") {
           throw new DomainError({
             codigo: "validacion_esquema",
@@ -1171,7 +1188,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       try {
         const actor = resolveActorFromRequest(families, req);
         const { billeteraId } = req.params as { billeteraId: string };
-        const body = (req.body ?? {}) as { now_iso?: string; correlacion_id?: string };
+        const body = (req.body ?? {}) as { correlacion_id?: string };
         const result = await orchestrator.congelarBilleteraYCancelarPendientes(actor, {
           billetera_id: billeteraId,
           now_iso: clock().toISOString(),
@@ -1225,29 +1242,9 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       try {
         const actor = resolveActorFromRequest(families, req);
         const { billeteraId } = req.params as { billeteraId: string };
-        const headerIdem =
-          typeof req.headers["idempotency-key"] === "string"
-            ? req.headers["idempotency-key"].trim()
-            : "";
-        const body = (req.body ?? {}) as {
-          clave_idempotencia?: string;
-          propuesta_id?: string;
-          unidades_menores?: number;
-          movimiento_mesada_id?: string;
-          movimiento_ahorro_id?: string;
-          evento_auditoria_id?: string;
-          correlacion_id?: string;
-          now_iso?: string;
-        };
-
-        const claveIdempotencia = body.clave_idempotencia?.trim() || headerIdem;
-        if (!claveIdempotencia) {
-          throw new DomainError({
-            codigo: "idempotency_key_requerida",
-            httpStatus: 400,
-            mensaje: "El evento de mesada exige 'clave_idempotencia' o cabecera 'Idempotency-Key'.",
-          });
-        }
+        // Los ids de propuesta, movimientos y auditoría los genera siempre el servidor.
+        const body = (req.body ?? {}) as { clave_idempotencia?: unknown; unidades_menores?: unknown };
+        const claveIdempotencia = readIdempotencyKey(req, body.clave_idempotencia, "El evento de mesada");
 
         if (typeof body.unidades_menores !== "number") {
           throw new DomainError({
@@ -1262,12 +1259,12 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         const result = ledger.procesarEventoMesada(actor, {
           billetera_id: billeteraId,
           clave_idempotencia: claveIdempotencia,
-          propuesta_id: body.propuesta_id ?? `prop_mesada_${randTag}`,
+          propuesta_id: `prop_mesada_${randTag}`,
           unidades_menores: body.unidades_menores,
-          movimiento_mesada_id: body.movimiento_mesada_id ?? `mov_mesada_${randTag}`,
-          movimiento_ahorro_id: body.movimiento_ahorro_id ?? `mov_ahorro_${randTag}`,
-          evento_auditoria_id: body.evento_auditoria_id ?? `aud_mesada_${randTag}`,
-          correlacion_id: body.correlacion_id ?? `corr_mesada_${randTag}`,
+          movimiento_mesada_id: `mov_mesada_${randTag}`,
+          movimiento_ahorro_id: `mov_ahorro_${randTag}`,
+          evento_auditoria_id: `aud_mesada_${randTag}`,
+          correlacion_id: `corr_mesada_${randTag}`,
           now_iso: nowIso,
         });
 
@@ -1282,12 +1279,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       try {
         const actor = resolveActorFromRequest(families, req);
         const { billeteraId, metaId } = req.params as { billeteraId: string; metaId: string };
-        const body = (req.body ?? {}) as {
-          porcentaje_mesada?: number;
-          evento_auditoria_id?: string;
-          correlacion_id?: string;
-          actualizada_en?: string;
-        };
+        const body = (req.body ?? {}) as { porcentaje_mesada?: unknown };
 
         if (typeof body.porcentaje_mesada !== "number") {
           throw new DomainError({
@@ -1303,8 +1295,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           billetera_id: billeteraId,
           meta_id: metaId,
           porcentaje_mesada: body.porcentaje_mesada,
-          evento_auditoria_id: body.evento_auditoria_id ?? `aud_cfg_meta_${randTag}`,
-          correlacion_id: body.correlacion_id ?? `corr_cfg_meta_${metaId}`,
+          evento_auditoria_id: `aud_cfg_meta_${randTag}`,
+          correlacion_id: `corr_cfg_meta_${randTag}`,
           actualizada_en: nowIso,
         });
 
@@ -1319,27 +1311,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       try {
         const actor = resolveActorFromRequest(families, req);
         const { billeteraId, metaId } = req.params as { billeteraId: string; metaId: string };
-        const headerIdem =
-          typeof req.headers["idempotency-key"] === "string"
-            ? req.headers["idempotency-key"].trim()
-            : "";
-        const body = (req.body ?? {}) as {
-          clave_idempotencia?: string;
-          unidades_menores?: number;
-          movimiento_ahorro_id?: string;
-          evento_auditoria_id?: string;
-          correlacion_id?: string;
-          now_iso?: string;
-        };
-
-        const claveIdempotencia = body.clave_idempotencia?.trim() || headerIdem;
-        if (!claveIdempotencia) {
-          throw new DomainError({
-            codigo: "idempotency_key_requerida",
-            httpStatus: 400,
-            mensaje: "El aporte a meta exige 'clave_idempotencia' o cabecera 'Idempotency-Key'.",
-          });
-        }
+        const body = (req.body ?? {}) as { clave_idempotencia?: unknown; unidades_menores?: unknown };
+        const claveIdempotencia = readIdempotencyKey(req, body.clave_idempotencia, "El aporte a meta");
 
         if (typeof body.unidades_menores !== "number") {
           throw new DomainError({
@@ -1356,9 +1329,9 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           meta_id: metaId,
           clave_idempotencia: claveIdempotencia,
           unidades_menores: body.unidades_menores,
-          movimiento_ahorro_id: body.movimiento_ahorro_id ?? `mov_aporte_${randTag}`,
-          evento_auditoria_id: body.evento_auditoria_id ?? `aud_aporte_${randTag}`,
-          correlacion_id: body.correlacion_id ?? `corr_aporte_${randTag}`,
+          movimiento_ahorro_id: `mov_aporte_${randTag}`,
+          evento_auditoria_id: `aud_aporte_${randTag}`,
+          correlacion_id: `corr_aporte_${randTag}`,
           now_iso: nowIso,
         });
 

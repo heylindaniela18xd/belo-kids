@@ -192,6 +192,33 @@ export function assertCanReadWalletAndMovements(
 }
 
 /**
+ * Matriz de 01-arquitectura §5 ("Pedir una compra o ahorro"): Titular (Sí), Cotutor (No),
+ * Hijo (solo en su billetera).
+ */
+export function assertCanMoveSavings(
+  actor: ActorSession,
+  walletFamiliaId: string,
+  walletHijoUsuarioId: string,
+  billeteraId: string
+): void {
+  assertSameFamilyOrNotFound(actor, walletFamiliaId, billeteraId);
+
+  if (actor.rol === "padre") {
+    return;
+  }
+
+  if (actor.rol === "hijo" && actor.usuario_id === walletHijoUsuarioId) {
+    return;
+  }
+
+  throw new DomainError({
+    codigo: "sin_permiso",
+    httpStatus: 403,
+    mensaje: "Solo el titular o el perfil Kids dueño de la billetera pueden separar ahorro para una meta.",
+  });
+}
+
+/**
  * Matriz de BK-20 en BK-9:
  * - Extractos mensuales: Titular (Sí), Co-tutor (Sí), Hijo (No).
  */
