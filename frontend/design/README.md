@@ -31,3 +31,8 @@ conectada: los datos son locales y toda escritura queda bloqueada.
 `phone-overlays.js` contiene los diálogos dentro del teléfono, atenúa su fondo y
 controla foco, Escape y cancelación. Pombo usa una capa transparente con chat
 inferior; el micrófono es solo visual y permanece deshabilitado.
+
+El recuadro blanco de Pombo se amplía al ocultar el historial; la barra para
+escribir permanece. `pombo-captions.js` muestra la respuesta por fragmentos
+en Nunito con tiempo de lectura y fundido, respetando reduced-motion. «Ver chat»
+restaura el historial completo y cancela los subtítulos temporales.

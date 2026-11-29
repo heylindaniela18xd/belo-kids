@@ -13,7 +13,8 @@ export const mobileFrames = greetingStart + 2 * mobileLoopFrames;
 const characterSize = 1120;
 const centerX = (mobileWidth - characterSize) / 2;
 const hiddenY = mobileHeight + 40;
-const greetingY = 1110;
+// El saludo completo cabe dentro del lienzo; antes se cortaban las patas.
+const greetingY = 760;
 const jumpStart = 111;
 const jumpEnd = 174;
 

@@ -51,6 +51,9 @@ test("Pombo motion: cero videos antes de abrir, solo etapa seleccionada y entrad
   f.open(); await f.motion.show("entrada", "6_9");
   assert.equal(f.entry.paused, false); assert.equal(f.stage.dataset.video, "true");
   assert.ok(f.entry.requests[0].endsWith("/bebe/pombo-bebe-entrada.webm"));
+  assert.equal(f.stage.dataset.framing, "peek");
+  f.entry.currentTime = 1.8; f.entry.ontimeupdate?.();
+  assert.equal(f.stage.dataset.framing, "center");
   assert.equal(f.loop.requests.length, 0);
   f.entry.currentTime = 6.4; f.entry.ontimeupdate?.(); await tick();
   assert.equal(f.loop.paused, true); assert.equal(f.loop.requests.length, 1);

@@ -10,10 +10,10 @@ window.PomboMotion = {
       generation++;
       controller?.abort(); controller = new AbortController();
       clearTimeout(fallbackTimer); loopReady = null;
-      stage.dataset.video = "false";
+      stage.dataset.video = "false"; stage.dataset.framing = "center";
       for (const video of [entry, loop]) {
         video.pause(); video.hidden = true;
-        video.onended = video.ontimeupdate = video.onerror = null;
+        video.onended = video.ontimeupdate = video.onseeked = video.onerror = null;
         if (video.hasAttribute("src")) { video.removeAttribute("src"); video.load(); }
       }
     }
@@ -92,7 +92,13 @@ window.PomboMotion = {
         reset(); const token = generation;
         if (!await load(entry, "entrada", token)) { if (token === generation) fallback(); return; }
         if (token !== generation || state !== "entrada") return;
-        entry.ontimeupdate = () => { if (entry.currentTime >= 6.3) void prepareLoop(token); };
+        // El vistazo (frames 0–50) toca el borde derecho del recuadro.
+        // El cambio al centro ocurre en los frames fuera de campo, antes del salto.
+        const frameEntry = () => {
+          stage.dataset.framing = entry.currentTime < 51 / 30 ? "peek" : "center";
+          if (entry.currentTime >= 6.3) void prepareLoop(token);
+        };
+        entry.ontimeupdate = entry.onseeked = frameEntry; frameEntry();
         entry.onended = () => { if (token === generation && state === "entrada") onEntryEnd(); };
         await play(entry, token);
       } else {
@@ -100,7 +106,7 @@ window.PomboMotion = {
         if (!controller) controller = new AbortController();
         if (await prepareLoop(token)) {
           if (token !== generation || !["reposo", "responde"].includes(state)) return;
-          entry.pause(); await play(loop, token);
+          stage.dataset.framing = "center"; entry.pause(); await play(loop, token);
         } else if (token === generation) fallback();
       }
     }

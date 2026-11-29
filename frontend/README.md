@@ -47,7 +47,16 @@ atenuado y difuminado solo dentro del teléfono. `design/phone-overlays.js`
 controla foco, Escape, cancelación y restauración de elementos inertes, sin usar
 la capa modal del documento entero. Pombo conversa sobre esa capa transparente,
 con Pombo sobre un recuadro blanco fijo, historial de mensajes con desplazamiento propio y un compositor redondeado inferior. El historial se conserva al cerrar y reabrir durante la página actual; se borra al cambiar de billetera o recargar y no se guarda en almacenamiento persistente. Enter envía; Shift+Enter
-agrega una línea. El micrófono es visual, deshabilitado y sin APIs de audio.
+agrega una línea. «Ocultar chat» amplía el recuadro de Pombo y «Ver chat»
+recupera la conversación sin perder mensajes. La barra para escribir permanece
+visible en ambos modos. Con el historial oculto, las respuestas aparecen sobre
+Pombo en Nunito, por fragmentos de hasta 90 caracteres sin cortar palabras,
+con al menos 2,8 segundos de lectura por fragmento y fundido de 400 ms. La
+preferencia de movimiento reducido elimina el fundido. Cambiar de respuesta,
+volver al chat o cerrar cancela la secuencia; el texto completo queda en el
+historial de la página. El control de voz es un icono de
+altavoz con estado silenciado y nombre accesible; conserva el permiso del titular.
+El título y estado de Pombo quedan solo para lectores de pantalla. El micrófono es visual, deshabilitado y sin APIs de audio.
 
 ## Estado de la entrega local
 
@@ -93,9 +102,9 @@ No se recrearon el maestro SVG ni el pensando vectorial para esas dos etapas.
   324.067 bytes, niño 360.869, adolescente 315.510. Solo se solicita la pose visible;
   no se precargan las otras etapas ni los rigs de unos 16 MB.
 - WebM VP8 con alfa, 30 fps, de los renders aprobados: bebé/niño 540×960;
-  el adolescente reutiliza los clips originales. Cada archivo tiene un máximo
+  las tres etapas usan 540×960 con el saludo completo dentro del lienzo. Cada archivo tiene un máximo
   de 1.000.000 bytes; entrada+bucle, 1.250.000; poses+videos de una etapa, 2 MB.
-  Tamaños reales por etapa: bebé 1.458.986, niño 1.484.565, adolescente 1.493.949 bytes.
+  Tamaños reales por etapa: bebé 1.044.107, niño 1.150.890, adolescente 1.034.800 bytes.
   Nunca se descargan videos al cargar la página: solo al abrir el panel, de la
   etapa seleccionada. Al cerrar, pensar, escuchar o cambiar de etapa se cancelan.
 - El navegador debe anunciar VP8 y decodificar transparencia real. Antes de mostrar
@@ -103,8 +112,11 @@ No se recrearon el maestro SVG ni el pensando vectorial para esas dos etapas.
   códec, falla la carga o no se permite reproducir, se conserva la pose PNG.
   Safari/iPhone no tiene garantía de alfa WebM; este respaldo evita un rectángulo
   negro. El backend sirve Range/206, sufijos y HEAD para reproductores nativos.
-- El viewport recorta solo el espacio superior vacío del encuadre vertical; el
-  recorrido del salto se conserva. Los otros estados usan las poses existentes
+- El visor recorta el espacio superior transparente del encuadre vertical; el
+  vistazo se alinea al borde derecho del recuadro blanco y cambia al centro
+  durante los frames fuera de campo, antes del salto. El saludo completo se
+  reexporta en y=760 (antes 1110), evitando cortar las patas en el propio video;
+  se conservan los tiempos, las poses y el recorrido del salto. Los otros estados usan las poses existentes
   con gestos CSS breves, sin crear dibujos o poses nuevas.
 - `prefers-reduced-motion`: pose fija y cero solicitudes de video; cambiar la
   preferencia detiene los clips activos. Cerrar el panel o esconder la pestaña

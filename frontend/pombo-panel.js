@@ -17,6 +17,8 @@
   const mute = document.getElementById("pombo-mute");
   const status = document.getElementById("pombo-status");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const captions = window.PomboCaptions.create(document.getElementById("pombo-caption"), { reduced });
+  let latestAnswer = "";
   const poses = { entrada: "saludando", reposo: "base", escucha: "base", pensando: "husmeando",
     responde: "saludando", celebra: "feliz", protege: "protegiendo", triste: "triste", duerme: "durmiendo" };
   let wallet, actorId, responseId = null, active = false, current = "reposo", request = null;
@@ -48,9 +50,17 @@
     objectUrl = null;
   }
 
+  function renderMute() {
+    const label = active ? "Silenciar a Pombo" : "Activar sonido de Pombo";
+    mute.setAttribute("aria-label", label); mute.title = label;
+    mute.setAttribute("aria-pressed", String(!active));
+    mute.querySelector(".voice-off").toggleAttribute("hidden", active);
+    mute.querySelector(".voice-on").toggleAttribute("hidden", !active);
+  }
+
   function muteAudio() {
     active = false; stopAudio();
-    mute.textContent = "Escuchar a Pombo"; mute.setAttribute("aria-pressed", "false");
+    renderMute();
   }
 
   async function listen() {
@@ -117,7 +127,7 @@
     const previous = wallet;
     wallet = nextWallet; actorId = nextActor;
     if (previous && previous.billetera_id !== wallet.billetera_id) {
-      messages.replaceChildren(); responseId = null; muteAudio();
+      messages.replaceChildren(); responseId = null; latestAnswer = ""; captions.stop(); muteAudio();
       appendMessage("Estoy acá para ayudarte a entender tu pedido.", "assistant");
     }
     if (previous && previous.hijo.plantilla_edad !== wallet.hijo.plantilla_edad) setState(current);
@@ -130,7 +140,9 @@
     pending = false;
     clearTimeout(stateTimer); stopAudio();
     responseId = data?.respuesta_voz_id || null;
-    appendMessage(data?.mensaje_nino || "Estoy acá para ayudarte a entender tu pedido.", "assistant");
+    latestAnswer = data?.mensaje_nino || "Estoy acá para ayudarte a entender tu pedido.";
+    appendMessage(latestAnswer, "assistant");
+    if (panel.open && panel.dataset.chatHidden === "true") captions.start(latestAnswer);
     setState("responde");
     const outcome = wallet?.saldo.estado_billetera === "congelada" || ["bloqueada", "cancelada"].includes(proposalState) ? "protege"
       : proposalState === "ejecutada" ? "celebra" : ["rechazada", "fallida", "expirada"].includes(proposalState) ? "triste" : "reposo";
@@ -142,12 +154,22 @@
     if (!wallet) return;
     window.BeloKidsOverlays.open(panel); setState("entrada");
     clearTimeout(stateTimer);
+    if (panel.dataset.chatHidden === "true" && latestAnswer) captions.start(latestAnswer);
   });
   document.getElementById("pombo-close").addEventListener("click", () => panel.close());
-  panel.addEventListener("close", () => { clearTimeout(idleTimer); clearTimeout(stateTimer); muteAudio(); motion.close(); });
+  panel.addEventListener("close", () => { clearTimeout(idleTimer); clearTimeout(stateTimer); muteAudio(); motion.close(); captions.stop(); });
   mute.addEventListener("click", () => {
     if (active) { muteAudio(); setState("reposo"); }
-    else { active = true; mute.textContent = "Silenciar"; mute.setAttribute("aria-pressed", "true"); void listen(); }
+    else { active = true; renderMute(); void listen(); }
+  });
+  const chatToggle = document.getElementById("pombo-chat-toggle");
+  chatToggle.addEventListener("click", () => {
+    const hidden = panel.dataset.chatHidden !== "true";
+    panel.dataset.chatHidden = String(hidden);
+    chatToggle.textContent = hidden ? "Ver chat" : "Ocultar chat";
+    chatToggle.setAttribute("aria-expanded", String(!hidden));
+    if (hidden && latestAnswer) captions.start(latestAnswer);
+    else { captions.stop(); messages.scrollTop = messages.scrollHeight; }
   });
   reduced.addEventListener("change", () => setState(current));
   const composer = document.getElementById("pombo-msg");
@@ -160,7 +182,7 @@
     composer.style.height = "auto";
     composer.style.height = `${Math.min(104, composer.scrollHeight)}px`;
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { muteAudio(); motion.close(); } else if (panel.open) setState(pending ? "pensando" : "reposo"); });
-  window.PomboPanel = { update, answer, userMessage: text => appendMessage(text, "user"), thinking: () => { pending = true; clearTimeout(stateTimer); stopAudio(); setState("pensando"); },
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { muteAudio(); motion.close(); captions.stop(); } else if (panel.open) { setState(pending ? "pensando" : "reposo"); if (panel.dataset.chatHidden === "true" && latestAnswer) captions.start(latestAnswer); } });
+  window.PomboPanel = { update, answer, userMessage: text => appendMessage(text, "user"), thinking: () => { captions.stop(); pending = true; clearTimeout(stateTimer); stopAudio(); setState("pensando"); },
     listening: () => { clearTimeout(stateTimer); stopAudio(); setState("escucha"); }, rest: () => { pending = false; setState("reposo"); } };
 })();

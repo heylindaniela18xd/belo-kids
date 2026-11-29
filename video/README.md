@@ -106,3 +106,12 @@ npm run render -- Pombo-Interaccion-IA out/pombo-interaccion-ia.webm --codec=vp8
 ```
 
 El WebM conserva la transparencia, útil para colocar a Pombo sobre otra escena.
+
+## BK-43: encuadre del recuadro blanco
+
+El saludo usa y=760 en lugar de 1110 para que el personaje completo quepa dentro
+del lienzo de 1920 px. Los tiempos y el recorrido del vistazo/salto se conservan.
+Los seis clips web de `frontend/assets/pombo/` se reexportan a escala 0,5, VP8 con
+alfa, PNG y CRF 40; adolescente también usa ahora 540×960. `video/out/` conserva
+los renders anteriores de revisión. El visor web alinea el vistazo al borde
+derecho y centra el salto/saludo; el cambio lateral ocurre fuera de campo.
