@@ -500,12 +500,13 @@ export class MockBeloAdapter implements BeloAdapter {
     ]);
 
     if (scenario && scenario.outcome !== "confirmado") {
-      const failedQuoteResult = this.buildResultadoFromScenario(
-        solicitud,
-        scenario,
-        null,
-        nowIso
-      );
+      // Resultados por fase: al cotizar solo hay cotización o rechazo. Un error desconocido durante la
+      // cotización es `rechazado` (comentario 10060 de BK-8); `incierto` y `pendiente_proveedor` solo
+      // existen después de confirmar, así que nunca se emiten en esta fase.
+      const failedQuoteResult =
+        scenario.outcome === "rechazado"
+          ? this.buildResultadoFromScenario(solicitud, { ...scenario, referencia_proveedor: null }, null, nowIso)
+          : this.buildRejection(solicitud, "operacion_invalida", nowIso);
       this.persistExecutionRecordInTx({
         claveIdempotencia: solicitud.clave_idempotencia,
         operacion: solicitud.operacion,

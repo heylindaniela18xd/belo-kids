@@ -182,6 +182,88 @@ test("MockBeloAdapter rechaza confirmar sin una cotización persistida, sea cual
   }
 });
 
+test("MockBeloAdapter solo cotiza o rechaza en la fase cotizar: incierto y pendiente inyectados al cotizar terminan en rechazado", async () => {
+  const contracts = new ContractRegistry(REPO_ROOT);
+  const db = openSqliteDatabase(":memory:");
+  try {
+    seedDemoDatabase(db, contracts);
+    const adapter = new MockBeloAdapter({
+      db,
+      contracts,
+      clock: () => new Date("2026-11-28T15:00:00.000Z"),
+    });
+    const base = loadExample<SolicitudEjecucion>("ejecucion-solicitud-transferir.json");
+
+    const escenarios: Array<[string, MockExecutionScenario]> = [
+      ["incierto", { outcome: "incierto", causa_incertidumbre: "timeout", referencia_proveedor: "sim_tx_000777" }],
+      ["pendiente", { outcome: "pendiente_proveedor", causa_pendiente: "aprobacion_titular", referencia_proveedor: "sim_tx_000778" }],
+    ];
+    for (const [nombre, escenario] of escenarios) {
+      const propuestaId = `prop_cotizar_${nombre}_01`;
+      const cotizar: SolicitudEjecucion = {
+        ...base,
+        clave_idempotencia: `bk-exec-${propuestaId}`,
+        propuesta_id: propuestaId,
+        referencia_externa: propuestaId,
+      };
+      adapter.setExecutionScenario(`${cotizar.clave_idempotencia}:cotizar`, escenario);
+
+      const resultado = (await adapter.ejecutar(cotizar)) as ResultadoEjecucion;
+      esRechazo(resultado, "operacion_invalida");
+      assert.equal(resultado.referencia_proveedor, null, nombre);
+      assert.equal(resultado.reintentable, false, nombre);
+      // El reintento devuelve el mismo rechazo y nunca deja una operación confirmada o pendiente
+      assert.deepEqual(await adapter.ejecutar(cotizar), resultado, nombre);
+
+      const filas = db
+        .prepare(
+          `SELECT fase, estado_resultado FROM ejecuciones_belo WHERE propuesta_id = ? ORDER BY fase`
+        )
+        .all(propuestaId) as Array<{ fase: string; estado_resultado: string }>;
+      assert.deepEqual(
+        filas.map((f) => ({ fase: f.fase, estado_resultado: f.estado_resultado })),
+        [{ fase: "cotizar", estado_resultado: "rechazado" }],
+        nombre
+      );
+
+      // Sin cotización válida, tampoco se puede confirmar con la referencia del escenario
+      esRechazo(
+        await adapter.ejecutar(confirmarDesde(cotizar, escenario.referencia_proveedor as string)),
+        "operacion_invalida"
+      );
+      const consulta = await adapter.consultarOperacion({
+        schema_version: "1.1.0",
+        tipo_mensaje: "consulta_referencia",
+        operacion: "consultar_operacion",
+        referencia_externa: propuestaId,
+        billetera_id: base.billetera_id,
+        desde: "2026-11-28T14:00:00.000Z",
+        plazo_ms: 5000,
+      });
+      assert.ok(
+        consulta.hallazgo !== "encontrada_confirmada" && consulta.hallazgo !== "encontrada_pendiente",
+        nombre
+      );
+    }
+
+    // Un rechazo inyectado al cotizar conserva su motivo
+    const rechazoPropuesta = "prop_cotizar_rechazo_01";
+    const cotizarRechazo: SolicitudEjecucion = {
+      ...base,
+      clave_idempotencia: `bk-exec-${rechazoPropuesta}`,
+      propuesta_id: rechazoPropuesta,
+      referencia_externa: rechazoPropuesta,
+    };
+    adapter.setExecutionScenario(`${cotizarRechazo.clave_idempotencia}:cotizar`, {
+      outcome: "rechazado",
+      motivo_rechazo: "limite_proveedor",
+    });
+    esRechazo(await adapter.ejecutar(cotizarRechazo), "limite_proveedor");
+  } finally {
+    db.close();
+  }
+});
+
 test("MockBeloAdapter mide el vencimiento de la cotización con su propio reloj, aunque haya escenario y una fecha de solicitud antigua", async () => {
   const contracts = new ContractRegistry(REPO_ROOT);
   const db = openSqliteDatabase(":memory:");
