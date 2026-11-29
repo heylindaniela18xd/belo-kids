@@ -143,7 +143,7 @@ CREATE TABLE IF NOT EXISTS borradores_politica_pombo (
 );
 `;
 
-const REQUIRED_BLOCKS_BY_COUNTRY: Record<PaisTyc, ReadonlyArray<string>> = {
+export const REQUIRED_BLOCKS_BY_COUNTRY: Record<PaisTyc, ReadonlyArray<string>> = {
   AR: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5"],
   MX: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5"],
   BR: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5", "CHK_BR_ECA_6"],

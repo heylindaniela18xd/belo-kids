@@ -18,7 +18,8 @@
     "verify:padre:tyc": "node prototypes/padre/check-tyc.cjs",
     "verify": "npm run build && npm test && npm run verify:contracts && npm run verify:prompts && npm run verify:kids && npm run verify:padre && npm run verify:padre:tyc",
     "demo:reset": "npm run build && node backend/dist/src/db/demo-reset-cli.js",
-    "start": "npm run build && node --env-file-if-exists=backend/.env backend/dist/src/main.js"
+    "start": "npm run build && node --env-file-if-exists=backend/.env backend/dist/src/main.js",
+    "eval:pombo": "npm run build && node backend/dist/src/pombo-eval/cli.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

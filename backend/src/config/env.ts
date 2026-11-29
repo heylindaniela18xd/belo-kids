@@ -22,6 +22,8 @@ export interface BackendEnvConfig {
   pomboModel: string | null;
   pomboTimeoutMs: number;
   pomboForceMock: boolean;
+  /** Habilita `POST /v1/demo/reset`; solo con APP_ENV local o test. */
+  demoResetEnabled: boolean;
 }
 
 export class ConfigValidationError extends Error {
@@ -56,13 +58,13 @@ const BELOTAG_PATTERN = /^@?[A-Za-z0-9_.-]{3,64}$/;
  * Deriva la raíz del repositorio a partir de `import.meta.dirname` (independiente de `process.cwd()`),
  * funcionando tanto desde `backend/src/...` como desde `backend/dist/src/...`.
  */
-export function resolveRepoRootFromModuleDir(moduleDir: string = import.meta.dirname): string {
+export function resolveRepoRootFromModuleDir(
+  moduleDir: string = import.meta.dirname,
+  markerPaths: readonly string[] = ["contracts/v1", "prompts/pombo/v1"]
+): string {
   let current = path.resolve(moduleDir);
   for (let depth = 0; depth < 6; depth += 1) {
-    if (
-      existsSync(path.join(current, "contracts", "v1")) &&
-      existsSync(path.join(current, "prompts", "pombo", "v1"))
-    ) {
+    if (markerPaths.every(marker => existsSync(path.join(current, marker)))) {
       return current;
     }
     const parent = path.dirname(current);
@@ -354,10 +356,35 @@ export function loadEnvConfig(
   const pomboForceMock = pomboForceMockRaw === "true";
   const pomboModel = (rawEnv.POMBO_MODEL ?? "").trim() || null;
 
+  const demoResetEnabledRaw = (rawEnv.DEMO_RESET_ENABLED ?? "false").trim().toLowerCase();
+  if (demoResetEnabledRaw !== "true" && demoResetEnabledRaw !== "false") {
+    throw new ConfigValidationError(
+      "INVALID_DEMO_RESET_ENABLED",
+      `DEMO_RESET_ENABLED inválido (${demoResetEnabledRaw}). Solo se permite 'true' o 'false'.`
+    );
+  }
+  const demoResetEnabled = demoResetEnabledRaw === "true";
+  if (demoResetEnabled && appEnvRaw !== "local" && appEnvRaw !== "test") {
+    throw new ConfigValidationError(
+      "DEMO_RESET_REQUIRES_LOCAL_OR_TEST_ENV",
+      "DEMO_RESET_ENABLED=true solo está permitido cuando APP_ENV es local o test."
+    );
+  }
+
   if (pomboProviderRaw === "gemini" && !pomboForceMock && !pomboModel) {
     throw new ConfigValidationError(
       "POMBO_MODEL_REQUIRED",
       "POMBO_MODEL es obligatorio cuando POMBO_PROVIDER=gemini y POMBO_FORCE_MOCK=false."
+    );
+  }
+
+  // La identidad del MVP es la cabecera `x-actor-id` sin verificar (identidad de demo, ver
+  // docs/decisiones/0001-stack-backend.md §5): cualquiera que llegue al puerto puede actuar como el
+  // titular. Por eso el backend solo escucha en loopback hasta que exista autenticación real.
+  if (!LOCAL_HOSTS.has(host)) {
+    throw new ConfigValidationError(
+      "DEMO_AUTH_REQUIRES_LOOPBACK_HOST",
+      `HOST=${host} no está permitido: la identidad por 'x-actor-id' es de demo y el backend solo escucha en 127.0.0.1 o localhost.`
     );
   }
 
@@ -378,5 +405,6 @@ export function loadEnvConfig(
     pomboModel,
     pomboTimeoutMs,
     pomboForceMock,
+    demoResetEnabled,
   });
 }

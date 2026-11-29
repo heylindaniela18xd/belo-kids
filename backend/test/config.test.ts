@@ -299,3 +299,16 @@ test("loadEnvConfig acepta BELO_REAL_ENABLED=true solo cuando cumple todas las g
   assert.deepEqual(cfg.beloAllowedBelotags, ["@abuela.demo", "@tio.demo"]);
   assert.equal(cfg.beloMaxTransferMinorUnits, 500000);
 });
+
+test("loadEnvConfig rechaza un HOST que no sea loopback: la identidad por x-actor-id es de demo (BK-11)", () => {
+  for (const host of ["0.0.0.0", "192.168.1.20", "::"]) {
+    assert.throws(
+      () => loadEnvConfig({ APP_ENV: "development", HOST: host }, REPO_ROOT),
+      (err) => err instanceof ConfigValidationError && err.code === "DEMO_AUTH_REQUIRES_LOOPBACK_HOST",
+      host
+    );
+  }
+  for (const host of ["127.0.0.1", "localhost"]) {
+    assert.equal(loadEnvConfig({ APP_ENV: "development", HOST: host }, REPO_ROOT).host, host);
+  }
+});

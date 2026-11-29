@@ -14,6 +14,7 @@ export type CodigoErrorDominio =
   | "no_autenticado"
   | "sin_permiso"
   | "billetera_no_encontrada"
+  | "propuesta_no_encontrada"
   | "tyc_no_aceptados"
   | "tyc_version_superada"
   | "cotutor_limite_excedido"
@@ -23,6 +24,12 @@ export type CodigoErrorDominio =
   | "idempotency_key_requerida"
   | "idempotency_key_reuse"
   | "hash_no_coincide"
+  | "propuesta_en_proceso"
+  | "ya_decidida"
+  | "aprobacion_expirada"
+  | "proveedor_no_disponible"
+  | "pombo_no_disponible"
+  | "rate_limited"
   | "error_interno";
 
 export interface ErrorEnvelope {
@@ -117,6 +124,27 @@ export function assertCanEditPolicy(actor: ActorSession): {
   });
 }
 
+export function assertCanDecideApproval(actor: ActorSession): {
+  tipo: "padre" | "cotutor";
+  id: string;
+} {
+  if (actor.rol === "padre") {
+    return { tipo: "padre", id: actor.usuario_id };
+  }
+  if (
+    actor.rol === "cotutor" &&
+    (actor.permisos.includes("aprobaciones.decidir") || actor.permisos.includes("*"))
+  ) {
+    return { tipo: "cotutor", id: actor.usuario_id };
+  }
+  throw new DomainError({
+    codigo: "sin_permiso",
+    httpStatus: 403,
+    mensaje:
+      "Solo el titular o un cotutor con permiso 'aprobaciones.decidir' puede aprobar o rechazar solicitudes.",
+  });
+}
+
 export function assertCanFreezeWallet(actor: ActorSession): void {
   if (actor.rol === "padre" || actor.rol === "cotutor") {
     return;
@@ -160,6 +188,33 @@ export function assertCanReadWalletAndMovements(
     codigo: "sin_permiso",
     httpStatus: 403,
     mensaje: "Un perfil Kids solo puede consultar su propia billetera y sus propios movimientos.",
+  });
+}
+
+/**
+ * Matriz de 01-arquitectura §5 ("Pedir una compra o ahorro"): Titular (Sí), Cotutor (No),
+ * Hijo (solo en su billetera).
+ */
+export function assertCanMoveSavings(
+  actor: ActorSession,
+  walletFamiliaId: string,
+  walletHijoUsuarioId: string,
+  billeteraId: string
+): void {
+  assertSameFamilyOrNotFound(actor, walletFamiliaId, billeteraId);
+
+  if (actor.rol === "padre") {
+    return;
+  }
+
+  if (actor.rol === "hijo" && actor.usuario_id === walletHijoUsuarioId) {
+    return;
+  }
+
+  throw new DomainError({
+    codigo: "sin_permiso",
+    httpStatus: 403,
+    mensaje: "Solo el titular o el perfil Kids dueño de la billetera pueden separar ahorro para una meta.",
   });
 }
 
