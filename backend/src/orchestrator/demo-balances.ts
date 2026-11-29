@@ -103,6 +103,10 @@ export function registerDemoBalances(app: FastifyInstance, options: {
   });
   function recentBalances() { return ACCOUNTS.every(id=>{const item=accounts.get(id);return item?.connected===true && item.updated!==null && Date.now()-Date.parse(item.updated)<60000 && item.balances.some(balance=>["COLt","COP"].includes((balance as {currency:string}).currency));}); }
   function ready() { return executionEnabled && bindingConfirmed && recentBalances(); }
+  // Con pagos reales habilitados, el servidor mantiene frescos los saldos de ambas cuentas
+  // conectadas: ready() no depende de que la pestaña del panel esté abierta o visible.
+  const balanceRefresh = executionEnabled ? setInterval(() => { void Promise.all(ACCOUNTS.map(read)).catch(() => {}); }, 20_000) : null;
+  balanceRefresh?.unref();
   app.post<{ Body: { origin?: string; shop?: string; identity_ack?: boolean } }>(`${PREFIX}/confirmar-cuentas`, async (request,reply)=>{
     if(!executionEnabled||!trusted(request)||request.headers["x-belo-demo"]!=="1"||!options.isTitular(request))return reply.code(403).send({error:"Solo el titular local puede confirmar las cuentas."});
     if(!recentBalances()||request.body?.identity_ack!==true||request.body?.origin!==accounts.get("origen")?.belotag||request.body?.shop!==accounts.get("tienda")?.belotag)return reply.code(409).send({error:"Conectá ambas cuentas y verificá los belotags autorizados."});
@@ -126,5 +130,5 @@ export function registerDemoBalances(app: FastifyInstance, options: {
       bridge: new RealBeloMcpBridge({caller:clients.get("origen")!}), ready } : null,
     attachBudget: (reader: () => unknown) => { budgetReader=reader; },
     trusted,
-    close: async () => { await Promise.all([...clients.values()].map(client => client.close())); } };
+    close: async () => { if (balanceRefresh) clearInterval(balanceRefresh); await Promise.all([...clients.values()].map(client => client.close())); } };
 }

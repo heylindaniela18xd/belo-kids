@@ -904,3 +904,14 @@ test("el barrido periódico vence cotizaciones reales sin clics ni lecturas",asy
   assert.equal(d.callers.origen.confirms,0);
  }finally{await d.cleanup();}
 });
+
+test("el servidor refresca los saldos solo: ready sigue vigente sin el panel abierto",async(t)=>{
+ t.mock.timers.enable({apis:["setInterval","Date"],now:Date.now()});
+ const d=await startQuotedPayment();
+ try{
+  const ready=async()=>(await d.runtime.app.inject({url:"/api/v1/billeteras/kid_santi/estado",headers:d.titular})).json().demo_real.ready;
+  assert.equal(await ready(),true);
+  for(let i=0;i<6;i++){t.mock.timers.tick(20_000);await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));}
+  assert.equal(await ready(),true);
+ }finally{await d.cleanup();}
+});
