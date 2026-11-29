@@ -1,61 +1,101 @@
-# Panel local de consulta de Belo
+# Demo local de Belo: consulta y pagos COP
 
-Este arranque permite consultar dos cuentas adultas de prueba. No crea un pago
-real desde Kids, no convierte ARS a COP y no contiene rutas para enviar dinero.
-Las billeteras Kids de este proceso siguen siendo datos de demostración.
+El modo predeterminado solo consulta dos cuentas adultas de prueba. El modo de
+pagos conecta un pedido de la vista Niño a una transferencia entre esas cuentas,
+con reglas y aprobación del titular. La cuenta adulta de origen representa al
+niño; no se opera una cuenta real de un menor. Solo localhost, nunca despliegue
+público. Decisión y alcance en `docs/decisiones/0003-demo-p2p-kids.md`.
 
-## Arranque
+## Configuración y arranque
 
-`backend/.env.demo-real` es privado y está excluido de Git. Solo admite localhost.
-Incluye `APP_ENV=local`, `HOST=127.0.0.1`, un puerto local, Belo/Pombo simulados
-para el recorrido Kids y `BELO_DEMO_BALANCES_ENABLED=true` para el panel externo.
-Las variables de ejemplo están en `backend/.env.example`. Nunca publicar valores
-de cuentas, tokens o límites particulares en el ejemplo versionado.
+`backend/.env.demo-real` es privado y está excluido de Git. Las variables vacías
+están documentadas en `backend/.env.example`. No publicar cuentas, límites
+particulares, tokens ni PIN. Se inicia con `npm run demo:belo:balances`.
+El enlace con `?belo_demo=1` agrega el panel exterior al teléfono y conserva el
+parámetro al cambiar entre Padre y Niño. Los ejemplos de edad son solo visuales.
 
-```sh
-npm run demo:belo:balances
-```
+En ambos modos: `APP_ENV=local`, `HOST=127.0.0.1`, un puerto local,
+`BELO_DEMO_BALANCES_ENABLED=true`, dos belotags y dos archivos OAuth privados
+diferentes fuera del repo. `BELO_REAL_ENABLED` permanece desactivado: esta demo
+usa su pasarela limitada, sin conversiones ni tarjetas.
 
-La consola muestra el enlace local con `?belo_demo=1`. Solo ese enlace agrega el
-panel exterior, separado de Padre/Niño y de los ejemplos por edad. Cambiar de
-vista conserva el parámetro. El panel permanece junto al teléfono en escritorio.
+Con `BELO_DEMO_EXECUTION_ENABLED=false` (o ausente), los pagos reales están
+bloqueados y Kids conserva los datos simulados ARS en memoria.
 
-## Conexiones
+Para habilitar pagos se requiere `BELO_DEMO_EXECUTION_ENABLED=true`, topes
+enteros COP por pago y para toda la demo, `DEMO_DB_PATH` absoluto y externo al
+repo, y `BELO_DEMO_OPERATOR_PIN_HASH`. El PIN tiene entre 6 y 12 dígitos; se recibe
+por archivo secreto y se deriva con `hashDemoOperatorPin`, nunca se escribe en
+texto plano en configuración, navegador persistente, logs ni repositorio. Cinco
+fallos bloquean nuevos intentos durante cinco minutos en el proceso actual.
 
-Cada cuenta usa su propio callback OAuth y archivo privado fuera del repositorio.
-Los botones «Conectar origen»/«Conectar tienda» inician la autorización de consulta,
-y «Continuar en Belo» abre el sitio de Belo. PKCE y state los controla el SDK;
-los tokens se guardan con permisos0600. Renovación y reutilización dependen de
-la autorización vigente de Belo; no se promete una sesión irrevocable.
+La base tiene permisos 0600 y un bloqueo exclusivo junto a ella. Un segundo
+proceso no puede operar. Tras un cierre abrupto, verificar el PID antes de
+retirar solo `.lock`; **nunca borrar la base para recuperar presupuesto**. No
+compartir ni publicar la base, sus archivos auxiliares ni los tokens. Se crea una
+familia COP separada una sola vez; el presupuesto no es un ingreso bancario y no
+se convierte el saldo de otra demo. Cambiar configuración financiera al
+reiniciar es rechazado por la firma persistida.
 
-Ambas conexiones solo solicitan `account:read offline_access`. El panel usa
-exclusivamente `belo_get_balances`; no permite cotizar ni confirmar transferencias.
-No guarda el secreto en el navegador ni lo incluye en respuestas o logs.
+## Conectar y comprobar cuentas
 
-Los belotags son los configurados por el titular. La conexión no verifica aún
-la identidad del belotag a partir del perfil de Belo: la respuesta lo declara
-`identity_verified=false`, y la pantalla pide comprobar el titular autorizado.
-No se habilita ejecución basándose en esa asociación no verificada.
+Cada cuenta tiene su callback `/belo/demo/callback/origen` o `/tienda` y su
+archivo privado OAuth. PKCE y state los controla el SDK. La tienda solo pide
+consulta; el origen pide operación exclusivamente cuando se habilitan pagos y
+usa un archivo con sufijo `.operar`, separado del token de solo consulta.
+No hay inicio de OAuth ni envío de dinero automático.
 
-Consulta cada15s mientras la pestaña está visible; caché backend10s y una sola
-lectura concurrente por cuenta. Una respuesta fallida limpia el saldo en vez de
-presentarlo como vigente. Sin conexión se muestra «—», nunca saldo ficticio.
+El panel consulta cada 15 segundos mientras está visible; backend conserva una
+caché de 10 segundos. Una lectura fallida limpia el saldo. Se exigen saldos COP
+recientes de ambas cuentas y confirmación expresa del titular para habilitar el
+flujo. Si dejan de estar recientes, actualizar el panel antes de continuar.
 
-El operador del panel usa la sesión local del titular (`x-actor-id`), separada de
-la vista infantil; cotutor/hijo no pueden leer estas rutas. No es autenticación
-para despliegue público: este modo exige escuchar solo en127.0.0.1. Se rechazan
-orígenes web cruzados y las conexiones exigen cabecera propia contra CSRF.
+**La identidad no está verificada por Belo en esta integración**
+(`identity_verified=false`). Los belotags son configuración y el titular debe
+comprobar las cuentas que autoriza y sus saldos antes de marcar la confirmación.
+Conectar una cuenta no demuestra que su token corresponda al belotag escrito.
+Los encabezados de rol son identidad de demo; elegir Padre no reemplaza el PIN.
+Este control local no es autenticación para producción.
 
-## Presupuesto y pagos pendientes
+## Pedido y pago
 
-Los topes COP se validan como enteros positivos y el límite total no puede ser
-inferior al límite por pago. Son configuración visible: no se presenta un saldo
-de presupuesto restante ni se afirma un control de gasto ejecutado. La respuesta
-siempre indica `execution_enabled=false`; este módulo no reserva ni gasta dinero.
+1. Niño ingresa belotag, importe entero COP y motivo; revisa y envía el pedido.
+   El motor bloquea destinos fuera del contacto permitido. Pombo solo explica,
+   sin autorizar ni recibir identificadores financieros.
+2. El adulto aprueba la solicitud; se reserva el principal en Kids y se obtiene
+   una cotización, sin enviar todavía la transferencia.
+3. El titular revisa origen, destino, principal, comisión, débito total y plazo
+   efectivo (el menor entre vencimiento de aprobación y cotización). Marca el
+   consentimiento e ingresa su PIN para esa referencia y hash exactos.
+4. Se envía un solo confirm. Si Belo exige su propia aprobación, el titular
+   revisa también el total en Belo. Un error de red no autoriza a repetirlo:
+   solo se consulta la misma referencia.
+5. Solo evidencia confirmada permite resolver el débito. Sin comisión conocida
+   en el recibo se concilia; una comisión distinta mantiene revisión y bloquea
+   capacidad. No existe devolución o conversión automática.
 
-Para ejecutar pagos falta enlazar correctamente solicitudes Kids con una
-operación real del titular, verificar las identidades de las cuentas, implementar
-el presupuesto persistente (incluidas comisiones y operaciones inciertas), pedir
-permiso de operación solo donde corresponda y conservar cotización/aprobaciones/
-conciliación. Cualquier cambio de contratos compartidos, reglas, aprobaciones o
-libro mayor se presenta antes según las restricciones de BK-43.
+Una aprobación o cotización vencida antes del envío libera ambas reservas y
+exige un pedido nuevo. Una operación enviada o incierta retiene capacidad hasta
+su conciliación; no hay botón de confirmación manual ni liberación manual.
+Mesadas y reset están bloqueados en este modo.
+
+## Tres cantidades distintas
+
+- **Saldo bancario:** lecturas reales del panel exterior, por cuenta.
+- **Presupuesto de Kids:** asignación local COP y reservas de principal. El
+  libro mantiene el principal; la comisión se registra en auditoría.
+- **Capacidad global de la demo:** límite persistente que incluye principal y
+  comisión. Se exige exactamente un débito COP igual a esa suma, sin FX.
+  Cuenta todas las cotizaciones vigentes y todos los confirms enviados. Incluso
+  un confirm rechazado sigue consumiendo capacidad de forma conservadora.
+
+La capacidad total nunca se reinicia al recargar, cambiar el día o reiniciar el
+servidor. Las cotizaciones no enviadas vencen; las operaciones enviadas nunca se
+reenvían ni liberan por antigüedad o por un `not_found` del proveedor.
+
+## Verificación
+
+Las pruebas `demo-p2p*.test.ts` y `demo-operator-pin.test.ts` usan cuentas
+ficticias, SQLite temporal y proveedor simulado. No abren OAuth ni mueven dinero.
+Las pruebas offline no sustituyen la verificación humana de cuentas y de una
+cotización concreta antes de la demo real.

@@ -106,6 +106,9 @@ export class RealBeloMcpBridge implements BeloMcpBridge {
       throw new BeloResponseError("La cotización de Belo no coincide con el destino, la moneda o el monto pedidos.");
     }
     return {
+      debits: Array.isArray(data.debits) ? data.debits.map(value => { const debit = value as Record<string,unknown>; return parseBeloAmount(requireString(debit,"amount"),requireString(debit,"currency")); }) : undefined,
+      exchange_rate: data.exchangeRate,
+      provider_payload: data,
       referencia_proveedor: requireString(data, "id"),
       belotag_destino: input.belotag_destino,
       monto,
@@ -181,9 +184,11 @@ export class RealBeloMcpBridge implements BeloMcpBridge {
       return { ...base, causa_incertidumbre: "respuesta_ilegible", recibido_en: this.now() };
     }
     const approval = (data.approval ?? null) as Record<string, unknown> | null;
+    const receipt = (data.receipt ?? null) as Record<string, unknown> | null;
+    const confirmedFee = this.optionalAmount(receipt?.fee, receipt?.feeCurrency);
     switch (data.status) {
       case "success":
-        return { ...base, estado: "confirmado", recibido_en: this.now() };
+        return { ...base, comision: confirmedFee, estado: "confirmado", recibido_en: this.now() };
       case "pending":
         return { ...base, estado: "pendiente_proveedor", causa_pendiente: "liquidacion", recibido_en: this.now() };
       case "awaiting_approval":

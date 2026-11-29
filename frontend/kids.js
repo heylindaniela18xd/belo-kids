@@ -11,9 +11,10 @@
     inFlight: false,
     purchase: { step: 1, name: "", category: "", price: "", key: null },
     sending: false,
+    real: { step: 1, belotag: "", amount: "", reason: "", key: null, keySig: "", interpret: null, interpreting: false, sent: null, error: "" },
   };
 
-  let renderedWallet = null;
+  let renderedWallet = null, lastRealReady = null;
 
   const els = {
     kidBadge: document.getElementById("kid-badge"),
@@ -32,6 +33,26 @@
   function clearBanner() {
     els.alertBanner.hidden = true;
     els.alertBanner.textContent = "";
+  }
+
+  // Pago real P2P en COP: solo existe si el backend local lo declara y nunca en las vistas de ejemplo.
+  function realDemo() {
+    const info = !preview && state.walletState?.demo_real;
+    return info && info.enabled === true ? info : null;
+  }
+  const copFormat = new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 });
+  function cop(value) { return `$${copFormat.format(Number(value) || 0)} COP`; }
+  function normalizeBelotag(value) { return String(value || "").trim().replace(/^@+/, "").toLowerCase(); }
+  function realAmount(raw) {
+    const text = String(raw || "").trim();
+    return /^[0-9]{1,12}$/.test(text) ? Number(text) : null;
+  }
+  function realSignature(ws) {
+    const r = state.real;
+    return JSON.stringify([ws.billetera_id, normalizeBelotag(r.belotag), r.amount.trim(), r.reason.trim()]);
+  }
+  function resetReal() {
+    state.real = { step: 1, belotag: "", amount: "", reason: "", key: null, keySig: "", interpret: null, interpreting: false, sent: null, error: "" };
   }
 
   function pomboCacheKey(propuestaId, estado) {
@@ -75,7 +96,9 @@
       state.walletState = ws;
       document.body.dataset.stage = ws.hijo.plantilla_edad === "6_9" ? "puppy" : ws.hijo.plantilla_edad === "14_17" ? "urban" : "junior";
       document.getElementById("kid-avatar").src = `/avatars/${encodeURIComponent(ws.hijo.avatar_id || "leo")}.svg`;
-      document.querySelector('[data-tab="tarjeta"]').hidden = ws.hijo.plantilla_edad === "6_9";
+      const realMode = !preview && ws.demo_real?.enabled === true;
+      document.querySelector('[data-tab="tarjeta"]').hidden = ws.hijo.plantilla_edad === "6_9" || realMode;
+      if (realMode && state.activeTab === "tarjeta") { state.activeTab = "inicio"; updateTabButtons(); }
 
       const stage = document.body.dataset.stage;
       document.querySelectorAll('.stage-options [data-stage]').forEach(link=>link.setAttribute('aria-pressed',String(link.dataset.stage===stage)));
@@ -93,6 +116,10 @@
         await fetchPomboForProposal(ws.billetera_id, latest.propuesta_id, latest.estado);
       }
 
+      const readyNow = realMode ? Boolean(ws.demo_real.ready) : null;
+      const readyChanged = realMode && lastRealReady !== null && lastRealReady !== readyNow;
+      lastRealReady = readyNow;
+      if (readyChanged && state.activeTab === "pedir" && state.real.step === 2 && !state.sending && !document.querySelector(".device[data-overlay]")) renderPedirReal();
       if (!silent) renderTab();
       else if (JSON.stringify(state.walletState) !== renderedWallet && !isUserEditingForm() && !document.querySelector(".device[data-overlay]")) {
         S.refreshView(els.main, renderTab);
@@ -111,8 +138,8 @@
     renderedWallet = JSON.stringify(state.walletState);
     if (state.activeTab === "inicio") return renderInicio();
     if (state.activeTab === "meta") return renderMeta();
-    if (state.activeTab === "pedir") return renderPedir();
-    if (state.activeTab === "tarjeta") return renderTarjeta();
+    if (state.activeTab === "pedir") return realDemo() ? renderPedirReal() : renderPedir();
+    if (state.activeTab === "tarjeta") return realDemo() ? renderInicio() : renderTarjeta();
     if (state.activeTab === "perfil") return renderPerfil();
   }
 
@@ -124,12 +151,13 @@
     const mood = saldo.estado_billetera === "congelada" ? "protegiendo" : latestState?.mood || "saludando";
     els.main.innerHTML = `
       <div class="eyeline"><div><p class="sub">Qué bueno verte por acá</p><h2>Hola, ${S.escapeHtml(ws.hijo.apodo || ws.hijo.nombre)} ${vectorIcon("sun")}</h2></div><span class="pill">TU ESPACIO</span></div>
-      <section class="balance"><span>Disponible para usar</span><div class="amount">${S.formatArs(saldo.disponible,saldo.exponente)}</div><span class="currency">PESOS ARGENTINOS · ARS</span>
+      <section class="balance"><span>${realDemo() ? "Presupuesto sin comisiones" : "Disponible para usar"}</span><div class="amount">${S.formatArs(saldo.disponible,saldo.exponente)}</div><span class="currency">${saldo.moneda === "COP" ? "PESOS COLOMBIANOS · COP" : "PESOS ARGENTINOS · ARS"}</span>
         <p><span class="ants">${vectorIcon("ant")} ${S.formatHormiguitas(saldo.disponible,saldo.exponente).replace(" 🐜", "")}</span></p>
         <div class="divider"><span>Guardado para ${S.escapeHtml(meta?.nombre || "tu meta")}</span><strong>${S.formatArs(saldo.ahorrado_en_metas,saldo.exponente)}</strong></div>
         <button class="primary" data-kids-go="pedir">＋ Quiero pedir algo</button>
       </section>
       ${saldo.estado_billetera === "congelada" ? '<div class="notice">Tu billetera está en pausa. Un adulto puede ayudarte a revisarla.</div>' : ""}
+      ${realDemo() ? `<section class="card soft real-note"><span class="pill">PAGO REAL DE PRUEBA · COP</span><p class="sub">Tus pedidos de pago real van a una cuenta de prueba, hasta ${cop(realDemo().max_payment)} por pago. La comisión también cuenta dentro del límite. Un adulto revisa el total antes de pagar.</p>${realDemo().ready ? "" : '<p class="sub">Todavía no está listo: un adulto debe conectar y confirmar las cuentas de prueba.</p>'}</section>` : ""}
       <div class="pombo-note"><img src="${S.getPomboAsset(ws.hijo.plantilla_edad,mood)}" alt="Pombo"><div><strong>POMBO TE ACOMPAÑA</strong><p>${S.escapeHtml(explanation?.mensaje_nino || "Tu ahorro va por separado. Vamos a cuidar tus pequeños grandes planes.")}</p></div></div>
       ${latest ? `<section class="card status-card"><span class="pill">${S.escapeHtml(latestState.label)}</span><h3 style="margin-top:12px">${S.escapeHtml(latest.comercio?.nombre || "Tu pedido")}</h3><p class="sub">${S.escapeHtml(latestState.detail)}</p></section>` : ""}
       ${meta ? `<section class="card">${window.BeloKidsDesign.bikeArt()}<div class="row"><h3>Tu ${S.escapeHtml(meta.nombre)}</h3><span class="pill">${meta.porcentaje_progreso}%</span></div><progress value="${Math.min(100,meta.porcentaje_progreso)}" max="100" aria-label="Progreso de tu meta"></progress><p class="sub">${S.formatArs(meta.acumulado_unidades_menores,saldo.exponente)} de ${S.formatArs(meta.objetivo_unidades_menores,saldo.exponente)}</p><button class="text-btn" data-kids-go="meta">Ver mi meta →</button></section>` : ""}
@@ -152,7 +180,7 @@
 
   function renderPerfil() {
     const ws = state.walletState;
-    els.main.innerHTML = `<p class="sub">TU ESPACIO</p><h2>${S.escapeHtml(ws.hijo.apodo || ws.hijo.nombre)}</h2><p class="sub">${ws.hijo.edad} años · Un paso a la vez</p><section class="card"><h3>Tus movimientos</h3>${movements()}</section><button class="secondary" id="text-size">Cambiar tamaño del texto</button><button class="text-btn" data-kids-go="tarjeta">Ver mis reglas →</button>`;
+    els.main.innerHTML = `<p class="sub">TU ESPACIO</p><h2>${S.escapeHtml(ws.hijo.apodo || ws.hijo.nombre)}</h2><p class="sub">${ws.hijo.edad} años · Un paso a la vez</p><section class="card"><h3>Tus movimientos</h3>${movements()}</section><button class="secondary" id="text-size">Cambiar tamaño del texto</button>${realDemo() ? "" : '<button class="text-btn" data-kids-go="tarjeta">Ver mis reglas →</button>'}`;
     document.getElementById("text-size").addEventListener("click", () => document.body.classList.toggle("large-text"));
     bindShortcuts();
   }
@@ -235,6 +263,88 @@
         const result=S.describeProposalState(res.estado,"kids"); showBanner(result.pillClass==="danger"?"error":"ok",result.detail); await loadAll({silent:true});
       } catch(error) { showBanner("error",error.message); }
       finally { state.sending=false; renderTab(); }
+    });
+    bindShortcuts();
+  }
+
+  function renderPedirReal() {
+    const ws = state.walletState, info = realDemo(), r = state.real;
+    if (!info) return renderPedir();
+    const frozen = ws.saldo.estado_billetera === "congelada";
+    const amount = realAmount(r.amount), destination = normalizeBelotag(r.belotag);
+    const matches = Boolean(destination) && destination === normalizeBelotag(info.belotag);
+    const progress = `<div class="flow-progress"><span>Paso ${Math.min(r.step, 3)} de 3</span><div aria-hidden="true">${[1,2,3].map(n=>`<i class="${n<=r.step?'done':''}"></i>`).join("")}</div></div>`;
+    const badge = '<p><span class="pill">PAGO REAL DE PRUEBA · COP</span></p>';
+    if (r.step === 3 && r.sent) {
+      const result = S.describeProposalState(r.sent.estado, "kids");
+      els.main.innerHTML = progress + `<p class="sub">LISTO</p><h2>Tu pedido fue enviado</h2>${badge}<section class="purchase-summary"><h3>${S.escapeHtml(result.label)}</h3><div class="amount">${cop(r.sent.monto)}</div><p class="sub">${S.escapeHtml(result.detail)}</p>${r.sent.id ? `<p class="sub">Referencia del pedido: <strong>${S.escapeHtml(r.sent.id)}</strong></p>` : ""}</section><p class="permission-hint">Enviar un pedido no mueve dinero. Un adulto lo revisa y, si lo confirma, el pago real se hace aparte. Solo cuenta cuando el estado dice confirmada.</p><button id="real-done" class="primary">Volver al inicio</button>`;
+      document.getElementById("real-done").addEventListener("click", () => { resetReal(); state.activeTab = "inicio"; updateTabButtons(); renderTab(); els.main.scrollTop = 0; });
+      return;
+    }
+    if (r.step === 1) {
+      els.main.innerHTML = progress + `<p class="sub">EMPECEMOS</p><h2>Pedir un pago real de prueba</h2>${badge}<p class="flow-description">Pagás en pesos colombianos (COP) a una cuenta de prueba. Todavía no estás pagando nada.</p>
+        <form id="real-step"><label for="real-belotag">Belotag de destino</label><input id="real-belotag" name="belotag" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" value="${S.escapeHtml(r.belotag)}" placeholder="Por ejemplo, @tiendaprueba" required>
+          <label for="real-amount">Importe en pesos colombianos (COP)</label><div class="price-input"><span aria-hidden="true">$</span><input id="real-amount" name="amount" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="12" value="${S.escapeHtml(r.amount)}" placeholder="0" required></div><p class="sub">Solo números enteros, sin centavos. Máximo ${cop(info.max_payment)} por pago.</p>
+          <label for="real-reason">¿Para qué es?</label><input id="real-reason" name="reason" maxlength="120" value="${S.escapeHtml(r.reason)}" placeholder="Por ejemplo, un cuento" required>
+          <p id="real-error" class="error" role="alert">${S.escapeHtml(r.error)}</p><button class="primary">Revisar mi pedido →</button></form><p class="flow-footnote">Primero lo revisás con calma. Después lo enviás.</p>`;
+      document.getElementById("real-step").addEventListener("submit", event => {
+        event.preventDefault();
+        const form = new FormData(event.target);
+        r.belotag = String(form.get("belotag")).trim(); r.amount = String(form.get("amount")).trim(); r.reason = String(form.get("reason")).trim();
+        const value = realAmount(r.amount), error = document.getElementById("real-error");
+        if (!normalizeBelotag(r.belotag) || !r.reason) { r.error = "Completá el belotag y para qué es."; error.textContent = r.error; return; }
+        if (!value || value < 1) { r.error = "El importe tiene que ser un número entero de COP, mayor que cero."; error.textContent = r.error; return; }
+        if (value > info.max_payment) { r.error = `El máximo por pago es ${cop(info.max_payment)}.`; error.textContent = r.error; return; }
+        if (info.budget && value > info.budget.available) { r.error = "No hay presupuesto de prueba disponible para ese importe."; error.textContent = r.error; return; }
+        r.error = ""; r.interpret = null; r.step = 2; renderPedirReal(); els.main.scrollTop = 0;
+      });
+      bindShortcuts(); return;
+    }
+    const blockedHere = frozen || !info.ready || state.sending;
+    els.main.innerHTML = progress + `<button class="back" data-real-back>← Cambiar mi pedido</button><p class="sub">TODO A LA VISTA</p><h2>¿Así está bien?</h2>${badge}
+      <section class="purchase-summary"><h3>${S.escapeHtml(r.reason)}</h3><div class="amount">${cop(amount)}</div></section>
+      <div class="purchase-impact"><div><span>Destino</span><strong>${matches ? "Tienda de prueba" : "Belotag distinto"}</strong></div><div><span>Se paga desde</span><strong>Cuenta adulta de prueba</strong></div></div>
+      ${matches ? "" : '<div class="notice">Ese belotag no es el de la tienda de prueba. Si lo enviás, Belo Kids lo va a bloquear y no se paga.</div>'}
+      <p class="permission-hint">Es un pago real en COP desde una cuenta adulta de prueba. Al enviarlo se aplican las reglas de tu familia y un adulto tiene que revisarlo y confirmarlo antes de que salga el dinero.</p>
+      ${info.ready ? "" : '<div class="notice">Todavía no está listo para pedir: un adulto debe conectar y confirmar las cuentas de prueba.</div>'}
+      ${frozen ? '<div class="notice">Las compras están en pausa. Un adulto puede ayudarte.</div>' : ""}
+      <div class="pombo-note"><img src="${S.getPomboAsset(ws.hijo.plantilla_edad,'base')}" alt="Pombo"><div><strong>POMBO TE ACOMPAÑA</strong><p id="real-pombo">${S.escapeHtml(r.interpret || "Pombo puede ayudarte a mirar tu pedido, pero no lo aprueba ni paga nada.")}</p><button type="button" id="real-ask-pombo" class="text-btn" ${r.interpreting ? "disabled" : ""}>${r.interpreting ? "Pombo está pensando…" : "Preguntarle a Pombo"}</button></div></div>
+      <p id="real-error" class="error" role="alert">${S.escapeHtml(r.error)}</p>
+      <button id="real-send" class="primary" ${blockedHere ? "disabled" : ""}>${state.sending ? "Enviando…" : "Enviar mi pedido"}</button><button class="text-btn flow-cancel" data-kids-go="inicio">Ahora no</button>`;
+    els.main.querySelector("[data-real-back]").addEventListener("click", () => { r.step = 1; renderPedirReal(); });
+    document.getElementById("real-ask-pombo").addEventListener("click", async () => {
+      if (r.interpreting) return;
+      // Solo propósito e importe: sin belotag, sin nombres de la familia.
+      const names = [ws.hijo.nombre, ws.hijo.apodo].filter(Boolean).map(value => String(value).toLowerCase());
+      let purpose = r.reason.replace(/@\S+/g, "").replace(new RegExp(destination.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "");
+      for (const name of names) purpose = purpose.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "");
+      purpose = purpose.replace(/\s+/g, " ").trim().slice(0, 80) || "algo que quiero";
+      r.interpreting = true; renderPedirReal();
+      try {
+        const data = await S.apiFetch("/pombo/interpretar", { actorId: state.actorId, method: "POST", body: { billetera_id: ws.billetera_id, mensaje_nino: `Quiero hacer un pago de prueba de ${amount} pesos colombianos para: ${purpose}.` } });
+        r.interpret = data?.mensaje_nino || "No pude opinar ahora. Podés revisar el pedido igual.";
+      } catch { r.interpret = "No pude responder ahora. Podés revisar el pedido igual."; }
+      finally { r.interpreting = false; if (state.activeTab === "pedir" && state.real === r && r.step === 2) renderPedirReal(); }
+    });
+    document.getElementById("real-send")?.addEventListener("click", async () => {
+      if (state.sending || blockedHere || !amount || !realDemo()?.ready) return;
+      state.sending = true; clearBanner(); r.error = ""; renderPedirReal();
+      const signature = realSignature(ws);
+      if (!r.key || r.keySig !== signature) { r.key = S.newIdempotencyKey("p2p"); r.keySig = signature; }
+      const contactId = matches ? "demo_shop" : "unapproved_shop";
+      try {
+        const res = await S.apiFetch("/solicitudes", { actorId: state.actorId, method: "POST", idempotencyKey: r.key, body: {
+          billetera_id: ws.billetera_id, tipo: "transferencia_p2p", categoria: "otros",
+          monto: { unidades_menores: amount, exponente: 0, moneda: "COP" },
+          contraparte: { contacto_id: contactId, nombre: "Tienda de prueba" },
+          contexto: { solicitud_nino: r.reason, resumen_para_padre: `Pedido de pago real de prueba por ${cop(amount)} a la tienda de prueba. Motivo: ${r.reason}` } } });
+        state.pomboCache.clear();
+        r.sent = { id: res.propuesta_id || "", estado: res.estado, monto: amount }; r.step = 3; r.key = null; r.keySig = "";
+        state.sending = false; renderPedirReal(); els.main.scrollTop = 0;
+        loadAll({ silent: true });
+        return;
+      } catch (error) { r.error = error.message; }
+      state.sending = false; renderPedirReal();
     });
     bindShortcuts();
   }

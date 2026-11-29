@@ -57,6 +57,7 @@ window.BeloKidsShared = (() => {
     }
     const headers = { Accept: "application/json" };
     if (actorId) headers["x-actor-id"] = actorId;
+    if(path.startsWith("/demo/belo/"))headers["x-belo-demo"]="1";
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
     if (body !== undefined) headers["Content-Type"] = "application/json";
 

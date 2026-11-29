@@ -202,3 +202,12 @@ body[data-experience] .device { position: relative; isolation: isolate; }
  .demo-balances { grid-column: 1; grid-row: 1; position: sticky; top: 24px; margin-top: 0; }
 }
 @media(max-width:800px) { .demo-balances { margin: 24px 12px; } }
+.demo-confirm { margin-top: 18px; padding-top: 16px; border-top: 1px solid #e7e0f2; }
+.demo-confirm[hidden], .demo-ready[hidden] { display: none; }
+.demo-confirm label { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; line-height: 1.4; }
+.demo-confirm input { flex: 0 0 20px; width: 20px; height: 20px; margin-top: 3px; }
+.demo-balances button:disabled { opacity: .55; }
+.demo-budget { overflow-wrap: anywhere; }
+#real-pay-dialog .detail-line { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #f1eef6; font-size: 14px; }
+#real-pay-dialog .detail-line strong { text-align: right; overflow-wrap: anywhere; }
+#real-pay-dialog .bk-actions { display: flex; flex-direction: column; gap: 8px; }

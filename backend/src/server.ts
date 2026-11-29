@@ -10,6 +10,7 @@ import { AuditChainService } from "./audit/service.ts";
 import {
   loadEnvConfig,
   resolveRepoRootFromModuleDir,
+  isPathInsideRepo,
   type BackendEnvConfig,
 } from "./config/env.ts";
 import { ContractRegistry, ContractValidationError } from "./contracts/registry.ts";
@@ -37,6 +38,8 @@ import {
   type DocumentoTyc,
 } from "./families/service.ts";
 import { LedgerService } from "./ledger/service.ts";
+import { createDemoPinVerifier } from "./demo/operator-pin.ts";
+import { DemoP2PAdapter } from "./orchestrator/demo-p2p-adapter.ts";
 import { registerDemoBalances, type DemoBalanceCaller } from "./orchestrator/demo-balances.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
 import {
@@ -54,6 +57,7 @@ export interface BuildServerOptions {
   approvalTtlSeconds?: number;
   speechFetch?: typeof fetch;
   demoBalanceCallers?: Record<"origen" | "tienda", DemoBalanceCaller>;
+  demoExecutionLockHeld?: boolean;
 }
 
 export interface BackendRuntime {
@@ -316,6 +320,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const config = loadEnvConfig(options.rawEnv ?? process.env, repoRoot);
   const contracts = new ContractRegistry(repoRoot);
   const dbPath = options.sqlitePathOverride ?? config.demoDbPath;
+  if((options.rawEnv ?? process.env).BELO_DEMO_EXECUTION_ENABLED === "true" && !options.demoBalanceCallers && (dbPath===":memory:" || isPathInsideRepo(dbPath,repoRoot))) throw new Error("El pago real exige base persistente privada fuera del repositorio.");
+  if((options.rawEnv ?? process.env).BELO_DEMO_EXECUTION_ENABLED === "true" && !options.demoBalanceCallers && !options.demoExecutionLockHeld)throw new Error("Usá el arranque dedicado de demo real con bloqueo de proceso.");
   const db = openSqliteDatabase(dbPath);
   const clock = options.clock ?? (() => new Date());
 
@@ -328,15 +334,15 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     audit,
     approvalTtlSeconds: options.approvalTtlSeconds,
   });
-  const { orchestrator } = createSimulatedProposalOrchestrator({
-    db,
-    contracts,
-    audit,
-    families,
-    ledger,
-    approvals,
-    clock,
-  });
+  const app = Fastify({ logger: false });
+  const demoBalances = registerDemoBalances(app, { raw: options.rawEnv ?? process.env, config, repoRoot,
+    isTitular: request => { try { return resolveActorFromRequest(families, request).rol === "padre"; } catch { return false; } }, callers: options.demoBalanceCallers });
+  if(demoBalances.executionEnabled && dbPath === ":memory:" && !options.demoBalanceCallers) throw new Error("El pago real requiere una base persistente; no se reinicia su presupuesto en memoria.");
+  const demoPayments = demoBalances.paymentContext ? new DemoP2PAdapter({ db, contracts, ...demoBalances.paymentContext, clock }) : null;
+  if(demoPayments)demoBalances.attachBudget(()=>demoPayments.budget());
+  const verifyDemoPin=demoPayments?createDemoPinVerifier((options.rawEnv??process.env).BELO_DEMO_OPERATOR_PIN_HASH??""):null;
+  const orchestrator = demoPayments ? new ProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock,belo:demoPayments})
+    : createSimulatedProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock}).orchestrator;
 
   // El servidor (que sí puede ver config/ y contracts/) inyecta en el runtime de
   // Pombo la config mínima, la ruta del repo y el validador del esquema, para
@@ -355,15 +361,19 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     return speech.register(wallet, stage, text, [...names.map(n => n.nombre), ...nicknames.map(n => n.apodo), ...extraPrivate].filter(Boolean));
   }
 
-  const app = Fastify({
-    logger: false,
-  });
-
   const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config, { db, contracts }) : null;
 
-  const demoBalances = registerDemoBalances(app, { raw: options.rawEnv ?? process.env, config, repoRoot,
-    isTitular: request => { try { return resolveActorFromRequest(families, request).rol === "padre"; } catch { return false; } },
-    callers: options.demoBalanceCallers });
+  app.post<{Params:{proposal:string};Body:{reference?:string;hash?:string;pin?:string}}>("/api/v1/demo/belo/propuestas/:proposal/confirmar",async(request,reply)=>{
+    if(!demoPayments||!demoBalances.trusted(request)||request.headers["x-belo-demo"]!=="1")return reply.code(403).send({error:{mensaje:"El pago real no está habilitado."}});
+    try{
+      const actor=resolveActorFromRequest(families,request);
+      if(actor.rol!=="padre")return reply.code(403).send({error:{mensaje:"Solo el titular puede confirmar este pago."}});
+      const pinStatus=verifyDemoPin!(request.body?.pin);
+      if(pinStatus!=="ok")return reply.code(pinStatus==="locked"?429:403).send({error:{mensaje:pinStatus==="locked"?"Demasiados intentos de PIN. Esperá 5 minutos.":"PIN del titular incorrecto."}});
+      const result=await orchestrator.confirmarCotizacionReal(actor,{propuesta_id:request.params.proposal,referencia_proveedor:request.body?.reference??"",hash_cotizacion:request.body?.hash??""});
+      return reply.send(result);
+    }catch(error){return sendErrorEnvelope(reply,error);}
+  });
 
   app.get("/health", async () => {
     return {
@@ -477,7 +487,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           // Enlace público: false. Nunca expone tokens, secretos ni rutas reales de Belo.
           belo_real_enabled: beloReal !== null,
           pombo_usa_gemini: pombo.usaraGemini,
-          demo_reset_enabled: config.demoResetEnabled && beloReal === null,
+          demo_reset_enabled: config.demoResetEnabled && beloReal === null && demoPayments === null,
+          demo_real_enabled: demoPayments !== null,
         });
       } catch (err) {
         return sendErrorEnvelope(reply, err);
@@ -491,6 +502,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         const { billeteraId } = req.params as { billeteraId: string };
         const nowIso = clock().toISOString();
 
+        if(demoPayments)orchestrator.vencerCotizacionesReales(actor,billeteraId);
         const saldo = ledger.obtenerSaldo(actor, billeteraId, nowIso);
         const politica = families.obtenerPoliticaVigente(actor, billeteraId);
         const metas = ledger.obtenerProgresoMetas(actor, billeteraId);
@@ -581,7 +593,9 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
               }
             : politica;
 
+        if(bandejaPadre && demoPayments) bandejaPadre={...bandejaPadre,propuestas:bandejaPadre.propuestas.map(item=>({...item,demo_real_detalle:demoPayments.detail(item.propuesta.propuesta_id)}))};
         return reply.status(200).send({
+          ...(demoPayments ? {demo_real:{enabled:true,ready:demoBalances.paymentContext!.ready(),currency:"COP",contact_id:"demo_shop",belotag:demoBalances.paymentContext!.shop,max_payment:demoBalances.paymentContext!.maxPayment,budget:demoPayments.budget()}}:{}),
           billetera_id: billeteraId,
           hijo: {
             usuario_id: childRow.usuario_id,
@@ -1020,7 +1034,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       try {
         if (
           !config.demoResetEnabled ||
-          beloReal !== null ||
+          beloReal !== null || demoPayments !== null ||
           (config.appEnv !== "local" && config.appEnv !== "test")
         ) {
           throw new DomainError({
@@ -1211,6 +1225,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
     // BK-11: Resolución manual tras agotamiento de conciliación
     scoped.post("/propuestas/:propuestaId/revision-manual", async (req, reply) => {
+      if(demoPayments)return reply.code(403).send({error:{mensaje:"Los pagos reales se concilian con Belo; no se pueden confirmar ni liberar manualmente."}});
       try {
         const actor = resolveActorFromRequest(families, req);
         const { propuestaId } = req.params as { propuestaId: string };
@@ -1289,6 +1304,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
     // BK-12: Recibir evento sintético de mesada y separar ahorro para la meta
     scoped.post("/billeteras/:billeteraId/mesadas", async (req, reply) => {
+      if(demoPayments)return reply.code(403).send({error:{mensaje:"El presupuesto global de esta demo es fijo y no se recarga como mesada."}});
       try {
         const actor = resolveActorFromRequest(families, req);
         const { billeteraId } = req.params as { billeteraId: string };

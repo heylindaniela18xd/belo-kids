@@ -14,6 +14,11 @@ import type {
 
 export interface BeloAdapter {
   readonly mode: "mock" | "real";
+  confirmacionRealEnCurso?(proposal: string): boolean;
+  cotizacionRealEnCurso?(proposal: string): boolean;
+  cancelarCotizacionNoEnviada?(proposal: string): void;
+  confirmacionRealEnviada?(proposal: string): boolean;
+  registrarAprobacionCotizacion?(proposal: string, reference: string, hash: string, actor: string): void;
   ejecutar(
     solicitud: SolicitudEjecucion
   ): Promise<CotizacionEjecucion | ResultadoEjecucion>;
@@ -71,6 +76,9 @@ export interface HolderTransferPreviewInput {
 }
 
 export interface HolderTransferPreviewQuote {
+  readonly debits?: ReadonlyArray<Monto>;
+  readonly exchange_rate?: unknown;
+  readonly provider_payload?: Readonly<Record<string, unknown>>;
   readonly referencia_proveedor: string;
   readonly belotag_destino: string;
   readonly monto: Monto;
