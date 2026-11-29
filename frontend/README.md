@@ -261,3 +261,24 @@ Kids siguen siendo visuales y sus operaciones no pasan a reales. Enlace y pasos
 de arranque en `backend/src/demo/README.md`. Los topes COP se muestran como
 configuración, con ejecución explícitamente desactivada: no hay pagos reales
 implementados en este panel. Ninguna clave ni token llega al navegador.
+
+
+### Ajustes tras revisión BK-43
+
+Sin MSE MP3, el toque de activar sonido crea y reanuda un AudioContext antes de
+cualquier espera de red. El respaldo descarga el MP3 completo y lo decodifica en
+ese contexto ya activado; cerrar el panel cancela la reproducción tardía y cierra
+el contexto. Las regresiones simulan la restricción de activación de Safari;
+no sustituyen una prueba en iPhone físico. La consulta de saldo TTS fallida no
+consume la respuesta. Una síntesis ya enviada nunca se reenvía, aunque no haya
+producido bytes: el proveedor puede haber consumido caracteres.
+
+### Fuente de los PNG de Pombo
+
+Los PNG de `pombo/` son originales de diseño, no copias de distribución. Los
+silueteados de `video/public/siluetas/` son la fuente para las poses web. Ejecutar
+`node video/scripts/export-web-poses.cjs` genera `frontend/assets/pombo/` a 256 px,
+con alfa y compresión; por eso sus hashes difieren de los originales. No editar
+esas salidas a mano ni sustituirlas por originales pesados. `estudiando` solo
+existe en adolescente y se excluye del exportador porque el mapa común usa
+`husmeando` para pensar. Los clips se generan desde los rigs existentes.

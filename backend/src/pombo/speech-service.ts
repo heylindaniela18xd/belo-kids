@@ -85,7 +85,7 @@ export class SpeechService {
     if (cached) { yield cached; return; }
     const now = this.now().getTime();
     if (reply.attempted || this.busy || now - this.lastCall < 600) return;
-    reply.attempted = true; this.busy = true;
+    this.busy = true;
     try {
       const chunks = splitSpeech(reply.text);
       const length = Array.from(reply.text).length;
@@ -94,6 +94,9 @@ export class SpeechService {
       // (incluye créditos de suscripción). Comprobar de nuevo antes de cada síntesis.
       if (!Number.isSafeInteger(balance.free_remaining) || balance.free_remaining! < length) return;
       if (!this.reserve(wallet, length, chunks.length)) return;
+      // No consume la respuesta al consultar saldo o rechazar la reserva. Después de
+      // solicitar síntesis no se reintenta: el proveedor puede haber consumido caracteres.
+      reply.attempted = true;
       const audio: Uint8Array[] = [];
       let size = 0;
       for (const text of chunks) {

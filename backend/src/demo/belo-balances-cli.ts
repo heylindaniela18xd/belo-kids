@@ -1,7 +1,7 @@
 import { buildServer } from "../server.ts";
 import { seedDemoDatabase } from "../db/demo-reset.ts";
 import { seedCopPaymentDemo } from "./cop-seed.ts";
-import { acquireDemoProcessLock } from "./process-lock.ts";
+import { acquireDemoProcessLock, assertPrivateDemoMode } from "./process-lock.ts";
 import { mkdirSync, openSync, closeSync, statSync } from "node:fs";
 import path from "node:path";
 import { isPathInsideRepo } from "../config/env.ts";
@@ -15,9 +15,9 @@ if(execution){
   const file=process.env.DEMO_DB_PATH;
   if(!file || !path.isAbsolute(file) || isPathInsideRepo(file,process.cwd()))throw new Error("La demo real requiere DEMO_DB_PATH absoluto y privado fuera del repo.");
   mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
-  if((statSync(path.dirname(file)).mode & 0o077)!==0)throw new Error("El directorio de pagos debe tener permisos privados0700.");
+  assertPrivateDemoMode(statSync(path.dirname(file)).mode,true);
   try{const fd=openSync(file,"wx",0o600);closeSync(fd);}catch(error){if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;}
-  if((statSync(file).mode & 0o077)!==0)throw new Error("La base de pagos debe tener permisos privados0600.");
+  assertPrivateDemoMode(statSync(file).mode,false);
   release=acquireDemoProcessLock(file);
 }
 const runtime=buildServer({sqlitePathOverride:execution?undefined:":memory:",demoExecutionLockHeld:execution});

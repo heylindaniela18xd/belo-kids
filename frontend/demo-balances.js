@@ -45,8 +45,8 @@
         : "Solo consulta. Los pagos están desactivados.";
       const budget = data.budget;
       panel.querySelector(".demo-budget").textContent = execution && budget
-        ? `Máximo por pago: ${cop(data.max_payment)}. Presupuesto total: ${cop(budget.total)}. Comprometido (confirmación enviada, aún puede no estar acreditado): ${cop(budget.committed)}. Reservado (cotizado, sin confirmar): ${cop(budget.reserved)}. Disponible: ${cop(budget.available)}. El gasto efectivo se ve en el saldo real de la cuenta de origen.`
-        : `Máximo por pago: ${money(data.max_payment)} COP. Presupuesto total: ${money(data.total_limit)} COP.`;
+        ? `Máximo total por pago (incluye comisión): ${cop(data.max_payment)}. Presupuesto total: ${cop(budget.total)}. Comprometido (confirmación enviada, aún puede no estar acreditado): ${cop(budget.committed)}. Reservado (cotizado, sin confirmar): ${cop(budget.reserved)}. Disponible: ${cop(budget.available)}. El gasto efectivo se ve en el saldo real de la cuenta de origen.`
+        : `Máximo total por pago (incluye comisión): ${money(data.max_payment)} COP. Presupuesto total: ${money(data.total_limit)} COP.`;
       const allConnected = data.accounts.every(account => account.connected);
       const confirmed = data.account_binding_confirmed === true;
       confirmBox.hidden = !(execution && allConnected && !confirmed);

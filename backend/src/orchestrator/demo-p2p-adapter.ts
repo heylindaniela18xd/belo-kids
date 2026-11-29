@@ -35,6 +35,7 @@ export class DemoP2PAdapter implements BeloAdapter {
   detail(proposal: string) {
     const row = this.options.db.prepare("SELECT * FROM demo_p2p_pagos WHERE propuesta=?").get(proposal) as unknown as PaymentRow | undefined;
     return row ? { quote_hash: row.cotizacion ? sha256Hex(canonicalJson(JSON.parse(row.cotizacion))) : null, approval_url: row.enlace,
+      failure: row.estado === "limite_con_comision" ? "El importe más la comisión supera el límite por pago o el presupuesto disponible. Pedí un importe menor." : null,
       status: row.estado, committed: row.comprometido === 1, origin: this.options.origin, destination: this.options.shop } : null;
   }
   confirmacionRealEnCurso(proposal:string){return this.confirming.has(proposal);}
@@ -46,7 +47,7 @@ export class DemoP2PAdapter implements BeloAdapter {
   }
   registrarAprobacionCotizacion(proposal: string, reference: string, hash: string, actor: string) {
     const row = this.options.db.prepare("SELECT * FROM demo_p2p_pagos WHERE propuesta=?").get(proposal) as unknown as PaymentRow | undefined;
-    if (!row?.cotizacion || row.referencia !== reference || sha256Hex(canonicalJson(JSON.parse(row.cotizacion))) !== hash) throw new Error("La cotización aprobada no coincide con la guardada.");
+    if (!row?.cotizacion || row.estado !== "cotizada" || !row.expira || Date.parse(row.expira)<=Date.parse(this.now()) || row.referencia !== reference || sha256Hex(canonicalJson(JSON.parse(row.cotizacion))) !== hash) throw new Error("La cotización aprobada no coincide con la guardada.");
     this.options.db.prepare("UPDATE demo_p2p_pagos SET aceptada_hash=?,aceptada_por=? WHERE clave=?").run(hash,actor,row.clave);
   }
   private reject(request: SolicitudEjecucion, reason: ResultadoEjecucion["motivo_rechazo"] = "operacion_invalida"): ResultadoEjecucion {
@@ -61,7 +62,7 @@ export class DemoP2PAdapter implements BeloAdapter {
     if (row && row.firma !== signature) return this.reject(request);
     if (request.fase === "cotizar") {
       if (row) {
-        if (row.cotizacion && row.estado !== "vencida") return JSON.parse(row.cotizacion) as CotizacionEjecucion;
+        if (row.cotizacion && row.estado === "cotizada" && row.expira && Date.parse(row.expira)>Date.parse(this.now())) return JSON.parse(row.cotizacion) as CotizacionEjecucion;
         return this.reject(request, "limite_proveedor");
       }
       if (!this.options.ready()) throw new BeloRequestNotSentError("Conectá y confirmá las cuentas de la demo antes de solicitar un pago.");
@@ -72,6 +73,7 @@ export class DemoP2PAdapter implements BeloAdapter {
       });
       if (!reserved) return this.reject(request,"limite_proveedor");
       this.quoting.add(request.propuesta_id);
+      let feeExceedsLimit = false;
       try {
         const quote = await this.options.bridge.cotizarTransferenciaTitular({ titular_id: this.options.origin, belotag_destino: this.options.shop, monto: request.monto, solicitada_en: this.now() });
         const fee = quote.comision;
@@ -82,13 +84,13 @@ export class DemoP2PAdapter implements BeloAdapter {
         this.options.contracts.assertValid("ejecucion",output);
         withImmediateTransaction(this.options.db,()=>{
           if(this.get(request.clave_idempotencia)?.estado!=="cotizando")throw new Error("La cotización quedó vencida o cancelada.");
-          if (!Number.isSafeInteger(debit) || debit>this.options.maxPayment || fee.unidades_menores>this.budget().available) throw new Error("La comisión excede el presupuesto autorizado.");
+          if (!Number.isSafeInteger(debit) || debit>this.options.maxPayment || fee.unidades_menores>this.budget().available) { feeExceedsLimit = true; throw new Error("La comisión excede el presupuesto autorizado."); }
           this.options.db.prepare("UPDATE demo_p2p_pagos SET estado='cotizada',referencia=?,cotizacion=?,debito_cop=?,expira=?,proveedor_json=? WHERE clave=?").run(quote.referencia_proveedor,JSON.stringify(output),debit,quote.expira_en,JSON.stringify(quote.provider_payload??{}),request.clave_idempotencia);
         });
         return output;
       } catch {
-        this.options.db.prepare("UPDATE demo_p2p_pagos SET estado='fallo_cotizacion' WHERE clave=? AND comprometido=0").run(request.clave_idempotencia);
-        throw new BeloRequestNotSentError("No se obtuvo una cotización válida dentro del presupuesto; no se confirmó ningún pago.");
+        this.options.db.prepare("UPDATE demo_p2p_pagos SET estado=? WHERE clave=? AND comprometido=0").run(feeExceedsLimit ? "limite_con_comision" : "fallo_cotizacion",request.clave_idempotencia);
+        throw new BeloRequestNotSentError(feeExceedsLimit ? "El importe más la comisión supera el límite por pago o el presupuesto disponible; pedí un importe menor." : "No se obtuvo una cotización válida dentro del presupuesto; no se confirmó ningún pago.");
       } finally { this.quoting.delete(request.propuesta_id); }
     }
     row=this.get(request.clave_idempotencia);
@@ -129,7 +131,9 @@ export class DemoP2PAdapter implements BeloAdapter {
     if(result.comision && canonicalJson(result.comision)!==canonicalJson(quote.comision)){
       this.options.db.prepare("UPDATE demo_p2p_pagos SET estado='revision_comision',debito_cop=? WHERE clave=?").run(Math.max(this.options.total,row.debito_cop),row.clave);return base;
     }
-    if(result.hallazgo==="encontrada_confirmada"&&(!result.monto||!result.comision))return base;
+    // Una prueba positiva de la misma transferencia resuelve el principal aunque el
+    // recibo omita la comisión; se conserva la comisión conocida y aceptada de la quote.
+    if(result.hallazgo==="encontrada_confirmada"&&!result.monto)return base;
     this.options.db.prepare("UPDATE demo_p2p_pagos SET estado=? WHERE clave=?").run(result.hallazgo,row.clave);
     return {...base,hallazgo:result.hallazgo,monto:result.monto,comision:result.comision??quote.comision,motivo_rechazo:result.motivo_rechazo,expira_en:result.expira_en,consultado_en:result.consultado_en};
   }

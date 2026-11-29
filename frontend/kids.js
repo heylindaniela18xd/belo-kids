@@ -284,7 +284,7 @@
     if (r.step === 1) {
       els.main.innerHTML = progress + `<p class="sub">EMPECEMOS</p><h2>Pedir un pago real de prueba</h2>${badge}<p class="flow-description">Pagás en pesos colombianos (COP) a una cuenta de prueba. Todavía no estás pagando nada.</p>
         <form id="real-step"><label for="real-belotag">Belotag de destino</label><input id="real-belotag" name="belotag" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" value="${S.escapeHtml(r.belotag)}" placeholder="Por ejemplo, @tiendaprueba" required>
-          <label for="real-amount">Importe en pesos colombianos (COP)</label><div class="price-input"><span aria-hidden="true">$</span><input id="real-amount" name="amount" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="12" value="${S.escapeHtml(r.amount)}" placeholder="0" required></div><p class="sub">Solo números enteros, sin centavos. Máximo ${cop(info.max_payment)} por pago.</p>
+          <label for="real-amount">Importe en pesos colombianos (COP)</label><div class="price-input"><span aria-hidden="true">$</span><input id="real-amount" name="amount" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="12" value="${S.escapeHtml(r.amount)}" placeholder="0" required></div><p class="sub">Solo números enteros, sin centavos. Límite total por pago: ${cop(info.max_payment)}, incluida la comisión que informará Belo.</p>
           <label for="real-reason">¿Para qué es?</label><input id="real-reason" name="reason" maxlength="120" value="${S.escapeHtml(r.reason)}" placeholder="Por ejemplo, un cuento" required>
           <p id="real-error" class="error" role="alert">${S.escapeHtml(r.error)}</p><button class="primary">Revisar mi pedido →</button></form><p class="flow-footnote">Primero lo revisás con calma. Después lo enviás.</p>`;
       document.getElementById("real-step").addEventListener("submit", event => {
@@ -294,7 +294,7 @@
         const value = realAmount(r.amount), error = document.getElementById("real-error");
         if (!normalizeBelotag(r.belotag) || !r.reason) { r.error = "Completá el belotag y para qué es."; error.textContent = r.error; return; }
         if (!value || value < 1) { r.error = "El importe tiene que ser un número entero de COP, mayor que cero."; error.textContent = r.error; return; }
-        if (value > info.max_payment) { r.error = `El máximo por pago es ${cop(info.max_payment)}.`; error.textContent = r.error; return; }
+        if (value > info.max_payment) { r.error = `El importe más la comisión no puede superar ${cop(info.max_payment)}.`; error.textContent = r.error; return; }
         if (info.budget && value > info.budget.available) { r.error = "No hay presupuesto de prueba disponible para ese importe."; error.textContent = r.error; return; }
         r.error = ""; r.interpret = null; r.step = 2; renderPedirReal(); els.main.scrollTop = 0;
       });
@@ -305,7 +305,7 @@
       <section class="purchase-summary"><h3>${S.escapeHtml(r.reason)}</h3><div class="amount">${cop(amount)}</div></section>
       <div class="purchase-impact"><div><span>Destino</span><strong>${matches ? "Tienda de prueba" : "Belotag distinto"}</strong></div><div><span>Se paga desde</span><strong>Cuenta adulta de prueba</strong></div></div>
       ${matches ? "" : '<div class="notice">Ese belotag no es el de la tienda de prueba. Si lo enviás, Belo Kids lo va a bloquear y no se paga.</div>'}
-      <p class="permission-hint">Es un pago real en COP desde una cuenta adulta de prueba. Al enviarlo se aplican las reglas de tu familia y un adulto tiene que revisarlo y confirmarlo antes de que salga el dinero.</p>
+      <p class="permission-hint">El importe más la comisión debe entrar en ${cop(info.max_payment)} y en el presupuesto disponible. La comisión se conoce al cotizar; si no alcanza, tendrás que pedir menos.</p><p class="permission-hint">Es un pago real en COP desde una cuenta adulta de prueba. Al enviarlo se aplican las reglas de tu familia y un adulto tiene que revisarlo y confirmarlo antes de que salga el dinero.</p>
       ${info.ready ? "" : '<div class="notice">Todavía no está listo para pedir: un adulto debe conectar y confirmar las cuentas de prueba.</div>'}
       ${frozen ? '<div class="notice">Las compras están en pausa. Un adulto puede ayudarte.</div>' : ""}
       <div class="pombo-note"><img src="${S.getPomboAsset(ws.hijo.plantilla_edad,'base')}" alt="Pombo"><div><strong>POMBO TE ACOMPAÑA</strong><p id="real-pombo">${S.escapeHtml(r.interpret || "Pombo puede ayudarte a mirar tu pedido, pero no lo aprueba ni paga nada.")}</p><button type="button" id="real-ask-pombo" class="text-btn" ${r.interpreting ? "disabled" : ""}>${r.interpreting ? "Pombo está pensando…" : "Preguntarle a Pombo"}</button></div></div>

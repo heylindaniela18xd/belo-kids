@@ -62,7 +62,7 @@ function harness(file = ":memory:") {
     },
   };
   const adapter = new DemoP2PAdapter({ db, contracts, bridge, origin: "demo_origin", shop: "demo_shop_tag", maxPayment: 1500, total: 1500, ready: () => true, clock: () => s.now });
-  return { db, adapter, s, advance: (ms: number) => { s.now = new Date(s.now.getTime() + ms); } };
+  return { db, adapter, bridge, s, advance: (ms: number) => { s.now = new Date(s.now.getTime() + ms); } };
 }
 type Harness = ReturnType<typeof harness>;
 
@@ -367,7 +367,7 @@ test("cotización aceptada pero nunca confirmada vence y libera; luego no se pue
 // ---------- Integración con el servidor: actor titular, política, congelación y rutas bloqueadas ----------
 
 class DemoCaller implements DemoBalanceCaller {
-  confirms = 0; previews = 0; amount = "500"; quoteLifetime = 60000;
+  confirms = 0; previews = 0; amount = "500"; omitFee = false; quoteLifetime = 60000;
   async connect() { return { estado: "conectado" as const }; }
   async finishAuthorization() {}
   async close() {}
@@ -378,8 +378,8 @@ class DemoCaller implements DemoBalanceCaller {
       return { isError: false, text: JSON.stringify({ id: uuid, status: "pending", addressType: "BELOTAG", address: args.address, currency: "COLt", amount: this.amount, fee: "0", exchangeRate: null,
         debits: [{ currency: "COLt", amount: this.amount }], expiresAt: new Date(Math.max(Date.now(), initial.getTime()) + this.quoteLifetime).toISOString() }) };
     }
-    if (name === "belo_confirm_transfer") { this.confirms++; return { isError: false, text: JSON.stringify({ id: uuid, status: "success", receipt: {fee:"0",feeCurrency:"COLt"}, approval: null }) }; }
-    if (name === "belo_get_transaction") return { isError: false, text: JSON.stringify({ id: uuid, type: "transfer", status: "success", amount: this.amount, currency: "COLt", receipt: { fee: "0", feeCurrency: "COLt" } }) };
+    if (name === "belo_confirm_transfer") { this.confirms++; return { isError: false, text: JSON.stringify({ id: uuid, status: "success", receipt: this.omitFee ? undefined : {fee:"0",feeCurrency:"COLt"}, approval: null }) }; }
+    if (name === "belo_get_transaction") return { isError: false, text: JSON.stringify({ id: uuid, type: "transfer", status: "success", amount: this.amount, currency: "COLt", receipt: this.omitFee ? undefined : { fee: "0", feeCurrency: "COLt" } }) };
     throw new Error("Herramienta inesperada");
   }
 }
@@ -551,3 +551,99 @@ for(const [label,receipt] of [["sin recibo",undefined],["comisión distinta",{fe
     }finally{h.db.close();}
   });
 }
+
+test("cambiar solo la voz conserva el pago aprobado y su historial de política",async()=>{
+  const d=await startQuotedPayment();
+  try{
+    const old=d.runtime.families.obtenerPoliticaVigente(d.adult,"kid_santi");
+    for(const voice of [true,false]){
+      const reply=await d.runtime.app.inject({method:"PUT",url:"/api/v1/billeteras/kid_santi/politica",headers:d.titular,payload:{voz_pombo_habilitada:voice}});
+      assert.equal(reply.statusCode,200);
+    }
+    assert.equal(d.runtime.families.obtenerPoliticaVigente(d.adult,"kid_santi").version,old.version+2);
+    assert.equal((await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload})).statusCode,200);
+    assert.equal(d.callers.origen.confirms,1);assert.equal(d.final().estado,"ejecutada");
+  }finally{await d.cleanup();}
+});
+
+test("voz no oculta un cambio financiero aunque luego se revierta",async()=>{
+  const d=await startQuotedPayment();
+  try{
+    const old=d.runtime.families.obtenerPoliticaVigente(d.adult,"kid_santi");
+    const changed=old.reglas.map(rule=>rule.regla_id==="demo_tope_semana"?{...rule,max:cop(400)}:rule);
+    for(const reglas of [changed,old.reglas])assert.equal((await d.runtime.app.inject({method:"PUT",url:"/api/v1/billeteras/kid_santi/politica",headers:d.titular,payload:{reglas,voz_pombo_habilitada:true}})).statusCode,200);
+    assert.equal((await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload})).statusCode,409);
+    assert.equal(d.callers.origen.confirms,0);
+  }finally{await d.cleanup();}
+});
+
+for(const expiry of [false,true])test(`no reutiliza cotización ${expiry?"vencida sin barrer":"cancelada"}`,async()=>{
+  const h=harness();
+  try{
+    const r=request("pago_no_reutilizable",500);
+    const quote=await h.adapter.ejecutar(r) as CotizacionEjecucion;
+    if(expiry)h.s.now=new Date(initial.getTime()+61000);else h.adapter.cancelarCotizacionNoEnviada(r.propuesta_id);
+    const again=await h.adapter.ejecutar(r);
+    assert.notEqual(again.tipo_mensaje,"cotizacion");assert.equal(h.s.previews,1);
+    await assertNotQuoted(()=>h.adapter.ejecutar({...r,fase:"confirmar",referencia_proveedor:quote.referencia_proveedor}));
+    assert.equal(h.s.confirms,0);
+  }finally{h.db.close();}
+});
+
+test("puente real normaliza exchangeRate omitido sin permitir conversión",async()=>{
+  const caller=new PreviewCaller();caller.override={exchangeRate:undefined};
+  const quote=await new RealBeloMcpBridge({caller,now:()=>initial.toISOString()}).cotizarTransferenciaTitular({titular_id:"demo_origin",belotag_destino:"demo_shop_tag",monto:cop(500),solicitada_en:initial.toISOString()});
+  assert.equal(quote.exchange_rate,null);assert.deepEqual(quote.debits,[cop(500)]);
+});
+
+test("éxito conciliado sin fee usa la cotizada sin reenviar ni cambiar presupuesto",async()=>{
+  const h=harness();
+  try{
+    const r=request("pago_sin_fee",500);
+    const {confirm}=await quoteAndAccept(h,r);
+    h.bridge.confirmarTransferenciaTitular=async ref=>({referencia_proveedor:ref,estado:"confirmado",comision:null,causa_pendiente:null,expira_en:null,motivo_rechazo:null,causa_incertidumbre:null,recibido_en:initial.toISOString()});
+    h.bridge.conciliarTransferenciaTitular=async ref=>({referencia_proveedor:ref,hallazgo:"encontrada_confirmada",monto:cop(500),comision:null,expira_en:null,motivo_rechazo:null,consultado_en:initial.toISOString()});
+    assert.equal((await h.adapter.ejecutar(confirm) as ResultadoEjecucion).resultado,"incierto");
+    const found=await h.adapter.consultarOperacion(consulta(confirm));
+    assert.equal(found.hallazgo,"encontrada_confirmada");assert.deepEqual(found.comision,cop(0));
+    assert.equal(h.adapter.budget().committed,500);
+    assert.equal(h.adapter.budget().available,1000);
+  }finally{h.db.close();}
+});
+
+
+test("servidor concilia éxito sin fee, debita una vez y libera reserva",async()=>{
+  const d=await startQuotedPayment();
+  try{
+    d.callers.origen.omitFee=true;
+    await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
+    assert.equal(d.final().estado,"incierta");assert.equal(d.final().saldo.reservado,500);
+    for(let i=0;i<2;i++)await d.runtime.orchestrator.conciliarPropuesta(d.adult,{propuesta_id:d.proposal});
+    assert.equal(d.final().estado,"ejecutada");assert.equal(d.final().saldo.reservado,0);assert.equal(d.final().saldo.disponible,1000);
+    assert.equal(d.callers.origen.confirms,1);
+  }finally{await d.cleanup();}
+});
+
+test("límite incluye comisión: explica la falta y no confirma",async()=>{
+  const h=harness();
+  try{
+    h.s.fee=1;const r=request("pago_limite_mensaje",1500);
+    await assert.rejects(h.adapter.ejecutar(r),/importe más la comisión/);
+    assert.match(h.adapter.detail(r.propuesta_id)!.failure!,/importe menor/);
+    assert.equal(h.s.confirms,0);assert.equal(h.adapter.budget().available,1500);
+  }finally{h.db.close();}
+});
+
+
+test("cotización caduca antes que aprobación: libera sin registrar consentimiento ni dar 500",async()=>{
+  const d=await startQuotedPayment(86400);
+  try{
+    const expired=new Date(Date.parse(d.view.cotizacion!.expira_en)+1);
+    assert.ok(Date.parse(d.view.aprobacion!.expira_en)>expired.getTime());
+    d.setNow(expired);
+    const response=await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
+    assert.equal(response.statusCode,200);assert.equal(d.callers.origen.confirms,0);
+    assert.equal(d.final().estado,"fallida");assert.equal(d.final().saldo.reservado,0);
+    assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
+  }finally{await d.cleanup();}
+});

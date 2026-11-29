@@ -9,3 +9,10 @@ export function acquireDemoProcessLock(databasePath: string): () => void {
   try{writeFileSync(fd,value);}finally{closeSync(fd);}
   return ()=>{try{if(readFileSync(file,"utf8")===value)unlinkSync(file);}catch{/* Ya liberado o fuera de alcance. */}};
 }
+
+/** Los bits POSIX no representan las ACL de Windows; allí el operador verifica NTFS. */
+export function assertPrivateDemoMode(mode: number, directory: boolean, platform: NodeJS.Platform = process.platform): void {
+  if(platform !== "win32" && (mode & 0o077)!==0)throw new Error(directory
+    ? "El directorio de pagos debe tener permisos privados 0700."
+    : "La base de pagos debe tener permisos privados 0600.");
+}

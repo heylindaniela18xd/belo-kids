@@ -71,8 +71,10 @@ Este control local no es autenticación para producción.
    revisa también el total en Belo. Un error de red no autoriza a repetirlo:
    solo se consulta la misma referencia.
 5. Solo evidencia confirmada permite resolver el débito. Sin comisión conocida
-   en el recibo se concilia; una comisión distinta mantiene revisión y bloquea
-   capacidad. No existe devolución o conversión automática.
+   en un éxito directo se consulta la transacción. Si la consulta confirma
+   referencia y principal pero omite comisión, se conserva la comisión conocida
+   de la cotización aceptada; una comisión informada distinta mantiene revisión
+   y bloquea capacidad. No existe devolución o conversión automática.
 
 Una aprobación o cotización vencida antes del envío libera ambas reservas y
 exige un pedido nuevo. Una operación enviada o incierta retiene capacidad hasta
@@ -99,3 +101,11 @@ Las pruebas `demo-p2p*.test.ts` y `demo-operator-pin.test.ts` usan cuentas
 ficticias, SQLite temporal y proveedor simulado. No abren OAuth ni mueven dinero.
 Las pruebas offline no sustituyen la verificación humana de cuentas y de una
 cotización concreta antes de la demo real.
+
+El límite por pago siempre incluye comisión. Antes de cotizar, la pantalla solo
+puede comprobar el principal como cota mínima: Belo informa la comisión después.
+El pedido y la aprobación inicial no garantizan que quepa el total. Si supera el
+límite, no se envía dinero y se pide un importe menor.
+
+En Windows no se interpretan bits POSIX como ACL; revisar los permisos NTFS del
+directorio privado. No se afirma una prueba nativa Windows en esta entrega.

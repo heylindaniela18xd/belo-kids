@@ -23,6 +23,18 @@
     responde: "saludando", celebra: "feliz", protege: "protegiendo", triste: "triste", duerme: "durmiendo" };
   let wallet, actorId, responseId = null, active = false, current = "reposo", request = null;
   let player = null, objectUrl = null, idleTimer, stateTimer, version = 0;
+  let audioContext = null, decodedPlayer = null;
+  const supportsMse = () => typeof MediaSource !== "undefined" && MediaSource.isTypeSupported("audio/mpeg");
+  function unlockAudio() {
+    // Safari conserva el AudioContext activado por el toque, también después de fetch.
+    if (supportsMse()) return;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    try {
+      audioContext ??= new AudioContextClass();
+      void audioContext.resume().catch(() => {});
+    } catch { /* El texto permanece disponible. */ }
+  }
   let pending = false;
   const motion = window.PomboMotion.create({
     stage: document.getElementById("pombo-stage"), image,
@@ -46,6 +58,7 @@
     version++;
     request?.abort(); request = null;
     if (player) { player.pause(); player.removeAttribute("src"); player.load(); player = null; }
+    if (decodedPlayer) { decodedPlayer.onended = null; decodedPlayer.stop(); decodedPlayer.disconnect(); decodedPlayer = null; }
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = null;
   }
@@ -71,7 +84,7 @@
     let source;
     try {
       // MSE permite reproducir los bytes MP3 conforme llegan, sin esperar a un blob completo.
-      const mse = typeof MediaSource !== "undefined" && MediaSource.isTypeSupported("audio/mpeg");
+      const mse = supportsMse();
       player = new Audio();
       player.onplaying = () => { if (turn === version) setState("responde"); };
       player.onended = () => { if (turn === version) { stopAudio(); setState("reposo"); } };
@@ -117,8 +130,18 @@
         // Safari sin MSE MP3: respaldo de descarga completa, no se presenta como streaming.
         const blob = await res.blob();
         if (turn !== version) return;
-        objectUrl = URL.createObjectURL(blob); player.src = objectUrl;
-        await player.play();
+        if (audioContext) {
+          const context = audioContext;
+          const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+          if (turn !== version) return;
+          decodedPlayer = context.createBufferSource();
+          decodedPlayer.buffer = decoded; decodedPlayer.connect(context.destination);
+          decodedPlayer.onended = () => { if (turn === version) { stopAudio(); setState("reposo"); } };
+          decodedPlayer.start(); setState("responde");
+        } else {
+          objectUrl = URL.createObjectURL(blob); player.src = objectUrl;
+          await player.play();
+        }
       }
     } catch { if (turn === version) { stopAudio(); setState("reposo"); } }
   }
@@ -157,10 +180,10 @@
     setChatHidden(true);
   });
   document.getElementById("pombo-close").addEventListener("click", () => panel.close());
-  panel.addEventListener("close", () => { clearTimeout(idleTimer); clearTimeout(stateTimer); muteAudio(); motion.close(); captions.stop(); });
+  panel.addEventListener("close", () => { clearTimeout(idleTimer); clearTimeout(stateTimer); muteAudio(); void audioContext?.close().catch(() => {}); audioContext = null; motion.close(); captions.stop(); });
   mute.addEventListener("click", () => {
     if (active) { muteAudio(); setState("reposo"); }
-    else { active = true; renderMute(); void listen(); }
+    else { unlockAudio(); active = true; renderMute(); void listen(); }
   });
   const chatToggle = document.getElementById("pombo-chat-toggle");
   function setChatHidden(hidden) {

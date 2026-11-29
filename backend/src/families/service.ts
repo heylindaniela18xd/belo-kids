@@ -6,7 +6,7 @@ import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
 import { AuditChainService } from "../audit/service.ts";
 import { resolveRepoRootFromModuleDir } from "../config/env.ts";
-import { sha256Hex, type ContractRegistry } from "../contracts/registry.ts";
+import { canonicalJson, sha256Hex, type ContractRegistry } from "../contracts/registry.ts";
 import type { PlantillaEdad, Politica, ReglaPolitica } from "../contracts/types.ts";
 import { withImmediateTransaction } from "../db/sqlite.ts";
 import {
@@ -676,6 +676,20 @@ export class FamiliesService {
     const politica = JSON.parse(row.payload_json) as Politica;
     this.contracts.assertValid("politica", politica);
     return politica;
+  }
+
+  /** Conserva la historia de política; solo ignora cambios de audio en la autorización financiera. */
+  public reglasSinCambiosDesde(actor: ActorSession, billeteraId: string, version: number): boolean {
+    const current = this.obtenerPoliticaVigente(actor, billeteraId);
+    const history = this.db.prepare("SELECT payload_json FROM politicas WHERE billetera_id = ? AND version >= ? AND version <= ? ORDER BY version")
+      .all(billeteraId, version, current.version) as Array<{ payload_json: string }>;
+    if (!history.length || history.length !== current.version - version + 1) return false;
+    const financial = (p: Politica) => {
+      const { voz_pombo_habilitada, schema_version, version, vigente_desde, editada_por, ...rules } = p;
+      return canonicalJson(rules);
+    };
+    const baseline = financial(JSON.parse(history[0].payload_json) as Politica);
+    return history.every(row => financial(JSON.parse(row.payload_json) as Politica) === baseline);
   }
 
   public actualizarPolitica(

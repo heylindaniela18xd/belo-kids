@@ -126,3 +126,14 @@ test("Conciliación real tardía resuelve requiere_revision con prueba del prove
   assert.equal(view.estado,"ejecutada");assert.equal(view.saldo.reservado,0);assert.equal(view.saldo.disponible,1000);assert.equal(callers.origen.confirms,1);
  }finally{await runtime.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test("permisos de demo: exige privacidad POSIX sin confundir bits Windows con ACL",async()=>{
+ const {assertPrivateDemoMode}=await import("../src/demo/process-lock.ts");
+ assert.doesNotThrow(()=>assertPrivateDemoMode(0o700,true,"darwin"));
+ assert.doesNotThrow(()=>assertPrivateDemoMode(0o600,false,"linux"));
+ assert.throws(()=>assertPrivateDemoMode(0o755,true,"darwin"),/0700/);
+ assert.throws(()=>assertPrivateDemoMode(0o644,false,"linux"),/0600/);
+ assert.doesNotThrow(()=>assertPrivateDemoMode(0o777,true,"win32"));
+ assert.doesNotThrow(()=>assertPrivateDemoMode(0o666,false,"win32"));
+});

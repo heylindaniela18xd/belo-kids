@@ -1036,13 +1036,15 @@ export class ProposalOrchestrator {
 
   public async confirmarCotizacionReal(actor: ActorSession, input: { propuesta_id: string; referencia_proveedor: string; hash_cotizacion: string }): Promise<PropuestaViewPadre> {
     if (actor.rol !== "padre" || this.belo.mode !== "real" || !this.belo.registrarAprobacionCotizacion) throw new DomainError({codigo:"sin_permiso",httpStatus:403,mensaje:"Solo el titular puede aprobar la cotización real."});
-    const row=this.getPropuestaRowOrNotFound(input.propuesta_id);
+    let row=this.getPropuestaRowOrNotFound(input.propuesta_id);
     assertSameFamilyOrNotFound(actor,row.familia_id,row.billetera_id);
+    this.vencerCotizacionesReales(actor,row.billetera_id);
+    row=this.getPropuestaRowOrNotFound(input.propuesta_id);
     if (!row.cotizacion_json || row.referencia_proveedor !== input.referencia_proveedor || sha256Hex(canonicalJson(JSON.parse(row.cotizacion_json))) !== input.hash_cotizacion) throw new DomainError({codigo:"validacion_esquema",httpStatus:409,mensaje:"La cotización cambió o no coincide; revisá el pago antes de confirmar."});
     const nowIso=this.nowIso();
     const lastDecision=this.getDecisionOrNull(row.decision_reevaluacion_id ?? row.decision_inicial_id);
     const policy=this.families.obtenerPoliticaVigente(actor,row.billetera_id);
-    if(row.estado === "ejecutando" && (!lastDecision || policy.version !== lastDecision.version_reglas)) throw new DomainError({codigo:"sin_permiso",httpStatus:409,mensaje:"Las reglas cambiaron después de la aprobación; no se confirma este pago."});
+    if(row.estado === "ejecutando" && (!lastDecision || (policy.version !== lastDecision.version_reglas && !this.families.reglasSinCambiosDesde(actor,row.billetera_id,lastDecision.version_reglas)))) throw new DomainError({codigo:"sin_permiso",httpStatus:409,mensaje:"Las reglas cambiaron después de la aprobación; no se confirma este pago."});
     if (row.estado !== "ejecutando") return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,nowIso);
     // Revalidar antes de guardar el consentimiento: la aprobación original puede vencer
     // mientras el titular revisa el precio. Si nunca se envió, no hay dinero incierto.

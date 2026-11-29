@@ -576,6 +576,7 @@
                   <span class="bk-pill ${stShown.pillClass}">${S.escapeHtml(stShown.label)}</span>
                 </div>
                 <p class="bk-muted" style="margin:4px 0 0">${S.escapeHtml(stShown.detail)}</p>
+                ${real && dReal?.failure ? `<p class="bk-banner warn">${S.escapeHtml(dReal.failure)}</p>` : ""}
                 ${
                   quoteReady
                     ? `<p class="bk-muted" style="margin:4px 0 0">La cotización vence ${S.escapeHtml(S.formatDateTime(item.cotizacion.expira_en))}.</p>

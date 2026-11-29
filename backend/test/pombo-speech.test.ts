@@ -198,3 +198,37 @@ test("Sol: tiempo máximo también cancela una petición que no responde", async
   })) as typeof fetch, 15);
   await assert.rejects(collect(client.speech("Hola.", "catalog-test-only")), SolError);
 });
+
+test("Privacidad: preserva partículas comunes y oculta nombres compuestos/cortos", () => {
+  assert.equal(speechText("Tu pedido de la tienda está listo.", ["Titular de prueba", "Kiosco La Esquina"]), "Tu pedido de la tienda está listo.");
+  assert.equal(speechText("María de la Cruz y Li pueden ahorrar.", ["María de la Cruz", "Li"]), "amigo y amigo pueden ahorrar.");
+  assert.equal(speechText("¡María! Guardá lo de la semana.", ["María de la Cruz"]), "¡amigo! Guardá lo de la semana.");
+});
+
+test("Voz: falta de saldo o error de consulta no consume la respuesta", async () => {
+  for (const first of ["sin_saldo", "error"]) {
+    let metadata=0, syntheses=0;
+    const service=new SpeechService(env,null,fixedNow,(async url=>{
+      if(String(url).endsWith("/balance")){
+        if(++metadata===1){if(first==="error")throw Error("network");return Response.json({free_remaining:0});}
+        return Response.json(free);
+      }
+      syntheses++;return audio();
+    }) as typeof fetch);
+    const id=service.register("kid","10_13","Hola.",[])!;
+    assert.equal((await collect(service.audio(id,"kid"))).length,0);
+    assert.equal((await collect(service.audio(id,"kid"))).length,6);
+    assert.equal(syntheses,1);
+  }
+});
+
+test("Voz: síntesis enviada sin bytes no se reenvía ni reinicia cuota", async()=>{
+  let calls=0;
+  const service=new SpeechService(env,null,fixedNow,(async url=>{
+    if(String(url).endsWith("/balance"))return Response.json(free);
+    calls++;throw Error("respuesta perdida");
+  }) as typeof fetch);
+  const id=service.register("kid","10_13","Hola.",[])!;
+  await collect(service.audio(id,"kid"));await collect(service.audio(id,"kid"));
+  assert.equal(calls,1);
+});

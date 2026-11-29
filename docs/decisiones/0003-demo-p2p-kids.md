@@ -34,8 +34,9 @@ capacidad para evitar recuperaciones ambiguas del presupuesto.
 
 El ledger de Kids mantiene el principal y audita comisiones; la capacidad global
 controla el gasto real completo. Se presentan por separado capacidad, asignación
-Kids y saldos bancarios. Comisiones desconocidas requieren conciliación antes de
-confirmar éxito; una diferencia de comisión retiene capacidad para revisión.
+Kids y saldos bancarios. Un éxito directo sin comisión requiere consulta de la transacción. Si esa
+consulta confirma referencia y principal pero omite comisión, se conserva la
+comisión conocida de la cotización aceptada; una diferencia de comisión retiene capacidad para revisión.
 Reset, mesadas y resolución manual de pagos están bloqueados en modo real.
 
 ## Límites verificables
