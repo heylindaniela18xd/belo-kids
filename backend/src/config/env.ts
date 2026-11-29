@@ -48,7 +48,8 @@ export interface LoadEnvOptions {
 
 const VALID_APP_ENVS = new Set<AppEnv>(["local", "development", "test", "production"]);
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
-const ALLOWED_BELO_MCP_HOSTS = new Set(["mcp.belo.app"]);
+// `b2b.belo.app` es el host real del MCP (documentación oficial de Belo para agentes, hackathon 27/11).
+const ALLOWED_BELO_MCP_HOSTS = new Set(["b2b.belo.app"]);
 const BELOTAG_PATTERN = /^@?[A-Za-z0-9_.-]{3,64}$/;
 
 /**

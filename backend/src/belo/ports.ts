@@ -96,6 +96,11 @@ export interface HolderTransferConfirmResult {
   readonly expira_en: string | null;
   readonly motivo_rechazo: MotivoRechazoProveedor | null;
   readonly causa_incertidumbre: CausaIncertidumbreProveedor | null;
+  /**
+   * Enlace de Belo donde el titular aprueba la operación con el código por correo, cuando el confirm
+   * responde `approval_required` (canal b de `04-contratos.md` §4). `null` u omitido en el canal de la app.
+   */
+  readonly enlace_aprobacion?: string | null;
   readonly recibido_en: string;
 }
 
@@ -125,4 +130,32 @@ export interface BeloMcpBridge {
   conciliarTransferenciaTitular(
     referenciaProveedor: string
   ): Promise<HolderTransferReconcileResult>;
+}
+
+/** Conversión de moneda del titular (ADR 0002). Los importes quedan como cadenas decimales de Belo. */
+export interface HolderSwapPreviewInput {
+  readonly titular_id: string;
+  /** Par de Belo, por ejemplo `USDT/COLt`. */
+  readonly par: string;
+  readonly tipo: "BUY" | "SELL";
+  /** Importe decimal en `moneda_monto`, por ejemplo "1" o "0.50". */
+  readonly monto_decimal: string;
+  readonly moneda_monto: string;
+  readonly solicitada_en: string;
+}
+
+export interface HolderSwapPreviewQuote {
+  readonly referencia_proveedor: string;
+  readonly par: string;
+  readonly tipo: "BUY" | "SELL";
+  readonly precio: string;
+  readonly monto_base: string;
+  readonly monto_cotizado: string;
+  readonly expira_en: string;
+  readonly recibido_en: string;
+}
+
+export interface BeloMcpSwapBridge {
+  cotizarConversionTitular(input: HolderSwapPreviewInput): Promise<HolderSwapPreviewQuote>;
+  confirmarConversionTitular(referenciaProveedor: string): Promise<HolderTransferConfirmResult>;
 }
