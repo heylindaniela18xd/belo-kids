@@ -14,6 +14,7 @@ export type CodigoErrorDominio =
   | "no_autenticado"
   | "sin_permiso"
   | "billetera_no_encontrada"
+  | "propuesta_no_encontrada"
   | "tyc_no_aceptados"
   | "tyc_version_superada"
   | "cotutor_limite_excedido"

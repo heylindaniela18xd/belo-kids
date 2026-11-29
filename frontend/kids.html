@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Belo Kids · Vista Kids</title>
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/refinements.css" />
+    <link rel="stylesheet" href="/app/styles.css" />
+  </head>
+  <body>
+    <div class="bk-shell" style="max-width: 760px">
+      <header class="bk-topbar">
+        <a class="bk-brand" href="/">belo<span>kids</span><i>●</i></a>
+        <div class="bk-role-bar">
+          <span id="kid-badge" class="bk-pill mint">Santi · 11 años</span>
+          <a class="bk-btn small" href="/padre" target="_blank" rel="noopener">Abrir Padre</a>
+          <button id="btn-refresh" class="bk-btn small">Actualizar</button>
+        </div>
+      </header>
+
+      <div id="alert-banner" class="bk-banner" hidden role="alert"></div>
+      <div id="loading-banner" class="bk-banner info" hidden>Actualizando tu billetera...</div>
+
+      <nav class="bk-tabs" role="tablist" aria-label="Navegación Kids">
+        <button class="bk-tab" role="tab" data-tab="inicio" aria-selected="true">Inicio</button>
+        <button class="bk-tab" role="tab" data-tab="meta" aria-selected="false">Mi meta</button>
+        <button class="bk-tab" role="tab" data-tab="pedir" aria-selected="false">+ Pedir</button>
+        <button class="bk-tab" role="tab" data-tab="tarjeta" aria-selected="false">Tarjeta y Reglas</button>
+      </nav>
+
+      <main id="kids-main"></main>
+
+      <p class="bk-footer-note">
+        Tu billetera funciona en pesos argentinos (ARS). Las hormiguitas son una forma visual de ver tu mismo dinero ($10.000 = 10 hormiguitas).
+      </p>
+    </div>
+
+    <script src="/app/app-shared.js"></script>
+    <script src="/app/kids.js"></script>
+  </body>
+</html>
