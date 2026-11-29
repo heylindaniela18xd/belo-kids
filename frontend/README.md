@@ -46,7 +46,7 @@ Todos los diálogos de Kids y Padre se abren dentro de `.device`, con fondo
 atenuado y difuminado solo dentro del teléfono. `design/phone-overlays.js`
 controla foco, Escape, cancelación y restauración de elementos inertes, sin usar
 la capa modal del documento entero. Pombo conversa sobre esa capa transparente,
-con mensajes y un compositor redondeado inferior. Enter envía; Shift+Enter
+con Pombo sobre un recuadro blanco fijo, historial de mensajes con desplazamiento propio y un compositor redondeado inferior. El historial se conserva al cerrar y reabrir durante la página actual; se borra al cambiar de billetera o recargar y no se guarda en almacenamiento persistente. Enter envía; Shift+Enter
 agrega una línea. El micrófono es visual, deshabilitado y sin APIs de audio.
 
 ## Estado de la entrega local

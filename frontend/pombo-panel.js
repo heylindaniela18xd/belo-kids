@@ -2,7 +2,18 @@
   const S = window.BeloKidsShared;
   const panel = document.getElementById("pombo-panel");
   const image = document.getElementById("pombo-actor");
-  const message = document.getElementById("pombo-answer");
+  const messages = document.getElementById("pombo-messages");
+
+  function appendMessage(text, role) {
+    const id = role === "user" ? "pombo-user-message" : "pombo-answer";
+    document.getElementById(id)?.removeAttribute("id");
+    const bubble = document.createElement("p");
+    bubble.id = id;
+    bubble.className = `pombo-message ${role}`;
+    bubble.textContent = text;
+    messages.append(bubble);
+    messages.scrollTop = messages.scrollHeight;
+  }
   const mute = document.getElementById("pombo-mute");
   const status = document.getElementById("pombo-status");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -105,6 +116,10 @@
   function update(nextWallet, nextActor) {
     const previous = wallet;
     wallet = nextWallet; actorId = nextActor;
+    if (previous && previous.billetera_id !== wallet.billetera_id) {
+      messages.replaceChildren(); responseId = null; muteAudio();
+      appendMessage("Estoy acá para ayudarte a entender tu pedido.", "assistant");
+    }
     if (previous && previous.hijo.plantilla_edad !== wallet.hijo.plantilla_edad) setState(current);
     mute.disabled = !wallet.politica.voz_pombo_habilitada || !wallet.politica.voz_pombo_disponible;
     if (mute.disabled) muteAudio();
@@ -115,7 +130,7 @@
     pending = false;
     clearTimeout(stateTimer); stopAudio();
     responseId = data?.respuesta_voz_id || null;
-    message.textContent = data?.mensaje_nino || "Estoy acá para ayudarte a entender tu pedido.";
+    appendMessage(data?.mensaje_nino || "Estoy acá para ayudarte a entender tu pedido.", "assistant");
     setState("responde");
     const outcome = wallet?.saldo.estado_billetera === "congelada" || ["bloqueada", "cancelada"].includes(proposalState) ? "protege"
       : proposalState === "ejecutada" ? "celebra" : ["rechazada", "fallida", "expirada"].includes(proposalState) ? "triste" : "reposo";
@@ -146,6 +161,6 @@
     composer.style.height = `${Math.min(104, composer.scrollHeight)}px`;
   });
   document.addEventListener("visibilitychange", () => { if (document.hidden) { muteAudio(); motion.close(); } else if (panel.open) setState(pending ? "pensando" : "reposo"); });
-  window.PomboPanel = { update, answer, thinking: () => { pending = true; clearTimeout(stateTimer); stopAudio(); setState("pensando"); },
+  window.PomboPanel = { update, answer, userMessage: text => appendMessage(text, "user"), thinking: () => { pending = true; clearTimeout(stateTimer); stopAudio(); setState("pensando"); },
     listening: () => { clearTimeout(stateTimer); stopAudio(); setState("escucha"); }, rest: () => { pending = false; setState("reposo"); } };
 })();

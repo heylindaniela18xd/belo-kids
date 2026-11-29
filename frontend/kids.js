@@ -269,14 +269,14 @@
     event.preventDefault(); const ws=state.walletState; const msg=document.getElementById("pombo-msg").value.trim();
     const send = event.target.querySelector('button[type="submit"]');
     if(!ws||!msg||send.disabled) return;
-    const bubble=document.getElementById("pombo-user-message");bubble.textContent=msg;bubble.hidden=false;
+    window.PomboPanel.userMessage(msg);
     const input=document.getElementById("pombo-msg");input.value="";input.style.height="auto";
     send.disabled=true;
     try {
       if(preview){window.PomboPanel.answer({mensaje_nino:ws.hijo.plantilla_edad==='6_9'?'¡Vamos de a poquito! Tu familia te ayuda a pedir y guardar.':'Te acompaño a revisar tus metas y tus pedidos. Esta vista es un ejemplo.'});return;}
       window.PomboPanel.thinking();
       const data=await S.apiFetch("/pombo/interpretar",{actorId:state.actorId,method:"POST",body:{billetera_id:ws.billetera_id,mensaje_nino:msg}});state.pomboInterpret=data;window.PomboPanel.answer(data);
-    } catch { window.PomboPanel.rest(); }
+    } catch { window.PomboPanel.answer({mensaje_nino:"No pude responder ahora. Podés volver a intentarlo."}); }
     finally { send.disabled=false; }
   });
   document.getElementById("pombo-msg").addEventListener("input",()=>window.PomboPanel.listening());
