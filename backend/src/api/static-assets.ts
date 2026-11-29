@@ -75,6 +75,11 @@ function sendSafeStaticFile(
     .status(200)
     .header("Content-Type", contentType)
     .header("X-Content-Type-Options", "nosniff")
+    .header("X-Frame-Options", "DENY")
+    .header(
+      "Content-Security-Policy",
+      "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'self'; frame-ancestors 'none'"
+    )
     .header("Cache-Control", ext === ".html" ? "no-cache" : "public, max-age=300")
     .send(content);
 }

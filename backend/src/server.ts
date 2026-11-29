@@ -21,8 +21,8 @@ import type {
   ReglaPolitica,
   ResultadoEjecucion,
 } from "./contracts/types.ts";
-import { seedDemoDatabase } from "./db/demo-reset.ts";
-import { openSqliteDatabase } from "./db/sqlite.ts";
+import { seedDemoDatabase, assertSafeDemoResetPath } from "./db/demo-reset.ts";
+import { openSqliteDatabase, withImmediateTransaction } from "./db/sqlite.ts";
 import {
   DomainError,
   type ActorSession,
@@ -32,8 +32,8 @@ import {
 } from "./families/authorization.ts";
 import {
   FamiliesService,
-  buildTycCatalogFromDocs,
-  type PaisTyc,
+  REQUIRED_BLOCKS_BY_COUNTRY,
+  type DocumentoTyc,
 } from "./families/service.ts";
 import { LedgerService } from "./ledger/service.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
@@ -67,12 +67,139 @@ export interface BackendRuntime {
   close: () => Promise<void>;
 }
 
-const REQUIRED_TYC_BLOCKS: Readonly<Record<PaisTyc, ReadonlyArray<string>>> = {
-  AR: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5"],
-  MX: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5"],
-  BR: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5", "CHK_BR_ECA_6"],
-  CO: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5", "CHK_CO_COL_7"],
-};
+/** Única familia que `demo:reset` siembra; el reset por HTTP solo opera sobre ella y sobre una base que no tenga otras. */
+const DEMO_FAMILIA_ID = "fam_demo_01";
+
+/** Tope del objetivo de una meta de ahorro en el alta: 10.000.000 en unidades mayores con exponente 2. */
+const MAX_META_OBJETIVO_UNIDADES_MENORES = 1_000_000_000;
+const DEFAULT_META_OBJETIVO_UNIDADES_MENORES = 12_000_000;
+const AVATAR_ID_PATTERN = /^[a-z0-9_-]{1,40}$/;
+
+const ALTA_HIJO_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  "nombre",
+  "apodo",
+  "edad",
+  "avatar_id",
+  "tyc",
+  "meta_nombre",
+  "meta_objetivo_unidades_menores",
+]);
+
+interface AltaHijoInput {
+  nombre: string;
+  apodo: string;
+  edad: number;
+  avatar_id: string;
+  meta_nombre: string;
+  meta_objetivo_unidades_menores: number;
+  tyc: { version_documento: string; bloques: Array<{ bloque_id: string; aceptado: boolean }> };
+}
+
+function unprocessable(mensaje: string, codigo: "validacion_esquema" | "tyc_no_aceptados" = "validacion_esquema"): DomainError {
+  return new DomainError({ codigo, httpStatus: 422, mensaje });
+}
+
+function optionalText(value: unknown, field: string, maxLen: number): string | null {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || value.trim().length === 0 || value.trim().length > maxLen) {
+    throw unprocessable(`'${field}' debe ser un texto de 1 a ${maxLen} caracteres.`);
+  }
+  return value.trim();
+}
+
+/** Valida el cuerpo de `POST /hijos` sin corregir valores en silencio: todo lo inválido es 422. */
+function parseAltaHijoBody(raw: unknown): AltaHijoInput {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw unprocessable("El cuerpo del alta debe ser un objeto JSON.");
+  }
+  const body = raw as Record<string, unknown>;
+  const extra = Object.keys(body).filter((k) => !ALTA_HIJO_ALLOWED_KEYS.has(k));
+  if (extra.length > 0) {
+    throw unprocessable(`Campos no admitidos en el alta: ${extra.join(", ")}.`);
+  }
+
+  const nombre = optionalText(body.nombre, "nombre", 30);
+  if (nombre === null) throw unprocessable("Se requiere 'nombre' (1-30 caracteres).");
+  const edad = body.edad;
+  if (typeof edad !== "number" || !Number.isInteger(edad) || edad < 6 || edad > 17) {
+    throw unprocessable("'edad' debe ser un entero entre 6 y 17.");
+  }
+  const apodo = optionalText(body.apodo, "apodo", 30) ?? nombre;
+
+  let avatarId = "leo";
+  if (body.avatar_id !== undefined) {
+    if (typeof body.avatar_id !== "string" || !AVATAR_ID_PATTERN.test(body.avatar_id)) {
+      throw unprocessable("'avatar_id' debe cumplir ^[a-z0-9_-]{1,40}$.");
+    }
+    avatarId = body.avatar_id;
+  }
+
+  const metaNombre = optionalText(body.meta_nombre, "meta_nombre", 40) ?? "Mi meta de ahorro";
+  let metaObjetivo = DEFAULT_META_OBJETIVO_UNIDADES_MENORES;
+  if (body.meta_objetivo_unidades_menores !== undefined) {
+    const v = body.meta_objetivo_unidades_menores;
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1 || v > MAX_META_OBJETIVO_UNIDADES_MENORES) {
+      throw unprocessable(
+        `'meta_objetivo_unidades_menores' debe ser un entero entre 1 y ${MAX_META_OBJETIVO_UNIDADES_MENORES}.`
+      );
+    }
+    metaObjetivo = v;
+  }
+
+  const tyc = body.tyc as Record<string, unknown> | undefined;
+  if (typeof tyc !== "object" || tyc === null || Array.isArray(tyc)) {
+    throw unprocessable("Se requiere 'tyc' con la versión del documento y las casillas aceptadas.", "tyc_no_aceptados");
+  }
+  if (typeof tyc.version_documento !== "string" || !Array.isArray(tyc.bloques)) {
+    throw unprocessable("'tyc' requiere 'version_documento' y la lista 'bloques'.", "tyc_no_aceptados");
+  }
+  const bloques = tyc.bloques.map((b) => {
+    const item = b as Record<string, unknown> | null;
+    if (
+      typeof item !== "object" ||
+      item === null ||
+      typeof item.bloque_id !== "string" ||
+      typeof item.aceptado !== "boolean"
+    ) {
+      throw unprocessable("Cada bloque de 'tyc.bloques' requiere 'bloque_id' y 'aceptado'.", "tyc_no_aceptados");
+    }
+    return { bloque_id: item.bloque_id, aceptado: item.aceptado };
+  });
+
+  return {
+    nombre,
+    apodo,
+    edad,
+    avatar_id: avatarId,
+    meta_nombre: metaNombre,
+    meta_objetivo_unidades_menores: metaObjetivo,
+    tyc: { version_documento: tyc.version_documento, bloques },
+  };
+}
+
+/** Exige una aceptación afirmativa y explícita de cada bloque obligatorio del documento vigente de la familia. */
+function assertTycPorBloque(tyc: AltaHijoInput["tyc"], vigente: DocumentoTyc): ReadonlyArray<string> {
+  const requeridos = REQUIRED_BLOCKS_BY_COUNTRY[vigente.pais];
+  if (tyc.version_documento !== vigente.version_documento) {
+    throw unprocessable(
+      `La aceptación debe corresponder al documento vigente ${vigente.version_documento}.`,
+      "tyc_no_aceptados"
+    );
+  }
+  const ids = tyc.bloques.map((b) => b.bloque_id);
+  const unicos = new Set(ids);
+  const completo =
+    ids.length === requeridos.length &&
+    unicos.size === ids.length &&
+    requeridos.every((id) => unicos.has(id));
+  if (!completo || tyc.bloques.some((b) => b.aceptado !== true)) {
+    throw unprocessable(
+      `Debe aceptar de forma individual los ${requeridos.length} bloques obligatorios (${requeridos.join(", ")}).`,
+      "tyc_no_aceptados"
+    );
+  }
+  return requeridos;
+}
 
 function safeFilenameSegment(raw: string): string {
   return raw.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64) || "billetera";
@@ -165,7 +292,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const dbPath = options.sqlitePathOverride ?? config.demoDbPath;
   const db = openSqliteDatabase(dbPath);
   const clock = options.clock ?? (() => new Date());
-  const tycCatalog = buildTycCatalogFromDocs(repoRoot);
 
   const audit = new AuditChainService(db, contracts);
   const families = new FamiliesService({ db, contracts, repoRoot });
@@ -209,7 +335,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     };
   });
 
-  const registerVersionedRoutes = async (scoped: FastifyInstance) => {
+  // BK-13: Rutas nuevas exclusivamente bajo `/api/v1` (deja `/v1` intacto para BK-11/BK-12)
+  const registerBk13Routes = async (scoped: FastifyInstance) => {
     // BK-13: Sesión actual, miembros de la familia, hijos/billeteras y banderas seguras
     scoped.get("/session", async (req, reply) => {
       try {
@@ -288,6 +415,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
                 }));
 
         const actorUsuario = usuarios.find((u) => u.usuario_id === actor.usuario_id);
+        const tycDoc = actor.rol === "hijo" ? null : families.obtenerDocumentoTycVigente(actor.familia_id);
 
         return reply.status(200).send({
           actor: {
@@ -300,9 +428,19 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           familia,
           hijos,
           adultos,
+          ...(tycDoc
+            ? {
+                tyc_vigente: {
+                  pais: tycDoc.pais,
+                  version_documento: tycDoc.version_documento,
+                  bloques_requeridos: [...REQUIRED_BLOCKS_BY_COUNTRY[tycDoc.pais]],
+                },
+              }
+            : {}),
           // Enlace público: false. Nunca expone tokens, secretos ni rutas reales de Belo.
           belo_real_enabled: beloReal !== null,
           pombo_usa_gemini: pombo.usaraGemini,
+          demo_reset_enabled: config.demoResetEnabled && beloReal === null,
         });
       } catch (err) {
         return sendErrorEnvelope(reply, err);
@@ -339,7 +477,14 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         };
 
         let bandejaPadre: ReturnType<ProposalOrchestrator["listarBandejaPadre"]> | null = null;
-        let propuestasKids: Array<ReturnType<ProposalOrchestrator["obtenerVistaPropuesta"]>> = [];
+        let propuestasKids: Array<
+          Omit<ReturnType<ProposalOrchestrator["obtenerVistaPropuesta"]>, "saldo"> & {
+            motivo_rechazo_belo:
+              | "aprobacion_proveedor_rechazada"
+              | "aprobacion_proveedor_vencida"
+              | null;
+          }
+        > = [];
 
         if (actor.rol === "hijo") {
           const rows = db
@@ -355,6 +500,9 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           }>;
           propuestasKids = rows.map((r) => {
             const vista = orchestrator.obtenerVistaPropuesta(actor, r.propuesta_id, nowIso);
+            const { saldo: _omitSaldo, ...vistaSinSaldo } = vista as ReturnType<
+              ProposalOrchestrator["obtenerVistaPropuesta"]
+            > & { saldo?: unknown };
             let motivoRechazoBelo:
               | "aprobacion_proveedor_rechazada"
               | "aprobacion_proveedor_vencida"
@@ -372,11 +520,27 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
                 // ignorar JSON malformado
               }
             }
-            return { ...vista, motivo_rechazo_belo: motivoRechazoBelo };
+            return { ...vistaSinSaldo, motivo_rechazo_belo: motivoRechazoBelo } as (typeof propuestasKids)[number];
           });
         } else {
           bandejaPadre = orchestrator.listarBandejaPadre(actor, billeteraId, nowIso);
         }
+
+        const umbralRule = politica.reglas.find(
+          (r) => r.activa && r.tipo === "limite_transaccion" && "max" in r
+        ) as Extract<ReglaPolitica, { max: unknown }> | undefined;
+        const semanalRule = politica.reglas.find(
+          (r) => r.activa && r.tipo === "limite_semanal" && "max" in r
+        ) as Extract<ReglaPolitica, { max: unknown }> | undefined;
+        const politicaRespuesta =
+          actor.rol === "hijo"
+            ? {
+                version: politica.version,
+                plantilla_edad: politica.plantilla_edad,
+                umbral_unidades_menores: umbralRule?.max.unidades_menores ?? null,
+                limite_semanal_unidades_menores: semanalRule?.max.unidades_menores ?? null,
+              }
+            : politica;
 
         return reply.status(200).send({
           billetera_id: billeteraId,
@@ -389,7 +553,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
             avatar_id: childRow.avatar_id ?? "leo",
           },
           saldo,
-          politica,
+          politica: politicaRespuesta,
           metas,
           movimientos,
           bandeja_padre: bandejaPadre,
@@ -444,102 +608,48 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       }
     });
 
-    // BK-13: Alta de nuevo hijo con aceptación TyC verificada en servidor + creación de billetera
+    // BK-13: Alta de nuevo hijo atómica con TyC por bloque y saldo inicial 0 (se fondea por mesada)
     scoped.post("/hijos", async (req, reply) => {
       try {
         const actor = resolveActorFromRequest(families, req);
         assertIsTitular(actor, "crear un hijo y su billetera");
 
-        const body = (req.body ?? {}) as {
-          nombre?: string;
-          apodo?: string;
-          edad?: number;
-          avatar_id?: string;
-          pais?: PaisTyc;
-          tyc_aceptado?: boolean;
-          saldo_inicial_unidades_menores?: number;
-          meta_nombre?: string;
-          meta_objetivo_unidades_menores?: number;
-        };
-
-        const nombre = typeof body.nombre === "string" ? body.nombre.trim() : "";
-        if (
-          !nombre ||
-          nombre.length > 30 ||
-          typeof body.edad !== "number" ||
-          !Number.isInteger(body.edad) ||
-          body.edad < 6 ||
-          body.edad > 17
-        ) {
-          throw new DomainError({
-            codigo: "validacion_esquema",
-            httpStatus: 422,
-            mensaje: "Se requiere 'nombre' (1-30 caracteres) y 'edad' entera entre 6 y 17.",
-          });
-        }
-        if (body.tyc_aceptado !== true) {
-          throw new DomainError({
-            codigo: "tyc_no_aceptados",
-            httpStatus: 422,
-            mensaje: "Debe confirmar la lectura y aceptación explícita de Términos y Condiciones.",
-          });
-        }
-
-        const pais: PaisTyc = body.pais && body.pais in REQUIRED_TYC_BLOCKS ? body.pais : "AR";
-        const docTyc = tycCatalog.find((d) => d.pais === pais);
-        if (!docTyc) {
-          throw new DomainError({
-            codigo: "validacion_esquema",
-            httpStatus: 422,
-            mensaje: `País de TyC no soportado: ${pais}.`,
-          });
-        }
-
-        const saldoInicial =
-          typeof body.saldo_inicial_unidades_menores === "number" &&
-          Number.isInteger(body.saldo_inicial_unidades_menores) &&
-          body.saldo_inicial_unidades_menores >= 0
-            ? body.saldo_inicial_unidades_menores
-            : 0;
-        const metaObjetivo =
-          typeof body.meta_objetivo_unidades_menores === "number" &&
-          Number.isInteger(body.meta_objetivo_unidades_menores) &&
-          body.meta_objetivo_unidades_menores > 0
-            ? body.meta_objetivo_unidades_menores
-            : 12000000;
+        const input = parseAltaHijoBody(req.body);
+        const docTyc = families.obtenerDocumentoTycVigente(actor.familia_id);
+        const bloquesRequeridos = assertTycPorBloque(input.tyc, docTyc);
 
         const nowIso = clock().toISOString();
         const randTag = randomUUID().replace(/-/g, "").slice(0, 8);
-        const slug = nombre
-          .toLowerCase()
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .replace(/[^a-z0-9]+/g, "_")
-          .replace(/^_|_$/g, "")
-          .slice(0, 14) || "hijo";
+        const slug =
+          input.nombre
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-z0-9]+/g, "_")
+            .replace(/^_|_$/g, "")
+            .slice(0, 14) || "hijo";
         const hijoId = `kid_${slug}_${randTag}`;
 
-        const perfil = families.crearPerfilKids(actor, {
-          usuario_id: hijoId,
-          nombre,
-          apodo: body.apodo?.trim() || nombre,
-          edad: body.edad,
-          avatar_id: body.avatar_id?.trim() || "leo",
-          creado_en: nowIso,
-        });
+        const created = withImmediateTransaction(db, () => {
+          const perfil = families.crearPerfilKids(actor, {
+            usuario_id: hijoId,
+            nombre: input.nombre,
+            apodo: input.apodo,
+            edad: input.edad,
+            avatar_id: input.avatar_id,
+            creado_en: nowIso,
+          });
 
-        try {
-          const bloques = [...REQUIRED_TYC_BLOCKS[pais]];
           families.registrarAceptacionTyc(actor, {
             id: randomUUID(),
             titular_user_id: actor.usuario_id,
             hijo_id: hijoId,
-            pais,
+            pais: docTyc.pais,
             version_documento: docTyc.version_documento,
             hash_documento_sha256: docTyc.hash_documento_sha256,
-            bloques_requeridos: bloques,
-            bloques_aceptados: bloques.map((bloque_id) => ({
-              bloque_id,
+            bloques_requeridos: [...bloquesRequeridos],
+            bloques_aceptados: input.tyc.bloques.map((b) => ({
+              bloque_id: b.bloque_id,
               aceptado: true as const,
               timestamp_utc: nowIso,
             })),
@@ -558,11 +668,11 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
             billetera_id: hijoId,
             hijo_usuario_id: hijoId,
             plantilla_edad: perfil.plantilla_edad,
-            saldo_inicial_unidades_menores: saldoInicial,
+            saldo_inicial_unidades_menores: 0,
             meta_inicial: {
               meta_id: "meta_principal",
-              nombre: body.meta_nombre?.trim() || "Mi meta de ahorro",
-              objetivo_unidades_menores: metaObjetivo,
+              nombre: input.meta_nombre,
+              objetivo_unidades_menores: input.meta_objetivo_unidades_menores,
               acumulado_inicial_unidades_menores: 0,
             },
             creada_en: nowIso,
@@ -570,27 +680,14 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
             correlacion_id: `corr_wallet_${randTag}`,
           });
 
-          return reply.status(201).send({
+          return {
             perfil,
             saldo: createdWallet.saldo,
             politica: createdWallet.politica,
-          });
-        } catch (onboardingErr) {
-          // Limpiar filas huérfanas si falla TyC o creación de billetera
-          try {
-            db.prepare("DELETE FROM aceptaciones_tyc WHERE hijo_id = ? AND familia_id = ?").run(
-              hijoId,
-              actor.familia_id
-            );
-            db.prepare("DELETE FROM usuarios WHERE usuario_id = ? AND familia_id = ?").run(
-              hijoId,
-              actor.familia_id
-            );
-          } catch {
-            // best-effort cleanup
-          }
-          throw onboardingErr;
-        }
+          };
+        });
+
+        return reply.status(201).send(created);
       } catch (err) {
         return sendErrorEnvelope(reply, err);
       }
@@ -641,12 +738,19 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         const actor = resolveActorFromRequest(families, req);
         const { billeteraId, anio } = req.params as { billeteraId: string; anio: string };
         const { format } = (req.query ?? {}) as { format?: string };
-        const parsedYear = Number(anio);
-        if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+        if (!/^\d{4}$/.test(anio)) {
           throw new DomainError({
             codigo: "validacion_esquema",
             httpStatus: 422,
-            mensaje: "El año fiscal debe ser un entero válido (AAAA).",
+            mensaje: "El año fiscal debe ser un entero válido de 4 dígitos (AAAA).",
+          });
+        }
+        const parsedYear = Number.parseInt(anio, 10);
+        if (parsedYear < 2000 || parsedYear > 2100) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "El año fiscal debe estar entre 2000 y 2100.",
           });
         }
         const view = ledger.descargarReporteAnualFiscal(actor, billeteraId, parsedYear);
@@ -733,7 +837,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
         if (!propRow || !propRow.decision_json) {
           throw new DomainError({
-            codigo: "billetera_no_encontrada",
+            codigo: "propuesta_no_encontrada",
             httpStatus: 404,
             mensaje: `Propuesta '${body.propuesta_id}' no encontrada en la billetera.`,
           });
@@ -840,25 +944,51 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       }
     });
 
-    // BK-13 / BK-31: Reiniciar base de demo (solo Titular en modo simulado y fuera de production)
+    // BK-13 / BK-31: Reiniciar base de demo (solo con DEMO_RESET_ENABLED=true, ruta demo segura y solo fam_demo_01)
     scoped.post("/demo/reset", async (req, reply) => {
       try {
-        if (beloReal !== null || config.appEnv === "production") {
+        if (
+          !config.demoResetEnabled ||
+          beloReal !== null ||
+          (config.appEnv !== "local" && config.appEnv !== "test")
+        ) {
           throw new DomainError({
             codigo: "sin_permiso",
             httpStatus: 403,
             mensaje:
-              "El reinicio de demo solo está habilitado en entornos de demo simulados.",
+              "El reinicio de demo requiere DEMO_RESET_ENABLED=true en entorno local o test sin Belo real.",
           });
         }
         const actor = resolveActorFromRequest(families, req);
         assertIsTitular(actor, "reiniciar los datos de demo");
+        if (actor.familia_id !== DEMO_FAMILIA_ID) {
+          throw new DomainError({
+            codigo: "sin_permiso",
+            httpStatus: 403,
+            mensaje: "El reinicio de demo solo puede operar sobre la familia de demostración.",
+          });
+        }
+        const otrasFamilias = db
+          .prepare("SELECT COUNT(*) AS n FROM familias WHERE familia_id != ?")
+          .get(DEMO_FAMILIA_ID) as { n: number };
+        if (otrasFamilias.n > 0) {
+          throw new DomainError({
+            codigo: "sin_permiso",
+            httpStatus: 403,
+            mensaje: "No se permite reiniciar la base por HTTP cuando existen otras familias registradas.",
+          });
+        }
+        assertSafeDemoResetPath(dbPath, repoRoot);
         const summary = seedDemoDatabase(db, contracts);
         return reply.status(200).send({ ok: true, summary });
       } catch (err) {
         return sendErrorEnvelope(reply, err);
       }
     });
+  };
+
+  // Rutas originales de BK-11 y BK-12 (se mantienen intactas en `/v1` y `/api/v1`)
+  const registerBk11And12Routes = async (scoped: FastifyInstance) => {
 
     // BK-11: Crear y evaluar solicitud de compra/suscripción/P2P
     scoped.post("/solicitudes", async (req, reply) => {
@@ -1251,9 +1381,10 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     });
   };
 
-  // Retrocompatibilidad `/v1/...` + prefijo mismo-origen `/api/v1/...` (BK-32 / BK-13)
-  void app.register(registerVersionedRoutes, { prefix: "/v1" });
-  void app.register(registerVersionedRoutes, { prefix: "/api/v1" });
+  // `/v1` mantiene únicamente las rutas originales de BK-11/BK-12; `/api/v1` agrega las rutas BK-13
+  void app.register(registerBk11And12Routes, { prefix: "/v1" });
+  void app.register(registerBk11And12Routes, { prefix: "/api/v1" });
+  void app.register(registerBk13Routes, { prefix: "/api/v1" });
 
   // Vistas integradas y recursos visuales en el mismo origen
   registerStaticFrontendRoutes(app, repoRoot);

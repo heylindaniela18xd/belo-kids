@@ -22,6 +22,8 @@ export interface BackendEnvConfig {
   pomboModel: string | null;
   pomboTimeoutMs: number;
   pomboForceMock: boolean;
+  /** Habilita `POST /v1/demo/reset`; solo con APP_ENV local o test. */
+  demoResetEnabled: boolean;
 }
 
 export class ConfigValidationError extends Error {
@@ -354,6 +356,21 @@ export function loadEnvConfig(
   const pomboForceMock = pomboForceMockRaw === "true";
   const pomboModel = (rawEnv.POMBO_MODEL ?? "").trim() || null;
 
+  const demoResetEnabledRaw = (rawEnv.DEMO_RESET_ENABLED ?? "false").trim().toLowerCase();
+  if (demoResetEnabledRaw !== "true" && demoResetEnabledRaw !== "false") {
+    throw new ConfigValidationError(
+      "INVALID_DEMO_RESET_ENABLED",
+      `DEMO_RESET_ENABLED inválido (${demoResetEnabledRaw}). Solo se permite 'true' o 'false'.`
+    );
+  }
+  const demoResetEnabled = demoResetEnabledRaw === "true";
+  if (demoResetEnabled && appEnvRaw !== "local" && appEnvRaw !== "test") {
+    throw new ConfigValidationError(
+      "DEMO_RESET_REQUIRES_LOCAL_OR_TEST_ENV",
+      "DEMO_RESET_ENABLED=true solo está permitido cuando APP_ENV es local o test."
+    );
+  }
+
   if (pomboProviderRaw === "gemini" && !pomboForceMock && !pomboModel) {
     throw new ConfigValidationError(
       "POMBO_MODEL_REQUIRED",
@@ -378,5 +395,6 @@ export function loadEnvConfig(
     pomboModel,
     pomboTimeoutMs,
     pomboForceMock,
+    demoResetEnabled,
   });
 }

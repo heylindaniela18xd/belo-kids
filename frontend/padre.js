@@ -478,7 +478,7 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
                   <div>
                     <strong>${S.escapeHtml(p.comercio?.nombre || p.categoria)}</strong> — ${S.formatArs(p.monto.unidades_menores, p.monto.exponente)} ARS
-                    <div class="bk-muted">${S.formatMotivos((item.decision_reevaluacion || item.decision_inicial)?.motivos || [])}</div>
+                    <div class="bk-muted">${S.escapeHtml(S.formatMotivos((item.decision_reevaluacion || item.decision_inicial)?.motivos || []))}</div>
                     ${comision ? `<div class="bk-muted">Comisión: ${S.formatArs(comision.unidades_menores, comision.exponente)} ${S.escapeHtml(comision.moneda)}</div>` : ""}
                   </div>
                   <span class="bk-pill ${st.pillClass}">${S.escapeHtml(st.label)}</span>
@@ -699,10 +699,41 @@
   }
 
   function renderAltaTab() {
+    const tycVigente = state.session?.tyc_vigente || {
+      pais: state.session?.familia?.pais || "AR",
+      version_documento: "v1.0.0-AR",
+      bloques_requeridos: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5"],
+    };
+    const blockLabels = {
+      CHK_LEG_1: "1. Patria potestad y representación legal del menor.",
+      CHK_LEG_2: "2. Términos de sub-cuenta subordinada y responsabilidad patrimonial.",
+      CHK_LEG_3: "3. Consentimiento expreso y separado para tratamiento de datos del menor.",
+      CHK_LEG_4: "4. Dinero prefondeado, sin crédito ni descubiertos, y reporte fiscal.",
+      CHK_LEG_5: "5. Reglas de seguridad innegociables (apuestas, cripto y adultos bloqueados).",
+      CHK_BR_ECA_6: "6. Estatuto da Criança e do Adolescente (Brasil).",
+      CHK_CO_COL_7: "6. Consulta previa al menor conforme a legislación colombiana.",
+    };
+    const isTitular = state.session?.actor?.rol === "padre";
+
+    const checkboxesHtml = tycVigente.bloques_requeridos
+      .map(
+        (id) => `<div class="bk-field" style="margin-bottom:8px">
+          <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer">
+            <input class="tyc-block-check" type="checkbox" data-block-id="${S.escapeHtml(id)}" style="width:20px; min-height:20px; margin-top:2px" required />
+            <span>${S.escapeHtml(blockLabels[id] || `Bloque obligatorio ${id}`)}</span>
+          </label>
+        </div>`
+      )
+      .join("");
+
     els.main.innerHTML = `
       <section class="bk-card">
-        <h2>Crear nueva billetera Kids (con TyC verificado)</h2>
-        <p class="bk-muted">Registra perfil, aceptación de Términos y Condiciones (hash SHA-256 validado en servidor) y billetera con plantilla por edad.</p>
+        <h2>Crear nueva billetera Kids (con TyC por bloque)</h2>
+        <p class="bk-muted">
+          Documento vigente: <strong>${S.escapeHtml(tycVigente.pais)} · ${S.escapeHtml(tycVigente.version_documento)}</strong>.
+          La billetera inicia en $0 ARS y se fondea acreditando la mesada desde Familia.
+        </p>
+        ${!isTitular ? `<div class="bk-banner warn">Solo el Titular puede crear perfiles Kids.</div>` : ""}
         <form id="alta-form">
           <div class="bk-field">
             <label for="alta-nombre">Nombre o apodo del menor (1–30 caracteres)</label>
@@ -712,23 +743,12 @@
             <label for="alta-edad">Edad (6 a 17 años)</label>
             <input id="alta-edad" type="number" min="6" max="17" value="9" required />
           </div>
-          <div class="bk-field">
-            <label for="alta-pais">País de residencia fiscal (TyC)</label>
-            <select id="alta-pais">
-              <option value="AR">Argentina (AR)</option>
-              <option value="BR">Brasil (BR)</option>
-              <option value="MX">México (MX)</option>
-              <option value="CO">Colombia (CO)</option>
-            </select>
-          </div>
-          <div class="bk-field">
-            <label style="display:flex; align-items:center; gap:8px; cursor:pointer">
-              <input id="alta-tyc" type="checkbox" style="width:20px; min-height:20px" required />
-              <span>Leí y acepto todos los bloques obligatorios de Términos y Condiciones de Belo Kids.</span>
-            </label>
-          </div>
+          <fieldset style="border:1px solid var(--bk-border); border-radius:16px; padding:12px; margin:12px 0">
+            <legend style="font-weight:800; padding:0 6px">Aceptación individual de Términos y Condiciones</legend>
+            ${checkboxesHtml}
+          </fieldset>
           <div class="bk-actions">
-            <button type="submit" class="bk-btn primary">Crear billetera</button>
+            <button type="submit" class="bk-btn primary" ${!isTitular ? "disabled" : ""}>Crear billetera</button>
           </div>
         </form>
       </section>
@@ -737,6 +757,10 @@
     document.getElementById("alta-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       clearBanner();
+      const bloques = [...document.querySelectorAll(".tyc-block-check")].map((el) => ({
+        bloque_id: el.dataset.blockId,
+        aceptado: el.checked,
+      }));
       try {
         const res = await S.apiFetch("/hijos", {
           actorId: state.actorId,
@@ -744,16 +768,17 @@
           body: {
             nombre: document.getElementById("alta-nombre").value.trim(),
             edad: Number(document.getElementById("alta-edad").value),
-            pais: document.getElementById("alta-pais").value,
-            tyc_aceptado: document.getElementById("alta-tyc").checked,
-            saldo_inicial_unidades_menores: 1000000,
+            tyc: {
+              version_documento: tycVigente.version_documento,
+              bloques,
+            },
           },
         });
         state.selectedWalletId = res.saldo.billetera_id;
         localStorage.setItem("bk_padre_wallet", state.selectedWalletId);
         state.activeTab = "familia";
         updateTabButtons();
-        showBanner("ok", `Billetera creada para ${res.perfil.nombre} (${res.perfil.plantilla_edad.replace("_", "–")} años).`);
+        showBanner("ok", `Billetera creada para ${res.perfil.nombre} ($0 ARS inicial; acreditá su mesada desde Familia).`);
         await loadAll({ silent: true });
       } catch (err) {
         showBanner("error", err.message);

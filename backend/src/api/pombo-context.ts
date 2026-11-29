@@ -83,7 +83,6 @@ export function buildExplicacionContexto(params: {
       nombre: safeName,
       edad: safeAge,
     },
-    tutor: { tratamiento: "tu mamá" },
     propuesta: {
       tipo: params.propuesta.tipo,
       categoria: params.propuesta.categoria as Categoria,
@@ -148,7 +147,6 @@ export function buildInterpretacionContexto(params: {
     },
     billetera: {
       moneda: params.moneda,
-      valor_hormiguita: 1000,
     },
     mensaje_nino: clampText(params.mensajeNino, 500),
     ...(params.estadoUltimoPedido ? { estado_ultimo_pedido: params.estadoUltimoPedido } : {}),

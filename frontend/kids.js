@@ -390,8 +390,12 @@
     const ws = state.walletState;
     const isFrozen = ws.saldo.estado_billetera === "congelada";
     const pol = ws.politica;
-    const umbral = pol.reglas.find((r) => r.tipo === "limite_transaccion")?.max?.unidades_menores;
-    const semanal = pol.reglas.find((r) => r.tipo === "limite_semanal")?.max?.unidades_menores;
+    const umbral =
+      pol.umbral_unidades_menores ??
+      pol.reglas?.find((r) => r.tipo === "limite_transaccion")?.max?.unidades_menores;
+    const semanal =
+      pol.limite_semanal_unidades_menores ??
+      pol.reglas?.find((r) => r.tipo === "limite_semanal")?.max?.unidades_menores;
 
     els.main.innerHTML = `
       <section class="bk-virtual-card ${isFrozen ? "frozen" : ""}" style="margin-bottom:14px">

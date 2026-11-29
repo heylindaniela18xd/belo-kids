@@ -1,6 +1,6 @@
 import type { AnnualTaxReportView, MonthlyStatementView } from "../ledger/service.ts";
 
-const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX = /^[\s\u00A0]*[=+\-@\t\r\uFF1D]/;
 
 function csvCell(value: string | number | null | undefined): string {
   const raw = value === null || value === undefined ? "" : String(value);
@@ -12,8 +12,15 @@ function csvCell(value: string | number | null | undefined): string {
 }
 
 function formatDecimalAmount(minorUnits: number, exponent: number): string {
-  const divisor = 10 ** exponent;
-  return (minorUnits / divisor).toFixed(exponent);
+  const sign = minorUnits < 0 ? "-" : "";
+  const abs = Math.abs(Math.trunc(minorUnits));
+  if (exponent <= 0) {
+    return `${sign}${abs}`;
+  }
+  const str = String(abs).padStart(exponent + 1, "0");
+  const intPart = str.slice(0, str.length - exponent);
+  const fracPart = str.slice(str.length - exponent);
+  return `${sign}${intPart}.${fracPart}`;
 }
 
 export function formatMonthlyStatementCsv(view: MonthlyStatementView): string {
