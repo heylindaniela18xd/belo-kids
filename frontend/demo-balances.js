@@ -11,7 +11,7 @@
   });
   const status = panel.querySelector(".demo-updated");
   const refresh = panel.querySelector(".demo-refresh");
-  let busy = false;
+  let inFlight = null, generation = 0;
   function money(text) {
     const [integer, fraction = ""] = String(text).split(".");
     return `${BigInt(integer).toLocaleString("es-CO")}${fraction.replace(/0+$/, "") ? `,${fraction.replace(/0+$/, "")}` : ""}`;
@@ -31,11 +31,18 @@
   const confirmBox = panel.querySelector(".demo-confirm"), confirmCheck = panel.querySelector(".demo-confirm-check"), confirmButton = panel.querySelector(".demo-confirm-button"), readyText = panel.querySelector(".demo-ready");
   let latest = null;
   confirmCheck.addEventListener("change", () => { confirmButton.disabled = !confirmCheck.checked; });
-  async function update() {
-    if (busy || document.hidden) return;
-    busy = true;
+  async function update(force = false) {
+    if (document.hidden) return;
+    if (inFlight) {
+      if (!force) return inFlight;
+      await inFlight;
+      return update();
+    }
+    const turn = generation;
+    inFlight = (async () => {
     try {
       const data = await api("estado");
+      if (turn !== generation) return;
       panel.querySelectorAll(".demo-account button").forEach(button => { button.disabled = !data.enabled; });
       if (!data.enabled) { status.textContent = "La conexión real todavía no está configurada."; return; }
       latest = data;
@@ -69,12 +76,15 @@
       }
       status.textContent = dates.length ? `Última consulta: ${new Date(dates.sort()[0]).toLocaleTimeString("es-CO")}` : "Autorizá cada cuenta en Belo para consultar sus saldos.";
     } catch (error) {
+      if (turn !== generation) return;
       status.textContent = error.message;
       confirmBox.hidden = true; readyText.hidden = true; latest = null;
       // No conservar un saldo antiguo aparentando que la conexión sigue vigente.
       panel.querySelectorAll(".demo-amount").forEach(amount => { amount.textContent = "—"; });
       panel.querySelectorAll(".demo-account-state").forEach(state => { state.textContent = "Consulta no disponible."; });
-    } finally { busy = false; }
+    } finally { inFlight = null; }
+    })();
+    return inFlight;
   }
   panel.querySelectorAll(".demo-account button").forEach(button => {
     button.addEventListener("click", async () => {
@@ -82,13 +92,15 @@
       const card = button.closest(".demo-account"), link = card.querySelector("a");
       link.hidden = true;
       try {
+        generation++;
         const data = await api(`cuentas/${card.dataset.account}/conectar`, "POST");
+        generation++;
         if (data.estado === "requiere_autorizacion") {
           const url = new URL(data.url_autorizacion);
           if (url.protocol !== "https:" || url.username || url.password) throw new Error("Belo devolvió una dirección de autorización inválida.");
           link.href = url.href; link.hidden = false;
           card.querySelector(".demo-account-state").textContent = "Continuá en Belo y elegí la cuenta correspondiente.";
-        } else await update();
+        } else await update(true);
       } catch (error) { card.querySelector(".demo-account-state").textContent = error.message; }
       finally { button.disabled = false; }
     });
@@ -98,12 +110,14 @@
     const origin = latest.accounts.find(account => account.id === "origen")?.belotag, shop = latest.accounts.find(account => account.id === "tienda")?.belotag;
     confirmButton.disabled = true;
     try {
+      generation++;
       await api("confirmar-cuentas", "POST", { origin, shop, identity_ack: true });
+      generation++;
       status.textContent = "Cuentas confirmadas.";
-      busy = false; await update();
+      await update(true);
     } catch (error) { status.textContent = error.message; confirmButton.disabled = !confirmCheck.checked; }
   });
-  refresh.addEventListener("click", update);
+  refresh.addEventListener("click", () => { void update(); });
   void update();
   setInterval(update, 15_000);
 })();

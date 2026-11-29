@@ -647,3 +647,51 @@ test("cotización caduca antes que aprobación: libera sin registrar consentimie
     assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
   }finally{await d.cleanup();}
 });
+
+
+test("confirm sin cuentas listas:409 no enviado, sin consentimiento ni lock incierto",async()=>{
+ const d=await startQuotedPayment();
+ try{
+  await d.runtime.app.inject({method:"POST",url:"/api/v1/demo/belo/cuentas/origen/conectar",headers:d.titular});
+  const reply=await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
+  assert.equal(reply.statusCode,409);assert.match(reply.json().error.mensaje,/No se envió/);
+  assert.equal(reply.json().error.detalle.confirmacion_enviada,false);assert.equal(d.callers.origen.confirms,0);
+  assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
+  await d.runtime.app.inject({method:"POST",url:"/api/v1/demo/belo/confirmar-cuentas",headers:d.titular,payload:{origin:"demo_origin",shop:"demo_shop_tag",identity_ack:true}});
+  assert.equal((await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload})).statusCode,200);
+  assert.equal(d.callers.origen.confirms,1);
+ }finally{await d.cleanup();}
+});
+
+test("rechazo al aceptar cotización cancelada devuelve409 antes de enviar",async()=>{
+ const d=await startQuotedPayment();
+ try{
+  d.runtime.db.prepare("UPDATE demo_p2p_pagos SET estado='cancelada' WHERE propuesta=?").run(d.proposal);
+  const reply=await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
+  assert.equal(reply.statusCode,409);assert.match(reply.json().error.mensaje,/No se envió/);
+  assert.equal(d.callers.origen.confirms,0);
+  assert.equal((d.runtime.db.prepare("SELECT COUNT(*) AS n FROM demo_quote_approvals").get() as {n:number}).n,0);
+ }finally{await d.cleanup();}
+});
+
+for(const offset of ["2026-11-29T12:01:00-05:00","2026-11-29T20:01:00+03:00"]){
+ test(`presupuesto compara tiempo real con offset ${offset}`,async()=>{
+  const h=harness();
+  try{
+   h.s.shape=q=>({...q,expira_en:offset});
+   const r=request("pago_offset",500),q=await h.adapter.ejecutar(r) as CotizacionEjecucion;
+   assert.equal(q.expira_en,"2026-11-29T17:01:00.000Z");
+   // Simula una fila anterior a la normalización.
+   h.db.prepare("UPDATE demo_p2p_pagos SET expira=?").run(offset);
+   assert.equal(h.adapter.budget().reserved,500);
+   h.advance(61000);assert.equal(h.adapter.budget().reserved,0);
+  }finally{h.db.close();}
+ });
+}
+for(const rate of [1,"1","1.000"]){
+ test(`COP sin conversión acepta tasa unidad ${rate} con débito exacto`,async()=>{
+  const h=harness();
+  try{h.s.shape=q=>({...q,exchange_rate:rate});assert.equal((await h.adapter.ejecutar(request("pago_unidad",500))).tipo_mensaje,"cotizacion");}
+  finally{h.db.close();}
+ });
+}

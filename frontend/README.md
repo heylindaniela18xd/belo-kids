@@ -282,3 +282,14 @@ con alfa y compresión; por eso sus hashes difieren de los originales. No editar
 esas salidas a mano ni sustituirlas por originales pesados. `estudiando` solo
 existe en adolescente y se excluye del exportador porque el mapa común usa
 `husmeando` para pensar. Los clips se generan desde los rigs existentes.
+
+
+### Segunda revisión BK-43 e integración de BK-37
+
+El panel exterior serializa las consultas y descarta las respuestas anteriores
+a conectar/confirmar cuentas; una lectura lenta no revierte la confirmación.
+Los WebM se sirven con streams parciales y HEAD sin leer el archivo completo.
+Los Range no entendidos se ignoran (200); solo intervalos válidos imposibles
+reciben416. El filtro de voz preserva montos rotulados y fechas válidas al
+inspeccionar teléfonos. Con voz global no disponible no consulta nombres; cuando
+está disponible solo carga nombres y apodos de la familia de la billetera.

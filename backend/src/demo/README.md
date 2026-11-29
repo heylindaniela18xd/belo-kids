@@ -109,3 +109,16 @@ límite, no se envía dinero y se pide un importe menor.
 
 En Windows no se interpretan bits POSIX como ACL; revisar los permisos NTFS del
 directorio privado. No se afirma una prueba nativa Windows en esta entrega.
+
+
+Los rechazos que prueban que el confirm nunca se envió devuelven HTTP409 con
+mensaje «No se envió el pago a Belo»; no se presentan como ejecución ni como
+incertidumbre. Se puede reconectar/actualizar saldos antes de volver a confirmar
+la misma cotización si sigue vigente. Las aceptaciones sobre una cotización
+cancelada o cambiada también se rechazan antes del envío, sin HTTP500.
+
+Los vencimientos nuevos se guardan en UTC ISO; el presupuesto también compara
+correctamente fechas antiguas con offset. Una tasa nula o exactamente unitaria
+es admisible solo con destino/importe coincidentes y un único débito COP por
+principal más comisión. Esto cubre respuestas equivalentes sin habilitar FX y
+no afirma una nueva prueba con el proveedor real.

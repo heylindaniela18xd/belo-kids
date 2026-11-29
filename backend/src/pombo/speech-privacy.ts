@@ -13,7 +13,15 @@ export function speechText(text: string, privateValues: readonly string[]): stri
       result = result.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "giu"), "amigo");
     }
   }
-  // No adivinar ni corregir datos de contacto, identificadores o instrucciones de voz.
-  if (/@|https?:|www\.|\b\d[\d\s().+-]{6,}\d\b|\b(?:CBU|CVU|DNI|CUIT|CUIL|calle|avenida|domicilio)\b|[<>\[\]]/iu.test(result)) return null;
+  // Montos rotulados y fechas válidas no son teléfonos. Solo se excluyen de la
+  // inspección: se conserva el texto original que leerá la voz.
+  let contactCandidate = result.replace(/\b(?:19|20)\d{2}-\d{2}-\d{2}\b/gu, date => {
+    const parsed = new Date(`${date}T00:00:00Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(date) ? " fecha " : date;
+  });
+  const amount = "[0-9]+(?:[.,][0-9]+)*(?![0-9+-]|[.,][0-9])";
+  contactCandidate = contactCandidate.replace(new RegExp(`(?:[$€]\\s*${amount}|\\b(?:ARS|COP|MXN|USD|pesos)\\s+${amount}|${amount}\\s*(?:ARS|COP|MXN|USD|pesos)\\b)`, "giu"), " importe ");
+  // No adivinar ni corregir contacto, identificadores o instrucciones de voz.
+  if (/@|https?:|www\.|\+?\d(?:[\s().-]*\d){7,}|\b(?:CBU|CVU|DNI|CUIT|CUIL|tel[eé]fono|celular|whatsapp|calle|avenida|domicilio)\b|[<>\[\]]/iu.test(contactCandidate)) return null;
   return result.trim() || null;
 }

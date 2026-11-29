@@ -1057,17 +1057,24 @@ export class ProposalOrchestrator {
       this.handlePreConfirmFailure({propuesta:JSON.parse(row.propuesta_json) as Propuesta,correlacionId:row.correlacion_id,nowIso,isNotSent:true,reason:error.code});
       return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,nowIso);
     }
-    const accepted=withImmediateTransaction(this.db,()=>{
-      const previous=this.db.prepare("SELECT propuesta_id FROM demo_quote_approvals WHERE propuesta_id=?").get(row.propuesta_id);
-      if(previous)return false;
-      this.belo.registrarAprobacionCotizacion!(row.propuesta_id,input.referencia_proveedor,input.hash_cotizacion,actor.usuario_id);
-      this.db.prepare("INSERT INTO demo_quote_approvals(propuesta_id,referencia,hash,actor,aprobada_en) VALUES(?,?,?,?,?)").run(row.propuesta_id,input.referencia_proveedor,input.hash_cotizacion,actor.usuario_id,nowIso);
-      this.audit.appendInTx({evento_id:this.nextId("aud"),ts:nowIso,familia_id:row.familia_id,billetera_id:row.billetera_id,propuesta_id:row.propuesta_id,correlacion_id:row.correlacion_id,actor:{tipo:"padre",id:actor.usuario_id},accion:"aprobacion_decidida",de_estado:"ejecutando",a_estado:"ejecutando",motivos:[],payload:{aprobacion_cotizacion_real:true,referencia_proveedor:input.referencia_proveedor,hash_cotizacion:input.hash_cotizacion},explicacion:null});
-      return true;
-    });
-    if(accepted){
-      try { await this.reintentarConfirmTrasNoEncontrada(actor,row,JSON.parse(row.propuesta_json) as Propuesta,nowIso,true); }
-      finally { if(this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false)this.db.prepare("DELETE FROM demo_quote_approvals WHERE propuesta_id=?").run(row.propuesta_id); }
+    try {
+      const accepted=withImmediateTransaction(this.db,()=>{
+        const previous=this.db.prepare("SELECT propuesta_id FROM demo_quote_approvals WHERE propuesta_id=?").get(row.propuesta_id);
+        if(previous)return false;
+        this.belo.registrarAprobacionCotizacion!(row.propuesta_id,input.referencia_proveedor,input.hash_cotizacion,actor.usuario_id);
+        this.db.prepare("INSERT INTO demo_quote_approvals(propuesta_id,referencia,hash,actor,aprobada_en) VALUES(?,?,?,?,?)").run(row.propuesta_id,input.referencia_proveedor,input.hash_cotizacion,actor.usuario_id,nowIso);
+        this.audit.appendInTx({evento_id:this.nextId("aud"),ts:nowIso,familia_id:row.familia_id,billetera_id:row.billetera_id,propuesta_id:row.propuesta_id,correlacion_id:row.correlacion_id,actor:{tipo:"padre",id:actor.usuario_id},accion:"aprobacion_decidida",de_estado:"ejecutando",a_estado:"ejecutando",motivos:[],payload:{aprobacion_cotizacion_real:true,referencia_proveedor:input.referencia_proveedor,hash_cotizacion:input.hash_cotizacion},explicacion:null});
+        return true;
+      });
+      if(accepted){
+        try { await this.reintentarConfirmTrasNoEncontrada(actor,row,JSON.parse(row.propuesta_json) as Propuesta,nowIso,true); }
+        finally { if(this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false)this.db.prepare("DELETE FROM demo_quote_approvals WHERE propuesta_id=?").run(row.propuesta_id); }
+      }
+    } catch(error) {
+      if(error instanceof BeloRequestNotSentError && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false){
+        throw new DomainError({codigo:"proveedor_no_disponible",httpStatus:409,mensaje:`No se envió el pago a Belo. ${error.message}`,reintentable:true,detalle:{confirmacion_enviada:false}});
+      }
+      throw error;
     }
     return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,this.nowIso());
   }
@@ -2391,6 +2398,7 @@ export class ProposalOrchestrator {
         resultado = raw;
       }
     } catch (error) {
+      if(primeraConfirmacionReal && error instanceof BeloRequestNotSentError && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false)throw error;
       if (error instanceof ExecutionGuardError) {
         if(primeraConfirmacionReal && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false){
           this.belo.cancelarCotizacionNoEnviada?.(row.propuesta_id);

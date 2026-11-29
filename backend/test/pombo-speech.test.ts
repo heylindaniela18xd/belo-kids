@@ -232,3 +232,32 @@ test("Voz: síntesis enviada sin bytes no se reenvía ni reinicia cuota", async(
   await collect(service.audio(id,"kid"));await collect(service.audio(id,"kid"));
   assert.equal(calls,1);
 });
+
+
+test("Privacidad: montos y fechas válidas se leen; teléfonos y contacto se bloquean",()=>{
+  for(const text of ["Tenés $ 1.500.000 disponibles.","El total es 12.500.000 COP.","Son COP 15000000.","La fecha es 2026-11-29.","Cuesta $ 15.000.000 el 2026-11-29."])
+    assert.equal(speechText(text,[]),text);
+  for(const text of ["Llamá al +54 11 1234 5678","Contacto 1123456789","Teléfono $ 1.500.000","DNI 12345678","Tenés $ 1.500.000; llamá al +54 11 1234 5678"])
+    assert.equal(speechText(text,[]),null);
+});
+
+for(const enabled of [false,true])test(`HTTP voz: nombres de la familia solamente, consultas ${enabled?"activadas":"omitidas si apagada"}`,async()=>{
+ const r=buildServer({rawEnv:{APP_ENV:"test",...env,POMBO_VOICE_ENABLED:String(enabled)},sqlitePathOverride:":memory:",clock:fixedNow});
+ seedDemoDatabase(r.db,r.contracts);
+ const original=SpeechService.prototype.register;
+ let captured:readonly string[]=[];
+ SpeechService.prototype.register=function(wallet,stage,text,privateValues){captured=privateValues;return original.call(this,wallet,stage,text,privateValues);};
+ try{
+  r.db.prepare("INSERT INTO familias(familia_id,nombre,pais,zona_horaria,moneda,exponente,creada_en) VALUES('otra_familia','Otra','CO','America/Bogota','COP',0,?)").run(fixedNow().toISOString());
+  r.db.prepare("INSERT INTO usuarios(usuario_id,familia_id,rol,nombre,edad,plantilla_edad,permisos_json,creado_en) VALUES('otro_hijo','otra_familia','hijo','NombreAjeno',11,'10_13','[]',?)").run(fixedNow().toISOString());
+  r.db.prepare("INSERT INTO perfiles_kids_detalle(usuario_id,familia_id,apodo,avatar_id,actualizado_en) VALUES('otro_hijo','otra_familia','ApodoAjeno','avatar',?)").run(fixedNow().toISOString());
+  const headers={"x-actor-id":"kid_santi","idempotency-key":`voice_family_${enabled}_001`};
+  const proposal=await r.app.inject({method:"POST",url:"/api/v1/solicitudes",headers,payload:{billetera_id:"kid_santi",tipo:"compra",categoria:"libros",monto:{unidades_menores:100,exponente:2,moneda:"ARS"},comercio:{nombre:"Librería"}}});
+  let reads=0;const prepare=r.db.prepare.bind(r.db);
+  r.db.prepare=(sql:string)=>{if(sql.startsWith("SELECT nombre FROM usuarios")||sql.startsWith("SELECT apodo FROM perfiles_kids_detalle"))reads++;return prepare(sql);};
+  const response=await r.app.inject({method:"POST",url:"/api/v1/pombo/explicar",headers,payload:{billetera_id:"kid_santi",propuesta_id:proposal.json().propuesta_id}});
+  assert.equal(response.statusCode,200);
+  if(enabled){assert.equal(reads,2);assert.ok(captured.some(name=>name.includes("Santi")));assert.ok(!captured.includes("NombreAjeno"));assert.ok(!captured.includes("ApodoAjeno"));}
+  else {assert.equal(reads,0);assert.equal(captured.length,0);assert.equal(response.json().respuesta_voz_id,null);}
+ }finally{SpeechService.prototype.register=original;await r.close();}
+});

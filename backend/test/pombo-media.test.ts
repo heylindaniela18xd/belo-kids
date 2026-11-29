@@ -122,9 +122,17 @@ test("HTTP video: tipo, rangos Safari, sufijo, HEAD e intervalos inválidos", as
     assert.equal(suffix.statusCode, 206); assert.deepEqual(suffix.rawPayload, all.rawPayload.subarray(-10));
     const head = await r.app.inject({ method: "HEAD", url });
     assert.equal(head.statusCode, 200); assert.equal(head.rawPayload.length, 0);
-    for (const value of ["bytes=10-2", "bytes=999999999-", "bytes=-0", "bytes=0-1,3-4", "anything"]) {
+    for (const value of ["bytes=999999999-", "bytes=-0"]) {
       const bad = await r.app.inject({ url, headers: { range: value } });
       assert.equal(bad.statusCode, 416); assert.equal(bad.headers["content-range"], `bytes */${all.rawPayload.length}`);
     }
+    for (const value of ["bytes=10-2", "bytes=0-1,3-4", "bytes=-", "bytes=oops", "anything"]) {
+      const ignored = await r.app.inject({ url, headers: { range: value } });
+      assert.equal(ignored.statusCode, 200); assert.equal(ignored.headers["content-range"], undefined);
+      assert.deepEqual(ignored.rawPayload, all.rawPayload);
+    }
+    const partialHead = await r.app.inject({ method: "HEAD", url, headers: { range: "bytes=0-15" } });
+    assert.equal(partialHead.statusCode, 206); assert.equal(partialHead.rawPayload.length, 0);
+    assert.equal(partialHead.headers["content-length"], "16");
   } finally { await r.close(); }
 });

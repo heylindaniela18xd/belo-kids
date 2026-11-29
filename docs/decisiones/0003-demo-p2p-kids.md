@@ -27,7 +27,8 @@ caducada implícitamente: se libera lo no enviado y se pide otra solicitud.
 
 La pasarela aplica el máximo por pago y el presupuesto de toda la demo a la
 suma de principal y comisión. Solo admite un débito COP por esa suma y tipo de
-cambio nulo. Se conserva la respuesta original de la cotización. Se reclama de
+cambio nulo o exactamente unitario, siempre con un solo débito en la misma
+moneda COP por principal más comisión. Se conserva la respuesta original de la cotización. Se reclama de
 forma persistente el confirm antes de enviarlo y jamás se reenvía, ni tras un
 reinicio o `not_found`. Los rechazos posteriores al envío también consumen
 capacidad para evitar recuperaciones ambiguas del presupuesto.

@@ -368,8 +368,11 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const speech = new SpeechService(options.rawEnv ?? process.env,
     dbPath === ":memory:" ? null : `${dbPath}.pombo-voice-usage.json`, clock, options.speechFetch);
   function registerSpeech(wallet: string, stage: PlantillaEdad, text: string, extraPrivate: string[] = []): string | null {
-    const names = db.prepare("SELECT nombre FROM usuarios").all() as Array<{ nombre: string }>;
-    const nicknames = db.prepare("SELECT apodo FROM perfiles_kids_detalle").all() as Array<{ apodo: string }>;
+    if (!speech.available(stage)) return null;
+    const family = db.prepare("SELECT familia_id FROM billeteras WHERE billetera_id=?").get(wallet) as {familia_id:string} | undefined;
+    if (!family) return null;
+    const names = db.prepare("SELECT nombre FROM usuarios WHERE familia_id=?").all(family.familia_id) as Array<{ nombre: string }>;
+    const nicknames = db.prepare("SELECT apodo FROM perfiles_kids_detalle WHERE familia_id=?").all(family.familia_id) as Array<{ apodo: string }>;
     return speech.register(wallet, stage, text, [...names.map(n => n.nombre), ...nicknames.map(n => n.apodo), ...extraPrivate].filter(Boolean));
   }
   const pomboExplanation = new PomboExplanationGateway(pombo);
