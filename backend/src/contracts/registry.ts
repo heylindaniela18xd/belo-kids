@@ -33,6 +33,14 @@ export type ContractSchemaName =
   | "ejecucion"
   | "pombo-output";
 
+/** Tareas de Pombo cuya entrada tiene esquema propio en prompts/pombo/v1/esquemas. */
+export type PomboEntryTask = "interpretacion" | "explicacion";
+
+const ENTRY_SCHEMA_FILES: Readonly<Record<PomboEntryTask, string>> = {
+  interpretacion: "interpretacion-entrada.schema.json",
+  explicacion: "explicacion-entrada.schema.json",
+};
+
 const REQUIRED_V1_SCHEMAS: ReadonlyArray<ContractSchemaName> = [
   "comun",
   "politica",
@@ -106,17 +114,12 @@ export function computeProposalHash(
 export class ContractRegistry {
   private readonly validators = new Map<ContractSchemaName, ValidateFunction>();
   private readonly schemaIds = new Map<ContractSchemaName, string>();
+  private readonly entryValidators = new Map<PomboEntryTask, ValidateFunction>();
 
   constructor(repoRoot: string = resolveRepoRootFromModuleDir(import.meta.dirname)) {
     const contractsDir = path.resolve(repoRoot, "contracts", "v1");
-    const pomboPromptSchemaPath = path.resolve(
-      repoRoot,
-      "prompts",
-      "pombo",
-      "v1",
-      "esquemas",
-      "pombo-output.schema.json"
-    );
+    const promptSchemasDir = path.resolve(repoRoot, "prompts", "pombo", "v1", "esquemas");
+    const pomboPromptSchemaPath = path.resolve(promptSchemasDir, "pombo-output.schema.json");
 
     const ajv = new Ajv2020({
       strict: true,
@@ -159,6 +162,23 @@ export class ContractRegistry {
         "Desincronización detectada entre contracts/v1/pombo-output.schema.json y prompts/pombo/v1/esquemas/pombo-output.schema.json."
       );
     }
+
+    // Esquemas de entrada de Pombo. Referencian comun.schema.json por su $id, que
+    // Ajv ya tiene cargado arriba, de modo que compilan con esos $ref resueltos.
+    for (const [task, file] of Object.entries(ENTRY_SCHEMA_FILES) as Array<[PomboEntryTask, string]>) {
+      const parsed = JSON.parse(readFileSync(path.join(promptSchemasDir, file), "utf8")) as {
+        $id?: string;
+      };
+      if (!parsed.$id) {
+        throw new Error(`El esquema de entrada ${file} no declara $id.`);
+      }
+      ajv.addSchema(parsed);
+      const validator = ajv.getSchema(parsed.$id);
+      if (!validator) {
+        throw new Error(`No fue posible compilar el esquema de entrada ${file} (${parsed.$id}).`);
+      }
+      this.entryValidators.set(task, validator);
+    }
   }
 
   public getLoadedSchemaNames(): ContractSchemaName[] {
@@ -186,5 +206,21 @@ export class ContractRegistry {
       throw new ContractValidationError(schemaName, result.errors);
     }
     return payload;
+  }
+
+  /** Valida la entrada proyectada de una tarea de Pombo contra su esquema de entrada. */
+  public validateEntry(
+    task: PomboEntryTask,
+    payload: unknown
+  ): { valid: boolean; errors: ErrorObject[] } {
+    const validator = this.entryValidators.get(task);
+    if (!validator) {
+      throw new Error(`Esquema de entrada no registrado: ${task}`);
+    }
+    const valid = Boolean(validator(payload));
+    return {
+      valid,
+      errors: validator.errors ? [...validator.errors] : [],
+    };
   }
 }

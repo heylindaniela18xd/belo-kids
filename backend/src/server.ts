@@ -12,6 +12,7 @@ import { DomainError, type ActorSession } from "./families/authorization.ts";
 import { FamiliesService } from "./families/service.ts";
 import { LedgerService } from "./ledger/service.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
+import { PomboRuntime } from "./pombo/runtime.ts";
 
 export interface BuildServerOptions {
   rawEnv?: Record<string, string | undefined>;
@@ -27,6 +28,7 @@ export interface BackendRuntime {
   db: DatabaseSync;
   families: FamiliesService;
   ledger: LedgerService;
+  pombo: PomboRuntime;
   /** Puente real con Belo; solo existe con `BELO_REAL_ENABLED=true` (config ya validada como local). */
   beloReal: BeloRealRuntime | null;
   close: () => Promise<void>;
@@ -105,6 +107,16 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
   const families = new FamiliesService({ db, contracts, repoRoot });
   const ledger = new LedgerService({ db, contracts, families });
+
+  // El servidor (que sí puede ver config/ y contracts/) inyecta en el runtime de
+  // Pombo la config mínima, la ruta del repo y el validador del esquema, para
+  // que pombo/ permanezca aislado de esas capas (architecture-isolation).
+  const pombo = new PomboRuntime(config, {
+    repoRoot,
+    apiKey: (options.rawEnv ?? process.env).GEMINI_API_KEY ?? null,
+    validarSalida: (payload) => contracts.validate("pombo-output", payload),
+    validarEntrada: (tarea, entrada) => contracts.validateEntry(tarea, entrada),
+  });
 
   const app = Fastify({
     logger: false,
@@ -251,6 +263,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     db,
     families,
     ledger,
+    pombo,
     beloReal,
     close: async () => {
       await app.close();
