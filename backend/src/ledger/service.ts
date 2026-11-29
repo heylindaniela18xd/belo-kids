@@ -2,9 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { AuditChainService } from "../audit/service.ts";
 import type { ContractRegistry } from "../contracts/registry.ts";
 import type {
+  Actor,
   PeriodoSaldo,
   PlantillaEdad,
   Politica,
+  Propuesta,
+  ReglaPolitica,
   ReservaActiva,
   Saldo,
 } from "../contracts/types.ts";
@@ -16,7 +19,9 @@ import {
   DomainError,
   assertCanDownloadAnnualTaxReport,
   assertCanDownloadMonthlyStatement,
+  assertCanEditPolicy,
   assertCanFreezeWallet,
+  assertCanMoveSavings,
   assertCanReadWalletAndMovements,
   assertCanUnfreezeWallet,
   assertIsTitular,
@@ -107,6 +112,103 @@ export interface PomboWalletReadSnapshot {
   reglas_vigentes: Politica["reglas"];
   agenda_contactos_p2p: string[];
   ultimos_movimientos: WalletMovementItem[];
+}
+
+export interface AllowanceSplitResult {
+  total_mesada_unidades_menores: number;
+  porcentaje_aplicado: number;
+  separado_a_meta_unidades_menores: number;
+  disponible_agregado_unidades_menores: number;
+}
+
+export interface GoalProgressView {
+  meta_id: string;
+  billetera_id: string;
+  nombre: string;
+  objetivo_unidades_menores: number;
+  acumulado_unidades_menores: number;
+  faltante_unidades_menores: number;
+  porcentaje_progreso: number;
+  porcentaje_mesada: number;
+  activa: boolean;
+}
+
+export interface AllowanceCreditResult {
+  saldo: Saldo;
+  separado_a_meta_unidades_menores: number;
+  disponible_agregado_unidades_menores: number;
+  meta_id: string | null;
+  porcentaje_aplicado: number;
+  meta_progreso: GoalProgressView | null;
+  movimientos_registrados: WalletMovementItem[];
+}
+
+/**
+ * Topes de importe (BK-12). Mantienen cada operación y cada saldo muy por debajo de
+ * Number.MAX_SAFE_INTEGER, de modo que sumas, multiplicaciones y lecturas de SQLite sigan siendo exactas.
+ * Con exponente 2: 1.000 millones por operación y 10.000 millones de saldo total.
+ */
+export const MAX_UNIDADES_MENORES_OPERACION = 100_000_000_000;
+export const MAX_UNIDADES_MENORES_SALDO = 1_000_000_000_000;
+
+function assertImporteOperacionValido(unidadesMenores: unknown, mensaje: string): void {
+  if (
+    typeof unidadesMenores !== "number" ||
+    !Number.isSafeInteger(unidadesMenores) ||
+    unidadesMenores <= 0 ||
+    unidadesMenores > MAX_UNIDADES_MENORES_OPERACION
+  ) {
+    throw new DomainError({
+      codigo: "validacion_esquema",
+      httpStatus: 422,
+      mensaje: `${mensaje} (entero positivo de hasta ${MAX_UNIDADES_MENORES_OPERACION} unidades menores).`,
+    });
+  }
+}
+
+/** Misma regla que `idempotency_key` en `contracts/v1/propuesta.schema.json`. */
+const CLAVE_IDEMPOTENCIA_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+
+function assertClaveIdempotenciaValida(clave: unknown, accion: string): void {
+  if (typeof clave !== "string" || !CLAVE_IDEMPOTENCIA_PATTERN.test(clave)) {
+    throw new DomainError({
+      codigo: "idempotency_key_requerida",
+      httpStatus: 400,
+      mensaje: `${accion} exige una clave de idempotencia estable de 16 a 64 caracteres [A-Za-z0-9_-].`,
+    });
+  }
+}
+
+/**
+ * Criterio de redondeo (BK-12):
+ * - Todo cálculo opera en unidades menores enteras.
+ * - El ahorro separado a la meta es floor(unidadesMenores * porcentaje / 100), calculado sin
+ *   multiplicar el importe completo: floor(u / 100) * p + floor((u % 100) * p / 100).
+ * - El disponible agregado recibe exactamente el resto (unidadesMenores - separadoMeta),
+ *   garantizando que disponible_agregado + separado_a_meta === total_mesada siempre.
+ */
+export function calcularDivisionAhorroMesada(
+  unidadesMenores: number,
+  porcentaje: number
+): AllowanceSplitResult {
+  assertImporteOperacionValido(unidadesMenores, "El importe de la mesada debe ser válido");
+  if (!Number.isSafeInteger(porcentaje) || porcentaje < 0 || porcentaje > 100) {
+    throw new DomainError({
+      codigo: "validacion_esquema",
+      httpStatus: 422,
+      mensaje: "El porcentaje de ahorro debe ser un entero entre 0 y 100.",
+    });
+  }
+  const separadoMeta =
+    Math.floor(unidadesMenores / 100) * porcentaje +
+    Math.floor(((unidadesMenores % 100) * porcentaje) / 100);
+  const disponibleAgregado = unidadesMenores - separadoMeta;
+  return {
+    total_mesada_unidades_menores: unidadesMenores,
+    porcentaje_aplicado: porcentaje,
+    separado_a_meta_unidades_menores: separadoMeta,
+    disponible_agregado_unidades_menores: disponibleAgregado,
+  };
 }
 
 export const LEDGER_SQLITE_DDL = `
@@ -303,6 +405,25 @@ export class LedgerService {
         editada_por: { tipo: "padre", id: actor.usuario_id },
         meta_ahorro_default_id: input.meta_inicial?.meta_id,
       });
+      const porcentajeInicial = input.meta_inicial?.porcentaje_mesada;
+      if (porcentajeInicial !== undefined) {
+        if (!Number.isSafeInteger(porcentajeInicial) || porcentajeInicial < 0 || porcentajeInicial > 100) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "El porcentaje de ahorro de la meta inicial debe ser un entero entre 0 y 100.",
+          });
+        }
+        // Una sola fuente: la regla ahorro_automatico de la plantilla sigue a meta_inicial.porcentaje_mesada.
+        // El esquema exige porcentaje 1..100, así que 0 se expresa con la regla inactiva.
+        politica.reglas = politica.reglas.map((regla) =>
+          regla.tipo !== "ahorro_automatico"
+            ? regla
+            : porcentajeInicial === 0
+              ? { ...regla, activa: false }
+              : { ...regla, activa: true, porcentaje: porcentajeInicial }
+        );
+      }
       this.contracts.assertValid("politica", politica);
 
       const limiteDe = (tipo: "limite_diario" | "limite_semanal" | "limite_mensual") => {
@@ -1129,10 +1250,453 @@ export class LedgerService {
     });
   }
 
+  private buildGoalProgressView(row: {
+    meta_id: string;
+    billetera_id: string;
+    nombre: string;
+    objetivo: number;
+    acumulado: number;
+    porcentaje_mesada: number;
+    activa: number;
+  }): GoalProgressView {
+    const faltante = Math.max(0, row.objetivo - row.acumulado);
+    const porcentajeProgreso =
+      row.objetivo > 0 ? Math.min(100, Math.floor((row.acumulado * 100) / row.objetivo)) : 100;
+    return {
+      meta_id: row.meta_id,
+      billetera_id: row.billetera_id,
+      nombre: row.nombre,
+      objetivo_unidades_menores: row.objetivo,
+      acumulado_unidades_menores: row.acumulado,
+      faltante_unidades_menores: faltante,
+      porcentaje_progreso: porcentajeProgreso,
+      porcentaje_mesada: row.porcentaje_mesada,
+      activa: row.activa === 1,
+    };
+  }
+
+  public obtenerProgresoMetas(
+    actor: ActorSession,
+    billeteraId: string
+  ): {
+    billetera_id: string;
+    moneda: string;
+    exponente: number;
+    total_unidades_menores: number;
+    disponible_unidades_menores: number;
+    reservado_unidades_menores: number;
+    ahorrado_en_metas_unidades_menores: number;
+    metas: GoalProgressView[];
+  } {
+    const row = this.getWalletRowOrNotFound(billeteraId);
+    assertCanReadWalletAndMovements(actor, row.familia_id, row.hijo_usuario_id, billeteraId);
+    const saldo = this.hydrateSaldo(row);
+
+    const metasRows = this.db
+      .prepare(
+        `SELECT meta_id, billetera_id, nombre, objetivo, acumulado, porcentaje_mesada, activa
+         FROM metas_ahorro
+         WHERE billetera_id = ?
+         ORDER BY creada_en ASC, meta_id ASC`
+      )
+      .all(billeteraId) as Array<{
+      meta_id: string;
+      billetera_id: string;
+      nombre: string;
+      objetivo: number;
+      acumulado: number;
+      porcentaje_mesada: number;
+      activa: number;
+    }>;
+
+    return {
+      billetera_id: saldo.billetera_id,
+      moneda: saldo.moneda,
+      exponente: saldo.exponente,
+      total_unidades_menores: saldo.total,
+      disponible_unidades_menores: saldo.disponible,
+      reservado_unidades_menores: saldo.reservado,
+      ahorrado_en_metas_unidades_menores: saldo.ahorrado_en_metas,
+      metas: metasRows.map((m) => this.buildGoalProgressView(m)),
+    };
+  }
+
   /**
-   * Paso 2 de la demo (belo-kids.md §8): acredita una mesada y aplica automáticamente
+   * Configura el porcentaje de ahorro automático de la mesada vinculado a una meta (BK-12).
+   * - Acepta un entero entre 0 y 100.
+   * - Cuando es 0, guarda porcentaje_mesada = 0 en metas_ahorro y desactiva (`activa: false`) la regla
+   *   `ahorro_automatico` en la política para cumplir `minimum: 1` de `contracts/v1/politica.schema.json`.
+   * - Cuando es 1..100, activa o inserta la regla `ahorro_automatico` apuntando a `meta_id`.
+   * - Limitación: la política tiene una sola regla `ahorro_automatico` por billetera. Si está activa para
+   *   otra meta, responde 422 en lugar de reapuntarla; primero hay que poner 0 % en esa meta.
+   */
+  public configurarAhorroMeta(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      meta_id: string;
+      porcentaje_mesada: number;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      actualizada_en: string;
+    }
+  ): { meta: GoalProgressView; politica: Politica } {
+    assertCanEditPolicy(actor);
+    if (
+      !Number.isSafeInteger(params.porcentaje_mesada) ||
+      params.porcentaje_mesada < 0 ||
+      params.porcentaje_mesada > 100
+    ) {
+      throw new DomainError({
+        codigo: "validacion_esquema",
+        httpStatus: 422,
+        mensaje: "El porcentaje de ahorro para la meta debe ser un entero entre 0 y 100.",
+      });
+    }
+
+    return withImmediateTransaction(this.db, () => {
+      const walletRow = this.getWalletRowOrNotFound(params.billetera_id);
+      assertSameFamilyOrNotFound(actor, walletRow.familia_id, params.billetera_id);
+
+      const metaRow = this.db
+        .prepare(
+          `SELECT meta_id, billetera_id, nombre, objetivo, acumulado, porcentaje_mesada, activa
+           FROM metas_ahorro
+           WHERE billetera_id = ? AND meta_id = ?`
+        )
+        .get(params.billetera_id, params.meta_id) as
+        | {
+            meta_id: string;
+            billetera_id: string;
+            nombre: string;
+            objetivo: number;
+            acumulado: number;
+            porcentaje_mesada: number;
+            activa: number;
+          }
+        | undefined;
+
+      if (!metaRow || metaRow.activa !== 1) {
+        throw new DomainError({
+          codigo: "validacion_esquema",
+          httpStatus: 422,
+          mensaje: `La meta '${params.meta_id}' no existe o no está activa en la billetera.`,
+        });
+      }
+
+      const politicaActual = this.families.obtenerPoliticaVigente(actor, params.billetera_id);
+
+      // La política admite una sola regla ahorro_automatico por billetera: mientras esté activa para otra
+      // meta, no se reapunta ni se desactiva en silencio desde esta meta.
+      const reglaActivaOtraMeta = politicaActual.reglas.find(
+        (regla) =>
+          regla.tipo === "ahorro_automatico" && regla.activa && regla.meta_id !== params.meta_id
+      );
+      if (reglaActivaOtraMeta && reglaActivaOtraMeta.tipo === "ahorro_automatico") {
+        throw new DomainError({
+          codigo: "validacion_esquema",
+          httpStatus: 422,
+          mensaje: `El ahorro automático de la mesada ya está asignado a la meta '${reglaActivaOtraMeta.meta_id}'. Configurá 0 % en esa meta antes de asignarlo a '${params.meta_id}'.`,
+        });
+      }
+
+      this.db
+        .prepare(
+          `UPDATE metas_ahorro
+           SET porcentaje_mesada = ?
+           WHERE billetera_id = ? AND meta_id = ?`
+        )
+        .run(params.porcentaje_mesada, params.billetera_id, params.meta_id);
+
+      let foundAhorroRule = false;
+      const nuevasReglas: ReglaPolitica[] = politicaActual.reglas.map((regla) => {
+        if (regla.tipo !== "ahorro_automatico") {
+          return regla;
+        }
+        foundAhorroRule = true;
+        if (params.porcentaje_mesada === 0) {
+          return {
+            ...regla,
+            activa: false,
+            meta_id: params.meta_id,
+            porcentaje: regla.porcentaje >= 1 ? regla.porcentaje : 1,
+          };
+        }
+        return {
+          ...regla,
+          activa: true,
+          meta_id: params.meta_id,
+          porcentaje: params.porcentaje_mesada,
+        };
+      });
+
+      if (!foundAhorroRule && params.porcentaje_mesada > 0) {
+        nuevasReglas.push({
+          regla_id: `regla_ahorro_${params.meta_id}`,
+          tipo: "ahorro_automatico",
+          activa: true,
+          porcentaje: params.porcentaje_mesada,
+          meta_id: params.meta_id,
+        });
+      }
+
+      const nuevaPolitica = this.families.actualizarPolitica(actor, {
+        billetera_id: params.billetera_id,
+        reglas: nuevasReglas,
+        evento_auditoria_id: params.evento_auditoria_id,
+        correlacion_id: params.correlacion_id,
+        actualizada_en: params.actualizada_en,
+      });
+
+      return {
+        meta: this.buildGoalProgressView({
+          ...metaRow,
+          porcentaje_mesada: params.porcentaje_mesada,
+        }),
+        politica: nuevaPolitica,
+      };
+    });
+  }
+
+  /**
+   * Transfiere saldo disponible hacia el saldo ahorrado en una meta activa (BK-12: `ahorro_meta`).
+   * Mantiene `total` constante (`disponible` baja y `ahorrado_en_metas` sube en la misma cantidad),
+   * registra el movimiento en el historial y es idempotente por `clave_idempotencia`.
+   */
+  public separarAhorroDisponibleAMeta(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      meta_id: string;
+      clave_idempotencia: string;
+      propuesta_id?: string | null;
+      unidades_menores: number;
+      movimiento_ahorro_id: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): {
+    saldo: Saldo;
+    meta: GoalProgressView;
+    movimiento: WalletMovementItem;
+    replayed: boolean;
+  } {
+    assertImporteOperacionValido(params.unidades_menores, "El importe a separar para la meta debe ser válido");
+    assertClaveIdempotenciaValida(params.clave_idempotencia, "Separar ahorro para una meta");
+
+    const walletRow = this.getWalletRowOrNotFound(params.billetera_id);
+    assertCanMoveSavings(
+      actor,
+      walletRow.familia_id,
+      walletRow.hijo_usuario_id,
+      params.billetera_id
+    );
+
+    const outcome = withIdempotencyErrors(() =>
+      executeIdempotent(
+        this.db,
+        {
+          scope: "ledger.ahorro_meta",
+          idempotencyKey: `${params.billetera_id}:${params.clave_idempotencia}`,
+          requestPayload: {
+            billetera_id: params.billetera_id,
+            meta_id: params.meta_id,
+            unidades_menores: params.unidades_menores,
+          },
+          nowIso: params.now_iso,
+        },
+        () => this.separarAhorroDisponibleAMetaInTx(actor, params)
+      )
+    );
+
+    return {
+      ...outcome.result,
+      replayed: outcome.deduplicated,
+    };
+  }
+
+  private separarAhorroDisponibleAMetaInTx(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      meta_id: string;
+      clave_idempotencia: string;
+      propuesta_id?: string | null;
+      unidades_menores: number;
+      movimiento_ahorro_id: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): {
+    saldo: Saldo;
+    meta: GoalProgressView;
+    movimiento: WalletMovementItem;
+  } {
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      assertCanMoveSavings(actor, row.familia_id, row.hijo_usuario_id, params.billetera_id);
+      const current = this.hydrateSaldo(row);
+
+      if (current.estado_billetera === "congelada") {
+        throw new DomainError({
+          codigo: "billetera_congelada",
+          httpStatus: 409,
+          mensaje: "No se puede transferir ahorro a una meta en una billetera congelada.",
+        });
+      }
+
+      if (params.unidades_menores > current.disponible) {
+        throw new DomainError({
+          codigo: "saldo_insuficiente",
+          httpStatus: 409,
+          mensaje: `Saldo disponible (${current.disponible}) insuficiente para separar ${params.unidades_menores} a la meta.`,
+        });
+      }
+
+      const metaRow = this.db
+        .prepare(
+          `SELECT meta_id, billetera_id, nombre, objetivo, acumulado, porcentaje_mesada, activa
+           FROM metas_ahorro
+           WHERE billetera_id = ? AND meta_id = ?`
+        )
+        .get(params.billetera_id, params.meta_id) as
+        | {
+            meta_id: string;
+            billetera_id: string;
+            nombre: string;
+            objetivo: number;
+            acumulado: number;
+            porcentaje_mesada: number;
+            activa: number;
+          }
+        | undefined;
+
+      if (!metaRow || metaRow.activa !== 1) {
+        throw new DomainError({
+          codigo: "validacion_esquema",
+          httpStatus: 422,
+          mensaje: `La meta '${params.meta_id}' no existe o no está activa en la billetera.`,
+        });
+      }
+
+      const nuevoAcumuladoMeta = metaRow.acumulado + params.unidades_menores;
+      this.db
+        .prepare("UPDATE metas_ahorro SET acumulado = ? WHERE billetera_id = ? AND meta_id = ?")
+        .run(nuevoAcumuladoMeta, params.billetera_id, params.meta_id);
+
+      const nuevoAhorradoMetas = current.ahorrado_en_metas + params.unidades_menores;
+      const nuevoDisponible = current.total - current.reservado - nuevoAhorradoMetas;
+
+      const updated: Saldo = {
+        ...current,
+        ahorrado_en_metas: nuevoAhorradoMetas,
+        disponible: nuevoDisponible,
+        periodos: rotatePeriods(current.periodos, params.now_iso, sumActiveReservations(current)),
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+
+      this.persistSaldoWithCasInTx(current.version, updated);
+
+      const movimiento: WalletMovementItem = {
+        movimiento_id: params.movimiento_ahorro_id,
+        billetera_id: current.billetera_id,
+        tipo: "ahorro_meta",
+        etiqueta: `Ahorro separado a meta ${metaRow.nombre}`,
+        unidades_menores: params.unidades_menores,
+        moneda: current.moneda,
+        exponente: current.exponente,
+        ts: params.now_iso,
+      };
+
+      this.db
+        .prepare(
+          `INSERT INTO movimientos_historial (
+            movimiento_id, familia_id, billetera_id, tipo, etiqueta, unidades_menores, moneda, exponente, ts
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          movimiento.movimiento_id,
+          current.familia_id,
+          movimiento.billetera_id,
+          movimiento.tipo,
+          movimiento.etiqueta,
+          movimiento.unidades_menores,
+          movimiento.moneda,
+          movimiento.exponente,
+          movimiento.ts
+        );
+
+      const actorTipo: Actor["tipo"] =
+        actor.rol === "hijo" ? "hijo" : actor.rol === "cotutor" ? "cotutor" : "padre";
+
+      this.audit.appendInTx({
+        evento_id: params.evento_auditoria_id,
+        ts: params.now_iso,
+        familia_id: current.familia_id,
+        billetera_id: current.billetera_id,
+        propuesta_id: params.propuesta_id ?? null,
+        correlacion_id: params.correlacion_id,
+        actor: { tipo: actorTipo, id: actor.usuario_id },
+        accion: "ejecucion_confirmada",
+        de_estado: "ejecutando",
+        a_estado: "ejecutada",
+        motivos: ["cumple_reglas"],
+        payload: {
+          tipo: "ahorro_meta",
+          meta_id: params.meta_id,
+          unidades_menores: params.unidades_menores,
+          saldo_version_despues: updated.version,
+        },
+        explicacion: null,
+      });
+
+      return {
+        saldo: updated,
+        meta: this.buildGoalProgressView({
+          ...metaRow,
+          acumulado: nuevoAcumuladoMeta,
+        }),
+        movimiento,
+      };
+    });
+  }
+
+  /**
+   * Evento sintético de mesada (BK-12): construye y valida la propuesta canónica
+   * (`origen: "planificador"`, `tipo: "mesada"`), ejecuta la acreditación idempotente
+   * y expone `replayed` junto con el progreso de la meta y los movimientos registrados.
+   *
+   * Recorte de BK-12: la propuesta se valida contra el contrato y viaja en el resultado guardado por
+   * la clave de idempotencia, pero todavía no se persiste en `propuestas` ni pasa por el motor de reglas
+   * (02-flujos, "Mesada y ahorro a meta"). Ver D20 en docs/arquitectura/05-decisiones-y-preguntas-abiertas.md.
+   */
+  public procesarEventoMesada(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      clave_idempotencia: string;
+      propuesta_id: string;
+      unidades_menores: number;
+      movimiento_mesada_id: string;
+      movimiento_ahorro_id?: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): AllowanceCreditResult & { propuesta: Propuesta; replayed: boolean } {
+    const outcome = this.acreditarMesadaIdempotente(actor, params);
+    return { ...outcome.result, replayed: outcome.deduplicated };
+  }
+
+  /**
+   * Paso 2 de la demo (belo-kids.md §8 / BK-12): acredita una mesada y aplica automáticamente
    * la regla activa de ahorro_automatico (ej. 20% a la meta "bici"), escribiendo estado,
    * movimientos y auditoría en una sola transacción BEGIN IMMEDIATE.
+   * Envoltorio de `procesarEventoMesada` que conserva la forma de respuesta de BK-9
+   * (sin `propuesta` ni `replayed`): un reintento devuelve exactamente el resultado original.
    */
   public acreditarMesada(
     actor: ActorSession,
@@ -1148,27 +1712,28 @@ export class LedgerService {
       correlacion_id: string;
       now_iso: string;
     }
-  ): {
-    saldo: Saldo;
-    separado_a_meta_unidades_menores: number;
-    disponible_agregado_unidades_menores: number;
-    meta_id: string | null;
-  } {
+  ): AllowanceCreditResult {
+    const { propuesta: _propuesta, ...resultado } = this.acreditarMesadaIdempotente(actor, params).result;
+    return resultado;
+  }
+
+  private acreditarMesadaIdempotente(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      clave_idempotencia: string;
+      propuesta_id: string;
+      unidades_menores: number;
+      movimiento_mesada_id: string;
+      movimiento_ahorro_id?: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): { result: AllowanceCreditResult & { propuesta: Propuesta }; deduplicated: boolean } {
     assertIsTitular(actor, "acreditar una mesada");
-    if (!Number.isInteger(params.unidades_menores) || params.unidades_menores <= 0) {
-      throw new DomainError({
-        codigo: "validacion_esquema",
-        httpStatus: 422,
-        mensaje: "El importe de la mesada debe ser un entero positivo.",
-      });
-    }
-    if (typeof params.clave_idempotencia !== "string" || params.clave_idempotencia.trim() === "") {
-      throw new DomainError({
-        codigo: "idempotency_key_requerida",
-        httpStatus: 400,
-        mensaje: "Acreditar una mesada exige una clave de idempotencia estable.",
-      });
-    }
+    assertImporteOperacionValido(params.unidades_menores, "El importe de la mesada debe ser válido");
+    assertClaveIdempotenciaValida(params.clave_idempotencia, "Acreditar una mesada");
     // La pertenencia a la familia se comprueba antes de la deduplicación: un reintento nunca devuelve
     // el resultado guardado de una billetera ajena.
     const walletRow = this.getWalletRowOrNotFound(params.billetera_id);
@@ -1186,8 +1751,30 @@ export class LedgerService {
           },
           nowIso: params.now_iso,
         },
-        () => this.acreditarMesadaInTx(actor, params)
-      ).result
+        () => {
+          // La propuesta se arma dentro del bloque idempotente y queda en el resultado guardado:
+          // la repetición devuelve la misma propuesta_id y creada_en que registró la auditoría.
+          const propuesta = this.contracts.assertValid("propuesta", {
+            schema_version: "1.1.0",
+            propuesta_id: params.propuesta_id,
+            idempotency_key: params.clave_idempotencia,
+            familia_id: walletRow.familia_id,
+            billetera_id: params.billetera_id,
+            origen: "planificador",
+            tipo: "mesada",
+            solicitada_por: { tipo: "sistema", id: "planificador" },
+            monto: {
+              unidades_menores: params.unidades_menores,
+              exponente: walletRow.exponente,
+              moneda: walletRow.moneda,
+            },
+            categoria: "otros",
+            recurrente: false,
+            creada_en: params.now_iso,
+          } satisfies Propuesta);
+          return { ...this.acreditarMesadaInTx(actor, params), propuesta };
+        }
+      )
     );
   }
 
@@ -1204,12 +1791,7 @@ export class LedgerService {
       correlacion_id: string;
       now_iso: string;
     }
-  ): {
-    saldo: Saldo;
-    separado_a_meta_unidades_menores: number;
-    disponible_agregado_unidades_menores: number;
-    meta_id: string | null;
-  } {
+  ): AllowanceCreditResult {
     return withImmediateTransaction(this.db, () => {
       const row = this.getWalletRowOrNotFound(params.billetera_id);
       assertSameFamilyOrNotFound(actor, row.familia_id, params.billetera_id);
@@ -1229,27 +1811,57 @@ export class LedgerService {
       );
 
       let separadoMeta = 0;
+      let porcentajeAplicado = 0;
       let metaIdAplicada: string | null = null;
+      let metaProgreso: GoalProgressView | null = null;
 
       if (reglaAhorro && reglaAhorro.tipo === "ahorro_automatico") {
         const metaRow = this.db
           .prepare(
-            "SELECT meta_id FROM metas_ahorro WHERE billetera_id = ? AND meta_id = ? AND activa = 1"
+            `SELECT meta_id, billetera_id, nombre, objetivo, acumulado, porcentaje_mesada, activa
+             FROM metas_ahorro
+             WHERE billetera_id = ? AND meta_id = ? AND activa = 1`
           )
-          .get(params.billetera_id, reglaAhorro.meta_id) as { meta_id: string } | undefined;
+          .get(params.billetera_id, reglaAhorro.meta_id) as
+          | {
+              meta_id: string;
+              billetera_id: string;
+              nombre: string;
+              objetivo: number;
+              acumulado: number;
+              porcentaje_mesada: number;
+              activa: number;
+            }
+          | undefined;
 
         if (metaRow) {
-          separadoMeta = Math.floor((params.unidades_menores * reglaAhorro.porcentaje) / 100);
+          const division = calcularDivisionAhorroMesada(
+            params.unidades_menores,
+            reglaAhorro.porcentaje
+          );
+          separadoMeta = division.separado_a_meta_unidades_menores;
+          porcentajeAplicado = division.porcentaje_aplicado;
           metaIdAplicada = metaRow.meta_id;
+          const nuevoAcumuladoMeta = metaRow.acumulado + separadoMeta;
           this.db
-            .prepare(
-              "UPDATE metas_ahorro SET acumulado = acumulado + ? WHERE billetera_id = ? AND meta_id = ?"
-            )
-            .run(separadoMeta, params.billetera_id, metaRow.meta_id);
+            .prepare("UPDATE metas_ahorro SET acumulado = ? WHERE billetera_id = ? AND meta_id = ?")
+            .run(nuevoAcumuladoMeta, params.billetera_id, metaRow.meta_id);
+          metaProgreso = this.buildGoalProgressView({
+            ...metaRow,
+            acumulado: nuevoAcumuladoMeta,
+          });
         }
       }
 
+      const disponibleAgregado = params.unidades_menores - separadoMeta;
       const nuevoTotal = current.total + params.unidades_menores;
+      if (nuevoTotal > MAX_UNIDADES_MENORES_SALDO) {
+        throw new DomainError({
+          codigo: "validacion_esquema",
+          httpStatus: 422,
+          mensaje: `La mesada dejaría el saldo por encima del máximo permitido (${MAX_UNIDADES_MENORES_SALDO} unidades menores).`,
+        });
+      }
       const nuevoAhorradoMetas = current.ahorrado_en_metas + separadoMeta;
       const nuevoDisponible = nuevoTotal - current.reservado - nuevoAhorradoMetas;
 
@@ -1271,30 +1883,53 @@ export class LedgerService {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
 
+      const movimientosRegistrados: WalletMovementItem[] = [];
+      const movMesada: WalletMovementItem = {
+        movimiento_id: params.movimiento_mesada_id,
+        billetera_id: current.billetera_id,
+        tipo: "mesada",
+        etiqueta: "Mesada acreditada",
+        unidades_menores: params.unidades_menores,
+        moneda: current.moneda,
+        exponente: current.exponente,
+        ts: params.now_iso,
+      };
       insertMov.run(
-        params.movimiento_mesada_id,
+        movMesada.movimiento_id,
         current.familia_id,
-        current.billetera_id,
-        "mesada",
-        "Mesada acreditada",
-        params.unidades_menores,
-        current.moneda,
-        current.exponente,
-        params.now_iso
+        movMesada.billetera_id,
+        movMesada.tipo,
+        movMesada.etiqueta,
+        movMesada.unidades_menores,
+        movMesada.moneda,
+        movMesada.exponente,
+        movMesada.ts
       );
+      movimientosRegistrados.push(movMesada);
 
       if (separadoMeta > 0 && metaIdAplicada) {
+        const movAhorro: WalletMovementItem = {
+          movimiento_id: params.movimiento_ahorro_id ?? `${params.movimiento_mesada_id}_ahorro`,
+          billetera_id: current.billetera_id,
+          tipo: "ahorro_meta",
+          etiqueta: `Ahorro automático meta ${metaIdAplicada}`,
+          unidades_menores: separadoMeta,
+          moneda: current.moneda,
+          exponente: current.exponente,
+          ts: params.now_iso,
+        };
         insertMov.run(
-          params.movimiento_ahorro_id ?? `${params.movimiento_mesada_id}_ahorro`,
+          movAhorro.movimiento_id,
           current.familia_id,
-          current.billetera_id,
-          "ahorro_meta",
-          `Ahorro automático meta ${metaIdAplicada}`,
-          separadoMeta,
-          current.moneda,
-          current.exponente,
-          params.now_iso
+          movAhorro.billetera_id,
+          movAhorro.tipo,
+          movAhorro.etiqueta,
+          movAhorro.unidades_menores,
+          movAhorro.moneda,
+          movAhorro.exponente,
+          movAhorro.ts
         );
+        movimientosRegistrados.push(movAhorro);
       }
 
       this.audit.appendInTx({
@@ -1313,6 +1948,8 @@ export class LedgerService {
           tipo: "mesada",
           mesada_unidades_menores: params.unidades_menores,
           separado_a_meta_unidades_menores: separadoMeta,
+          disponible_agregado_unidades_menores: disponibleAgregado,
+          porcentaje_aplicado: porcentajeAplicado,
           meta_id: metaIdAplicada,
           saldo_version_despues: updated.version,
         },
@@ -1322,8 +1959,11 @@ export class LedgerService {
       return {
         saldo: updated,
         separado_a_meta_unidades_menores: separadoMeta,
-        disponible_agregado_unidades_menores: params.unidades_menores - separadoMeta,
+        disponible_agregado_unidades_menores: disponibleAgregado,
         meta_id: metaIdAplicada,
+        porcentaje_aplicado: porcentajeAplicado,
+        meta_progreso: metaProgreso,
+        movimientos_registrados: movimientosRegistrados,
       };
     });
   }
