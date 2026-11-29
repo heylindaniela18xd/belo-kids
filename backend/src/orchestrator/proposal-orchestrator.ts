@@ -1106,6 +1106,11 @@ export class ProposalOrchestrator {
 
     const respuesta: RespuestaConsulta = await this.belo.consultarOperacion(consulta);
     const estadoActual = row.estado;
+    // Desde requiere_revision solo una evidencia concluyente cambia el estado: sin hallazgo no se
+    // reenvía el confirm ni se repite la auditoría de conciliación agotada en cada clic.
+    if (realNeedsReview && (respuesta.hallazgo === "no_encontrada" || respuesta.hallazgo === "consulta_fallida")) {
+      return this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso);
+    }
 
     if (respuesta.hallazgo === "encontrada_confirmada") {
       const refProv = respuesta.referencia_proveedor ?? row.referencia_proveedor ?? propuesta.propuesta_id;

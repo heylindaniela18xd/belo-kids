@@ -930,3 +930,21 @@ test("la confirmación de cuentas vence a los 30 minutos aunque el servidor refr
   assert.equal(await ready(),true);
  }finally{await d.cleanup();}
 });
+
+test("reconciliar desde requiere_revision sin evidencia no repite auditoría ni reenvía",async()=>{
+ const d=await startQuotedPayment();
+ try{
+  d.callers.origen.omitFee=true;
+  await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
+  assert.equal(d.final().estado,"incierta");
+  const original=d.callers.origen.callTool.bind(d.callers.origen);
+  d.callers.origen.callTool=async(name,args)=>{if(name==="belo_get_transaction")throw new Error("Belo no responde");return original(name,args);};
+  for(let i=0;i<12;i++)await d.runtime.orchestrator.conciliarPropuesta(d.adult,{propuesta_id:d.proposal});
+  assert.equal(d.final().estado,"requiere_revision");
+  const agotadas=(d.runtime.db.prepare("SELECT COUNT(*) AS n FROM eventos_auditoria WHERE propuesta_id=? AND accion='conciliacion_agotada'").get(d.proposal) as {n:number}).n;
+  assert.equal(agotadas,1);assert.equal(d.callers.origen.confirms,1);
+  d.callers.origen.callTool=original;
+  await d.runtime.orchestrator.conciliarPropuesta(d.adult,{propuesta_id:d.proposal});
+  assert.equal(d.final().estado,"ejecutada");assert.equal(d.callers.origen.confirms,1);
+ }finally{await d.cleanup();}
+});

@@ -866,6 +866,9 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         if (!speech.owns(body.respuesta_id, body.billetera_id)) return reply.status(204).send();
         if (!policy.voz_pombo_habilitada) return reply.status(204).send();
         const audio = speech.audio(body.respuesta_id, body.billetera_id);
+        // Si el cliente corta (incluso antes de leer el cuerpo), cerrar el generador libera
+        // la síntesis en curso; si no, `busy` quedaría activo y silenciaría la voz para todos.
+        reply.raw.once("close", () => { void audio.return(undefined).catch(() => {}); });
         const first = await audio.next();
         if (first.done) return reply.status(204).send();
         async function* bodyStream() {
