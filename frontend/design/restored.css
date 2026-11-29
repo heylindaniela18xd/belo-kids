@@ -139,6 +139,13 @@ body[data-experience] .device { position: relative; isolation: isolate; }
 #pombo-messages .pombo-message { flex-shrink: 0; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 #pombo-messages .assistant { padding: 14px 17px; border-radius: 23px 23px 23px 7px; background: #fff; color: var(--ink); font-size: 15px; line-height: 1.6; box-shadow: 0 3px 16px #0d1e440b; }
 #pombo-messages .user { align-self: flex-end; max-width: 85%; padding: 10px 14px; background: #eafff5; color: var(--ink); border-radius: 18px 18px 5px 18px; font-size: 14px; }
+/* Tarjeta "Pombo entendió…": el pedido sugerido solo se envía si el niño lo confirma. */
+#pombo-messages .pombo-proposal { flex-shrink: 0; display: grid; gap: 8px; padding: 14px 17px; border: 2px solid var(--mint); border-radius: 23px; background: #fff; color: var(--ink); font-size: 14px; line-height: 1.5; box-shadow: 0 3px 16px #0d1e440b; }
+#pombo-messages .pombo-proposal p { margin: 0; overflow-wrap: anywhere; }
+#pombo-messages .pombo-proposal-title { font-size: 15px; }
+#pombo-messages .pombo-proposal-actions { display: grid; gap: 6px; }
+#pombo-messages .pombo-proposal button { min-height: 44px; margin: 0; }
+#pombo-messages .pombo-proposal-status:empty { display: none; }
 #pombo-panel .pombo-disclaimer { margin: 0; font-size: 11px; text-align: center; color: var(--ink); background: #ffffffbd; border-radius: 12px; padding: 5px 9px; }
 #pombo-panel .pombo-composer { display: flex; align-items: flex-end; gap: 6px; margin: 0; padding: 8px; border: 1px solid #ece5f5; border-radius: 24px; background: #fff; box-shadow: 0 6px 28px #0d1e4415; }
 .pombo-composer textarea { flex: 1; min-width: 0; width: auto; min-height: 44px; max-height: 104px; resize: none; border: 0; border-radius: 16px; padding: 11px 8px; font: inherit; font-size: 14px; line-height: 22px; color: var(--ink); background: transparent; }

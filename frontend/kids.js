@@ -381,6 +381,30 @@
     });
   });
 
+  // Lo que Pombo entendió se muestra como tarjeta en el chat; solo se vuelve un pedido
+  // si el niño lo confirma. El cuerpo lo arma el backend (solicitud_sugerida).
+  function formatMonto(monto) {
+    return monto.moneda === "COP" ? cop(monto.unidades_menores / 10 ** monto.exponente) : S.formatArs(monto.unidades_menores, monto.exponente);
+  }
+  function renderPomboSuggestion(data) {
+    if (!data?.solicitud_sugerida) return;
+    // Con el chat oculto (subtítulos), la tarjeta no se vería: se muestra el chat con su botón.
+    const panel = document.getElementById("pombo-panel");
+    if (panel.dataset.chatHidden === "true") document.getElementById("pombo-chat-toggle").click();
+    window.PomboSuggestion.render(document.getElementById("pombo-messages"), data, {
+      wallet: state.walletState, actorId: state.actorId, realDemo: realDemo(), formatAmount: formatMonto,
+      onSent: async res => {
+        const result = S.describeProposalState(res.estado, "kids");
+        showBanner(result.pillClass === "danger" ? "error" : "ok", result.detail);
+        // El estado del pedido se ve en Inicio; Pombo lo explica al recargar.
+        state.pomboCache.clear(); resetReal();
+        state.activeTab = "inicio"; updateTabButtons();
+        await loadAll({ silent: true }); renderTab();
+      },
+      onView: () => { document.getElementById("pombo-panel").close(); els.main.scrollTop = 0; els.main.focus(); },
+    });
+  }
+
   document.getElementById("pombo-ask-form").addEventListener("submit", async event => {
     event.preventDefault(); const ws=state.walletState; const msg=document.getElementById("pombo-msg").value.trim();
     const send = event.target.querySelector('button[type="submit"]');
@@ -392,6 +416,7 @@
       if(preview){window.PomboPanel.answer({mensaje_nino:ws.hijo.plantilla_edad==='6_9'?'¡Vamos de a poquito! Tu familia te ayuda a pedir y guardar.':'Te acompaño a revisar tus metas y tus pedidos. Esta vista es un ejemplo.'});return;}
       window.PomboPanel.thinking();
       const data=await S.apiFetch("/pombo/interpretar",{actorId:state.actorId,method:"POST",body:{billetera_id:ws.billetera_id,mensaje_nino:msg}});state.pomboInterpret=data;window.PomboPanel.answer(data);
+      renderPomboSuggestion(data);
     } catch { window.PomboPanel.answer({mensaje_nino:"No pude responder ahora. Podés volver a intentarlo."}); }
     finally { send.disabled=false; }
   });

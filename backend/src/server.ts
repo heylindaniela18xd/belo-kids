@@ -49,6 +49,7 @@ import {
   ProposalOrchestrator,
   createSimulatedProposalOrchestrator,
 } from "./orchestrator/proposal-orchestrator.ts";
+import type { PomboProvider } from "./pombo/ports.ts";
 import { PomboRuntime } from "./pombo/runtime.ts";
 import { SpeechService } from "./pombo/speech-service.ts";
 
@@ -61,6 +62,8 @@ export interface BuildServerOptions {
   speechFetch?: typeof fetch;
   demoBalanceCallers?: Record<"origen" | "tienda", DemoBalanceCaller>;
   demoExecutionLockHeld?: boolean;
+  /** Reemplaza el proveedor principal de Pombo (solo pruebas, sin red). */
+  pomboProvider?: PomboProvider;
 }
 
 export interface BackendRuntime {
@@ -87,6 +90,8 @@ export interface BackendRuntime {
 
 /** Única familia que `demo:reset` siembra; el reset por HTTP solo opera sobre ella y sobre una base que no tenga otras. */
 const DEMO_FAMILIA_ID = "fam_demo_01";
+/** Nombre de la tienda de prueba de la demo de pago real (el mismo que usa la vista Kids). */
+const DEMO_SHOP_NOMBRE = "Tienda de prueba";
 
 /** Tope del objetivo de una meta de ahorro en el alta: 10.000.000 en unidades mayores con exponente 2. */
 const MAX_META_OBJETIVO_UNIDADES_MENORES = 1_000_000_000;
@@ -371,6 +376,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     apiKey: (options.rawEnv ?? process.env).GEMINI_API_KEY ?? null,
     validarSalida: (payload) => contracts.validate("pombo-output", payload),
     validarEntrada: (tarea, entrada) => contracts.validateEntry(tarea, entrada),
+    ...(options.pomboProvider ? { geminiProvider: options.pomboProvider } : {}),
   });
   const speech = new SpeechService(options.rawEnv ?? process.env,
     dbPath === ":memory:" ? null : `${dbPath}.pombo-voice-usage.json`, clock, options.speechFetch);
@@ -1001,7 +1007,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
         const walletRow = db
           .prepare(
-            `SELECT b.familia_id, b.hijo_usuario_id, b.moneda, u.nombre, u.edad, u.plantilla_edad
+            `SELECT b.familia_id, b.hijo_usuario_id, b.moneda, b.exponente, u.nombre, u.edad, u.plantilla_edad
              FROM billeteras b
              JOIN usuarios u ON u.usuario_id = b.hijo_usuario_id
              WHERE b.billetera_id = ?`
@@ -1011,6 +1017,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
               familia_id: string;
               hijo_usuario_id: string;
               moneda: string;
+              exponente: number;
               nombre: string;
               edad: number | null;
               plantilla_edad: PlantillaEdad | null;
@@ -1041,8 +1048,18 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         });
 
         const turno = await pombo.procesarTurno(contexto);
+        // Lo que Pombo entendió, listo para que el niño lo confirme y se envíe a
+        // POST /solicitudes. Pombo solo sugiere: al enviarse, el motor decide.
+        // En la demo de pago real, el único destino es la tienda de prueba.
+        const sugerencia = pomboProposal.sugerirSolicitud(
+          turno.salida,
+          { billetera_id: body.billetera_id, moneda: walletRow.moneda, exponente: walletRow.exponente },
+          demoPayments
+            ? { contacto_id: "demo_shop", nombre: DEMO_SHOP_NOMBRE, max_payment: demoBalances.paymentContext!.maxPayment }
+            : null
+        );
         // El chat también ofrece voz: solo se registra la respuesta validada de Pombo,
-        // nunca el mensaje libre del niño.
+        // nunca el mensaje libre del niño ni la sugerencia.
         return reply.status(200).send({
           ...buildPomboHttpPayload(actor, {
             etapa_pombo: contexto.etapa_pombo,
@@ -1051,6 +1068,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
             salida: turno.salida,
           }),
           respuesta_voz_id: registerSpeech(body.billetera_id!, walletRow.plantilla_edad ?? "10_13", turno.salida.mensaje_nino ?? ""),
+          solicitud_sugerida: sugerencia?.solicitud ?? null,
+          solicitud_sugerida_aviso: sugerencia?.aviso ?? null,
         });
       } catch (err) {
         return sendErrorEnvelope(reply, err);
