@@ -125,8 +125,11 @@ export function convertirMontoAUnidadesMenores(
   const factor = 10 ** exponente;
   const escalado = montoMayor * factor;
   const redondeado = Math.round(escalado);
-  // Debe caer exactamente en la rejilla (tolerancia mínima por coma flotante).
-  if (Math.abs(escalado - redondeado) > 1e-6) {
+  // Debe caer exactamente en la rejilla del exponente. La tolerancia solo absorbe
+  // el ruido de coma flotante (hasta ~1e-12 en los montos del dominio); un valor
+  // con más decimales que el exponente (p. ej. 12.000000001 con exp 2, error ~1e-7)
+  // NO entra y falla cerrado, como pide el contrato.
+  if (Math.abs(escalado - redondeado) > 1e-9) {
     return null;
   }
   if (!Number.isSafeInteger(redondeado) || redondeado <= 0) {

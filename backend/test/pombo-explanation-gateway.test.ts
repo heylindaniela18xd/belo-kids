@@ -55,6 +55,12 @@ test("formatearPesos agrupa miles con punto", () => {
   assert.equal(formatearPesos(50000, 2), "$500");
 });
 
+test("formatearPesos trunca los centavos, no los redondea", () => {
+  assert.equal(formatearPesos(1250, 2), "$12"); // $12,50 -> $12, no $13
+  assert.equal(formatearPesos(1299, 2), "$12");
+  assert.equal(formatearPesos(1200, 2), "$12");
+});
+
 test("formatearMontoNino usa hormiguitas en cachorro y pesos en junior/urbano", () => {
   assert.equal(formatearMontoNino(1200000, 2, "cachorro"), "12 hormiguitas");
   assert.equal(formatearMontoNino(100000, 2, "cachorro"), "1 hormiguita");
@@ -62,9 +68,36 @@ test("formatearMontoNino usa hormiguitas en cachorro y pesos en junior/urbano", 
   assert.equal(formatearMontoNino(1200000, 2, "urbano"), "$12.000");
 });
 
+test("en cachorro un gasto chico no se muestra como 0 hormiguitas", () => {
+  // $499 < media hormiguita: redondearía a 0; se muestra 1 para no esconderlo.
+  assert.equal(formatearMontoNino(49900, 2, "cachorro"), "1 hormiguita");
+  assert.equal(formatearMontoNino(1, 2, "cachorro"), "1 hormiguita");
+  // Cero real sí es "0 hormiguitas".
+  assert.equal(formatearMontoNino(0, 2, "cachorro"), "0 hormiguitas");
+});
+
 test("estadoDesdeDecision mapea el resultado del motor a un estado por defecto", () => {
   assert.equal(estadoDesdeDecision(decisionPermitir), "aprobada");
   assert.equal(estadoDesdeDecision(decisionPedir), "pendiente_aprobacion");
+});
+
+test("construirContexto rechaza un estado incoherente con la decisión del motor", () => {
+  const gw = new PomboExplanationGateway(runtimeMock());
+  // No se puede explicar como ejecutada algo que el motor dejó en PEDIR_APROBACION.
+  assert.throws(
+    () => gw.construirContexto(decisionPedir, propuesta, session({ estado_propuesta: "ejecutada" })),
+    /incoherente/
+  );
+  // Ni como aprobada un BLOQUEAR (se simula cambiando el resultado).
+  const bloqueo = { ...decisionPedir, resultado_final: "BLOQUEAR" as const };
+  assert.throws(
+    () => gw.construirContexto(bloqueo, propuesta, session({ estado_propuesta: "aprobada" })),
+    /incoherente/
+  );
+  // Un estado coherente no lanza.
+  assert.doesNotThrow(() =>
+    gw.construirContexto(decisionPermitir, propuesta, session({ estado_propuesta: "ejecutada" }))
+  );
 });
 
 // ----- Construcción del contexto -----

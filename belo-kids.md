@@ -218,14 +218,14 @@ Pombo marca la operación, la pone en pausa y avisa al padre cuando detecta:
 ### 7.2 Principio clave: el agente propone, el motor decide y el humano aprueba
 
 1. El niño pide algo o llega un cobro.
-2. **Pombo (LLM)** interpreta la solicitud, consulta saldos o actividad por MCP y arma una **propuesta de operación** en JSON estructurado.
+2. **Pombo (LLM)** interpreta la solicitud a partir del contexto que el backend le entrega (saldos, actividad y reglas ya leídos) y arma una **propuesta de operación** en JSON estructurado. Pombo no invoca herramientas: las lecturas las hace el backend (BK-37).
 3. El **motor de reglas** evalúa la propuesta contra las reglas del padre y devuelve `PERMITIR`, `PEDIR_APROBACION` o `BLOQUEAR`, con el motivo.
 4. El **detector de riesgo** suma señales y puede subir el nivel: de `PERMITIR` a `PEDIR_APROBACION`, o a `BLOQUEAR` y congelar.
 5. Si requiere aprobación, la operación entra a la cola, el padre recibe la notificación con la explicación de Pombo y aprueba o rechaza.
 6. Solo con `PERMITIR` o con la aprobación del padre, el backend llama a `transaction.approve` en Belo.
 7. Pombo genera la explicación final para el niño y para el padre. Todo queda en el registro de auditoría.
 
-> El LLM **no tiene acceso directo** a las herramientas que mueven dinero. Las herramientas de solo lectura (`account.balances`, `account.activity`, `account.yields`, `exchange.fx`) se le exponen a Pombo. Las de escritura (`transaction.approve`, `card.manage`) solo las invoca el backend después de pasar por el motor de reglas.
+> El LLM **no tiene acceso directo** a las herramientas que mueven dinero ni invoca herramientas de lectura. Desde BK-37, las lecturas de solo lectura (saldo, actividad, reglas y metas) las ejecuta el **backend** con la sesión del usuario a través de `PomboReadPort`, y le entrega el resultado a Pombo en el contexto; el modelo no llama a `account.balances`, `account.activity`, `account.yields` ni `exchange.fx`. Las de escritura (`transaction.approve`, `card.manage`) solo las invoca el backend después de pasar por el motor de reglas. Ver `docs/reglas/pombo-backend.md` (A1–A4).
 
 ### 7.3 Herramientas de Belo que usaríamos
 

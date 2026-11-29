@@ -31,12 +31,12 @@ export interface ExplicacionSessionContext {
 
 /**
  * Formatea un monto en unidades menores a pesos con separador de miles, p. ej.
- * 1200000 (exp 2) -> "$12.000". Trunca los decimales a la unidad mayor; el
- * contrato de demo no usa centavos en los textos.
+ * 1200000 (exp 2) -> "$12.000". TRUNCA los decimales a la unidad mayor (no
+ * redondea): $12,50 -> "$12". El contrato de demo no usa centavos en los textos.
  */
 export function formatearPesos(unidadesMenores: number, exponente: number): string {
   const factor = 10 ** exponente;
-  const mayor = Math.round(unidadesMenores / factor);
+  const mayor = Math.trunc(unidadesMenores / factor);
   const conMiles = mayor.toLocaleString("es-AR", { useGrouping: true }).replace(/,/g, ".");
   return `$${conMiles}`;
 }
@@ -44,6 +44,8 @@ export function formatearPesos(unidadesMenores: number, exponente: number): stri
 /**
  * Formatea el monto para el niño según su etapa: cachorro en hormiguitas,
  * junior y urbano en pesos. Es la cifra que irá en `textos.monto`.
+ * En cachorro, un monto positivo que no llega a una hormiguita no se muestra
+ * como "0 hormiguitas"; se redondea hacia arriba a 1 para no esconder el gasto.
  */
 export function formatearMontoNino(
   unidadesMenores: number,
@@ -52,7 +54,10 @@ export function formatearMontoNino(
 ): string {
   if (etapa === "cachorro") {
     const pesos = unidadesMenores / 10 ** exponente;
-    const hormiguitas = Math.round(pesos / VALOR_HORMIGUITA);
+    let hormiguitas = Math.round(pesos / VALOR_HORMIGUITA);
+    if (hormiguitas === 0 && pesos > 0) {
+      hormiguitas = 1; // nunca "0 hormiguitas" para un gasto real
+    }
     return hormiguitas === 1 ? "1 hormiguita" : `${hormiguitas} hormiguitas`;
   }
   return formatearPesos(unidadesMenores, exponente);
@@ -69,6 +74,40 @@ export function estadoDesdeDecision(decision: Decision): EstadoPropuesta {
       return "bloqueada";
     default:
       return "en_evaluacion";
+  }
+}
+
+/**
+ * Estados de propuesta compatibles con cada resultado del motor. Evita explicar
+ * como `ejecutada`/`aprobada` algo que el motor dejó en `PEDIR_APROBACION` o
+ * `BLOQUEAR`. Una combinación fuera de esta tabla es un error de programación.
+ */
+const ESTADOS_COMPATIBLES: Record<Decision["resultado_final"], ReadonlySet<EstadoPropuesta>> = {
+  PERMITIR: new Set<EstadoPropuesta>([
+    "aprobada",
+    "reservada",
+    "ejecutando",
+    "ejecutada",
+    "fallida",
+    "incierta",
+  ]),
+  PEDIR_APROBACION: new Set<EstadoPropuesta>([
+    "en_evaluacion",
+    "pendiente_aprobacion",
+    "rechazada",
+    "expirada",
+    "cancelada",
+  ]),
+  BLOQUEAR: new Set<EstadoPropuesta>(["bloqueada", "rechazada", "cancelada"]),
+};
+
+/** Lanza si el estado a explicar no es coherente con la decisión del motor. */
+export function assertEstadoCoherente(decision: Decision, estado: EstadoPropuesta): void {
+  const permitidos = ESTADOS_COMPATIBLES[decision.resultado_final];
+  if (!permitidos || !permitidos.has(estado)) {
+    throw new Error(
+      `estado_propuesta '${estado}' es incoherente con resultado_final '${decision.resultado_final}' del motor`
+    );
   }
 }
 
@@ -99,6 +138,10 @@ export class PomboExplanationGateway {
     propuesta: Propuesta,
     session: ExplicacionSessionContext
   ): ExplicacionContexto {
+    // El estado a explicar debe ser coherente con la decisión del motor:
+    // no se explica como ejecutada/aprobada algo PEDIR_APROBACION o BLOQUEAR.
+    assertEstadoCoherente(decision, session.estado_propuesta);
+
     const { exponente } = propuesta.monto;
     const montoNino = formatearMontoNino(propuesta.monto.unidades_menores, exponente, session.etapa_pombo);
     const montoPadre = formatearPesos(propuesta.monto.unidades_menores, exponente);

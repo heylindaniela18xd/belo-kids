@@ -80,6 +80,11 @@ test("convertirMontoAUnidadesMenores: exacto, rejilla, negativo y ambiguo", () =
   assert.equal(convertirMontoAUnidadesMenores(-10, 2), null);
   // 12.345 con exponente 2 no cae en la rejilla -> ambiguo -> null.
   assert.equal(convertirMontoAUnidadesMenores(12.345, 2), null);
+  // Más decimales que el exponente, aunque sea por poco, es inválido (no 1e-6 laxo).
+  assert.equal(convertirMontoAUnidadesMenores(12.000000001, 2), null);
+  // Valores legítimos con ruido de coma flotante sí se aceptan.
+  assert.equal(convertirMontoAUnidadesMenores(8.7, 2), 870);
+  assert.equal(convertirMontoAUnidadesMenores(70.07, 2), 7007);
   assert.equal(convertirMontoAUnidadesMenores(Number.NaN, 2), null);
   assert.equal(convertirMontoAUnidadesMenores(Infinity, 2), null);
 });
