@@ -381,7 +381,8 @@ export function loadEnvConfig(
   // La identidad del MVP es la cabecera `x-actor-id` sin verificar (identidad de demo, ver
   // docs/decisiones/0001-stack-backend.md §5): cualquiera que llegue al puerto puede actuar como el
   // titular. Por eso el backend solo escucha en loopback hasta que exista autenticación real.
-  if (!LOCAL_HOSTS.has(host)) {
+  const allowPublicDemo = (rawEnv.ALLOW_PUBLIC_DEMO ?? "false").trim().toLowerCase() === "true";
+  if (!LOCAL_HOSTS.has(host) && !(allowPublicDemo && appEnvRaw === "production" && !beloRealEnabled)) {
     throw new ConfigValidationError(
       "DEMO_AUTH_REQUIRES_LOOPBACK_HOST",
       `HOST=${host} no está permitido: la identidad por 'x-actor-id' es de demo y el backend solo escucha en 127.0.0.1 o localhost.`
