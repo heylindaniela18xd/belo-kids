@@ -2,6 +2,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { AuditChainService } from "../audit/service.ts";
 import type { ContractRegistry } from "../contracts/registry.ts";
 import type {
+  AccionAuditoria,
+  Actor,
+  CodigoMotivo,
+  EstadoPropuesta,
+  Monto,
   PeriodoSaldo,
   PlantillaEdad,
   Politica,
@@ -683,6 +688,12 @@ export class LedgerService {
     evento_auditoria_id: string;
     correlacion_id: string;
     now_iso: string;
+    de_estado?: EstadoPropuesta | null;
+    a_estado?: EstadoPropuesta | null;
+    accion_auditoria?: AccionAuditoria;
+    actor_auditoria?: Actor;
+    motivos?: CodigoMotivo[];
+    payload_extra?: Record<string, unknown>;
   }): Saldo {
     // Una sola reserva por propuesta: el reintento devuelve el resultado original aunque la versión
     // esperada ya no sea la actual; otro importe para la misma propuesta es un conflicto.
@@ -712,6 +723,12 @@ export class LedgerService {
     evento_auditoria_id: string;
     correlacion_id: string;
     now_iso: string;
+    de_estado?: EstadoPropuesta | null;
+    a_estado?: EstadoPropuesta | null;
+    accion_auditoria?: AccionAuditoria;
+    actor_auditoria?: Actor;
+    motivos?: CodigoMotivo[];
+    payload_extra?: Record<string, unknown>;
   }): Saldo {
     if (!Number.isInteger(params.unidades_menores) || params.unidades_menores <= 0) {
       throw new DomainError({
@@ -797,12 +814,13 @@ export class LedgerService {
         billetera_id: current.billetera_id,
         propuesta_id: params.propuesta_id,
         correlacion_id: params.correlacion_id,
-        actor: { tipo: "sistema", id: "orquestador" },
-        accion: "reserva_creada",
-        de_estado: "aprobada",
-        a_estado: "reservada",
-        motivos: [],
+        actor: params.actor_auditoria ?? { tipo: "sistema", id: "orquestador" },
+        accion: params.accion_auditoria ?? "reserva_creada",
+        de_estado: params.de_estado === undefined ? "aprobada" : params.de_estado,
+        a_estado: params.a_estado === undefined ? "reservada" : params.a_estado,
+        motivos: params.motivos ?? [],
         payload: {
+          ...(params.payload_extra ?? {}),
           unidades_menores: params.unidades_menores,
           saldo_version_antes: current.version,
           saldo_version_despues: updated.version,
@@ -810,6 +828,37 @@ export class LedgerService {
         explicacion: null,
       });
 
+      return updated;
+    });
+  }
+
+  public actualizarEstadoReservaActivaInTx(params: {
+    billetera_id: string;
+    propuesta_id: string;
+    estado_ejecucion: ReservaActiva["estado_ejecucion"];
+    now_iso: string;
+  }): Saldo {
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      const current = this.hydrateSaldo(row);
+      const idx = current.reservas_activas.findIndex((r) => r.propuesta_id === params.propuesta_id);
+      if (idx < 0) {
+        throw new DomainError({
+          codigo: "saldo_cambiado",
+          httpStatus: 409,
+          mensaje: `No existe reserva activa para propuesta_id='${params.propuesta_id}'.`,
+        });
+      }
+      const nuevasReservas = current.reservas_activas.map((r, i) =>
+        i === idx ? { ...r, estado_ejecucion: params.estado_ejecucion } : r
+      );
+      const updated: Saldo = {
+        ...current,
+        reservas_activas: nuevasReservas,
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+      this.persistSaldoWithCasInTx(current.version, updated);
       return updated;
     });
   }
@@ -824,6 +873,13 @@ export class LedgerService {
     evento_auditoria_id: string;
     correlacion_id: string;
     now_iso: string;
+    de_estado?: EstadoPropuesta | null;
+    a_estado?: EstadoPropuesta | null;
+    comision?: Monto | null;
+    accion_auditoria?: AccionAuditoria;
+    actor_auditoria?: Actor;
+    motivos?: CodigoMotivo[];
+    payload_extra?: Record<string, unknown>;
   }): Saldo {
     return withIdempotencyErrors(() =>
       executeIdempotent(
@@ -854,6 +910,13 @@ export class LedgerService {
     evento_auditoria_id: string;
     correlacion_id: string;
     now_iso: string;
+    de_estado?: EstadoPropuesta | null;
+    a_estado?: EstadoPropuesta | null;
+    comision?: Monto | null;
+    accion_auditoria?: AccionAuditoria;
+    actor_auditoria?: Actor;
+    motivos?: CodigoMotivo[];
+    payload_extra?: Record<string, unknown>;
   }): Saldo {
     return withImmediateTransaction(this.db, () => {
       const row = this.getWalletRowOrNotFound(params.billetera_id);
@@ -923,13 +986,17 @@ export class LedgerService {
         billetera_id: current.billetera_id,
         propuesta_id: params.propuesta_id,
         correlacion_id: params.correlacion_id,
-        actor: { tipo: "proveedor", id: "belo_simulador" },
-        accion: "ejecucion_confirmada",
-        de_estado: "ejecutando",
-        a_estado: "ejecutada",
-        motivos: [],
-        comision: { unidades_menores: 0, exponente: current.exponente, moneda: current.moneda },
+        actor: params.actor_auditoria ?? { tipo: "proveedor", id: "belo_simulador" },
+        accion: params.accion_auditoria ?? "ejecucion_confirmada",
+        de_estado: params.de_estado === undefined ? "ejecutando" : params.de_estado,
+        a_estado: params.a_estado === undefined ? "ejecutada" : params.a_estado,
+        motivos: params.motivos ?? [],
+        comision:
+          params.comision === undefined
+            ? { unidades_menores: 0, exponente: current.exponente, moneda: current.moneda }
+            : params.comision,
         payload: {
+          ...(params.payload_extra ?? {}),
           referencia_proveedor: params.referencia_proveedor,
           saldo_version_despues: updated.version,
         },
@@ -946,6 +1013,12 @@ export class LedgerService {
     evento_auditoria_id: string;
     correlacion_id: string;
     now_iso: string;
+    de_estado?: EstadoPropuesta | null;
+    a_estado?: EstadoPropuesta | null;
+    accion_auditoria?: AccionAuditoria;
+    actor_auditoria?: Actor;
+    motivos?: CodigoMotivo[];
+    payload_extra?: Record<string, unknown>;
   }): Saldo {
     return withIdempotencyErrors(() =>
       executeIdempotent(
@@ -967,6 +1040,12 @@ export class LedgerService {
     evento_auditoria_id: string;
     correlacion_id: string;
     now_iso: string;
+    de_estado?: EstadoPropuesta | null;
+    a_estado?: EstadoPropuesta | null;
+    accion_auditoria?: AccionAuditoria;
+    actor_auditoria?: Actor;
+    motivos?: CodigoMotivo[];
+    payload_extra?: Record<string, unknown>;
   }): Saldo {
     return withImmediateTransaction(this.db, () => {
       const row = this.getWalletRowOrNotFound(params.billetera_id);
@@ -1017,12 +1096,13 @@ export class LedgerService {
         billetera_id: current.billetera_id,
         propuesta_id: params.propuesta_id,
         correlacion_id: params.correlacion_id,
-        actor: { tipo: "sistema", id: "orquestador" },
-        accion: "reserva_liberada",
-        de_estado: "ejecutando",
-        a_estado: "fallida",
-        motivos: [],
+        actor: params.actor_auditoria ?? { tipo: "sistema", id: "orquestador" },
+        accion: params.accion_auditoria ?? "reserva_liberada",
+        de_estado: params.de_estado === undefined ? "ejecutando" : params.de_estado,
+        a_estado: params.a_estado === undefined ? "fallida" : params.a_estado,
+        motivos: params.motivos ?? [],
         payload: {
+          ...(params.payload_extra ?? {}),
           unidades_menores: reserva.unidades_menores,
           saldo_version_despues: updated.version,
         },
@@ -1073,6 +1153,52 @@ export class LedgerService {
         de_estado: null,
         a_estado: null,
         motivos: ["billetera_congelada"],
+        payload: { saldo_version_despues: updated.version },
+        explicacion: null,
+      });
+
+      return updated;
+    });
+  }
+
+  public congelarBilleteraPorSistema(params: {
+    billetera_id: string;
+    propuesta_id?: string | null;
+    actor: Actor;
+    motivos?: CodigoMotivo[];
+    evento_auditoria_id: string;
+    correlacion_id: string;
+    now_iso: string;
+  }): Saldo {
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getWalletRowOrNotFound(params.billetera_id);
+      const current = this.hydrateSaldo(row);
+
+      if (current.estado_billetera === "congelada") {
+        return current;
+      }
+
+      const updated: Saldo = {
+        ...current,
+        estado_billetera: "congelada",
+        version: current.version + 1,
+        as_of: params.now_iso,
+      };
+
+      this.persistSaldoWithCasInTx(current.version, updated);
+
+      this.audit.appendInTx({
+        evento_id: params.evento_auditoria_id,
+        ts: params.now_iso,
+        familia_id: current.familia_id,
+        billetera_id: current.billetera_id,
+        propuesta_id: params.propuesta_id ?? null,
+        correlacion_id: params.correlacion_id,
+        actor: params.actor,
+        accion: "billetera_congelada",
+        de_estado: null,
+        a_estado: null,
+        motivos: params.motivos ?? ["riesgo_alto", "billetera_congelada"],
         payload: { saldo_version_despues: updated.version },
         explicacion: null,
       });
