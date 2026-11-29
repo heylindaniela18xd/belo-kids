@@ -265,6 +265,24 @@ test("MockBeloAdapter ata el confirm a una única cotización y a sus términos 
     );
     assert.equal(contarConfirmaciones(db, ref), 1);
 
+    // Un escenario de confirmación con otra referencia no cambia el transactionId cotizado.
+    for (const escenario of [
+      { outcome: "confirmado", referencia_proveedor: "sim_tx_other_999" },
+      { outcome: "incierto", causa_incertidumbre: "timeout", referencia_proveedor: "sim_tx_other_999" },
+    ] as MockExecutionScenario[]) {
+      const propuestaId = `prop_p2p_escenario_${escenario.outcome}`;
+      const cotizarOtra: SolicitudEjecucion = {
+        ...cotizar,
+        clave_idempotencia: `bk-exec-${propuestaId}`,
+        propuesta_id: propuestaId,
+        referencia_externa: propuestaId,
+      };
+      adapter.setExecutionScenario(propuestaId, escenario);
+      const cot = (await adapter.ejecutar(cotizarOtra)) as CotizacionEjecucion;
+      const res = (await adapter.ejecutar(confirmarDesde(cotizarOtra, cot.referencia_proveedor))) as ResultadoEjecucion;
+      assert.equal(res.referencia_proveedor, cot.referencia_proveedor, escenario.outcome);
+    }
+
     // Si el proveedor cotiza otro monto, el confirm con el monto de la propuesta se rechaza.
     const cotizarAlterada: SolicitudEjecucion = {
       ...cotizar,
@@ -438,6 +456,9 @@ test("MockBeloAdapter lleva pendiente_proveedor a confirmado, rechazado o vencid
     const rechazada = await crearPendiente("rechazada");
     const vencida = await crearPendiente("vencida");
 
+    const tardiaResolverPrimero = await crearPendiente("tardia_resolver");
+    const tardiaConsultarPrimero = await crearPendiente("tardia_consultar");
+
     adapter.resolverPendienteSimulado(aprobada.ref, "confirmado");
     adapter.resolverPendienteSimulado(rechazada.ref, "rechazado");
     assert.throws(() => adapter.resolverPendienteSimulado(aprobada.ref, "rechazado"));
@@ -447,6 +468,17 @@ test("MockBeloAdapter lleva pendiente_proveedor a confirmado, rechazado o vencid
     const consultaVencida = await consultar(vencida);
     assert.equal(consultaVencida.hallazgo, "encontrada_rechazada");
     assert.equal(consultaVencida.motivo_rechazo, "aprobacion_proveedor_vencida");
+
+    // Aprobación tardía, en los dos órdenes: resolver antes de consultar o consultar antes de resolver.
+    // En ambos casos queda rechazada por vencimiento, nunca confirmada.
+    assert.throws(() => adapter.resolverPendienteSimulado(tardiaResolverPrimero.ref, "confirmado"), /venció/);
+    const trasResolverTarde = await consultar(tardiaResolverPrimero);
+    assert.equal(trasResolverTarde.hallazgo, "encontrada_rechazada");
+    assert.equal(trasResolverTarde.motivo_rechazo, "aprobacion_proveedor_vencida");
+
+    assert.equal((await consultar(tardiaConsultarPrimero)).motivo_rechazo, "aprobacion_proveedor_vencida");
+    assert.throws(() => adapter.resolverPendienteSimulado(tardiaConsultarPrimero.ref, "confirmado"));
+    assert.equal((await consultar(tardiaConsultarPrimero)).hallazgo, "encontrada_rechazada");
 
     // Reinicio: se cierra y se reabre la base; los tres desenlaces siguen ahí.
     db.close();

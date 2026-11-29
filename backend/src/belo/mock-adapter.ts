@@ -386,27 +386,51 @@ export class MockBeloAdapter implements BeloAdapter {
     desenlace: "confirmado" | "rechazado"
   ): void {
     const nowIso = this.clock().toISOString();
-    withImmediateTransaction(this.db, () => {
-      const res = this.db
+    const vencida = withImmediateTransaction(this.db, () => {
+      const row = this.db
         .prepare(
-          `UPDATE ejecuciones_belo
-           SET estado_resultado = ?, motivo_rechazo_final = ?, actualizada_en = ?
+          `SELECT rowid AS fila, respuesta_json
+           FROM ejecuciones_belo
            WHERE fase = 'confirmar'
              AND referencia_proveedor = ?
              AND estado_resultado IN ('pendiente_proveedor', 'pendiente_tras_incierto')`
         )
-        .run(
-          desenlace,
-          desenlace === "rechazado" ? "aprobacion_proveedor_rechazada" : null,
-          nowIso,
-          referenciaProveedor
-        );
-      if (res.changes !== 1) {
+        .get(referenciaProveedor) as { fila: number; respuesta_json: string } | undefined;
+      if (!row) {
         throw new Error(
           `No hay una operación pendiente del proveedor con referencia '${referenciaProveedor}'.`
         );
       }
+
+      // El vencimiento se comprueba en la misma transacción: una aprobación tardía no confirma,
+      // registra el vencimiento (el mismo desenlace que daría consultar primero).
+      const respuesta = JSON.parse(row.respuesta_json) as ResultadoEjecucion;
+      const expiraEn = respuesta.tipo_mensaje === "resultado_ejecucion" ? (respuesta.expira_en ?? null) : null;
+      const yaVencio = expiraEn !== null && Date.parse(expiraEn) <= Date.parse(nowIso);
+
+      this.db
+        .prepare(
+          `UPDATE ejecuciones_belo
+           SET estado_resultado = ?, motivo_rechazo_final = ?, actualizada_en = ?
+           WHERE rowid = ?`
+        )
+        .run(
+          yaVencio ? "rechazado" : desenlace,
+          yaVencio
+            ? "aprobacion_proveedor_vencida"
+            : desenlace === "rechazado"
+              ? "aprobacion_proveedor_rechazada"
+              : null,
+          nowIso,
+          row.fila
+        );
+      return yaVencio;
     });
+    if (vencida) {
+      throw new Error(
+        `La operación pendiente '${referenciaProveedor}' venció antes de resolverse; quedó rechazada por vencimiento.`
+      );
+    }
   }
 
   public async ejecutar(
@@ -642,10 +666,11 @@ export class MockBeloAdapter implements BeloAdapter {
       solicitud.billetera_id,
     ]);
 
-    const activeScenario: MockExecutionScenario = explicitScenario ?? {
-      outcome: "confirmado",
-      referencia_proveedor: refProveedor,
-    };
+    // El resultado siempre lleva el transactionId cotizado: un escenario no puede cambiarlo, porque la
+    // conciliación posterior consulta por esa referencia.
+    const activeScenario: MockExecutionScenario = explicitScenario
+      ? { ...explicitScenario, referencia_proveedor: refProveedor }
+      : { outcome: "confirmado", referencia_proveedor: refProveedor };
 
     const resultado = this.buildResultadoFromScenario(
       solicitud,
