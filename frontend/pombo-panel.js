@@ -154,7 +154,7 @@
     if (!wallet) return;
     window.BeloKidsOverlays.open(panel); setState("entrada");
     clearTimeout(stateTimer);
-    if (panel.dataset.chatHidden === "true" && latestAnswer) captions.start(latestAnswer);
+    setChatHidden(true);
   });
   document.getElementById("pombo-close").addEventListener("click", () => panel.close());
   panel.addEventListener("close", () => { clearTimeout(idleTimer); clearTimeout(stateTimer); muteAudio(); motion.close(); captions.stop(); });
@@ -163,14 +163,14 @@
     else { active = true; renderMute(); void listen(); }
   });
   const chatToggle = document.getElementById("pombo-chat-toggle");
-  chatToggle.addEventListener("click", () => {
-    const hidden = panel.dataset.chatHidden !== "true";
+  function setChatHidden(hidden) {
     panel.dataset.chatHidden = String(hidden);
     chatToggle.textContent = hidden ? "Ver chat" : "Ocultar chat";
     chatToggle.setAttribute("aria-expanded", String(!hidden));
     if (hidden && latestAnswer) captions.start(latestAnswer);
     else { captions.stop(); messages.scrollTop = messages.scrollHeight; }
-  });
+  }
+  chatToggle.addEventListener("click", () => setChatHidden(panel.dataset.chatHidden !== "true"));
   reduced.addEventListener("change", () => setState(current));
   const composer = document.getElementById("pombo-msg");
   composer.addEventListener("keydown", event => {
