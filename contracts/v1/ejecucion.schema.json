@@ -105,7 +105,7 @@
         "propuesta_id": { "$ref": "comun.schema.json#/$defs/id" },
         "resultado": {
           "enum": ["confirmado", "rechazado", "incierto", "pendiente_proveedor"],
-          "description": "pendiente_proveedor: el proveedor aceptó el confirm pero todavía no terminó (liquidación) o espera que el titular apruebe en la app de Belo."
+          "description": "pendiente_proveedor: el proveedor aceptó el confirm pero todavía no terminó (liquidación) o espera que el titular apruebe en Belo, por la app o por el enlace con código por correo (04-contratos.md §4)."
         },
         "referencia_proveedor": { "type": ["string", "null"] },
         "motivo_rechazo": {
@@ -113,7 +113,7 @@
         },
         "causa_pendiente": {
           "enum": [null, "liquidacion", "aprobacion_titular"],
-          "description": "Solo con pendiente_proveedor. aprobacion_titular corresponde a awaiting_approval de Belo; liquidacion a pending."
+          "description": "Solo con pendiente_proveedor. aprobacion_titular corresponde a awaiting_approval o al error approval_required de Belo; liquidacion a pending después de enviar el confirm."
         },
         "expira_en": {
           "oneOf": [{ "$ref": "comun.schema.json#/$defs/timestamp_utc" }, { "type": "null" }],
@@ -203,7 +203,7 @@
         "referencia_externa": { "type": "string" },
         "hallazgo": {
           "enum": ["encontrada_confirmada", "encontrada_rechazada", "encontrada_pendiente", "no_encontrada", "consulta_fallida"],
-          "description": "encontrada_pendiente: el proveedor la tiene en pending o awaiting_approval; la propuesta pasa o sigue en pendiente_proveedor. no_encontrada por referencia_proveedor significa que la cotización nunca se confirmó. consulta_fallida mantiene la propuesta en su estado."
+          "description": "encontrada_pendiente: el proveedor la tiene en pending o awaiting_approval; la propuesta pasa o sigue en pendiente_proveedor. no_encontrada por referencia_proveedor significa que la cotización nunca se confirmó; con Belo real esa cotización se lee pending, así que el adaptador responde no_encontrada desde su propio estado sin consultar al proveedor. consulta_fallida mantiene la propuesta en su estado."
         },
         "motivo_rechazo": { "$ref": "#/$defs/resultado_ejecucion/properties/motivo_rechazo" },
         "expira_en": { "oneOf": [{ "$ref": "comun.schema.json#/$defs/timestamp_utc" }, { "type": "null" }] },

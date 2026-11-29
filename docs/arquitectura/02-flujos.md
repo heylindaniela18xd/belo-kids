@@ -47,7 +47,7 @@ sequenceDiagram
     BELO-->>ADP: confirmado
     ADP-->>ORQ: resultado_ejecucion confirmado
   else Belo real (solo transferir por belotag)
-    BELO-->>ADP: awaiting_approval o pending
+    BELO-->>ADP: approval_required con enlace, awaiting_approval o pending
     ADP-->>ORQ: resultado_ejecucion pendiente_proveedor con expira_en
     Note over ORQ: estado pendiente_proveedor, la reserva se conserva
     ORQ-->>AK: Belo Kids ya decidió, falta que tu tutor lo apruebe en Belo
@@ -62,7 +62,7 @@ sequenceDiagram
   Note over ORQ,ADP: cada transición escribió su evento de auditoría
 ```
 
-**Proveedor real.** Una compra en un comercio (`pagar_comercio`) solo existe en el simulador: Belo no tiene pago a comercios ni tarjetas para cuentas personales (BK-8). El tramo `else` muestra lo que pasa con una operación que sí tiene respaldo real (`transferir` por belotag, por ejemplo un envío P2P): el confirm de Belo puede quedar en `awaiting_approval` hasta que el titular lo apruebe en la app de Belo o con el enlace por correo, que vence a los 15 minutos. Esa aprobación es del proveedor y no reemplaza la de Belo Kids: el motor y, si correspondía, el titular ya decidieron antes de cotizar. Si Belo responde `failed`, o la aprobación se rechaza o vence, la propuesta pasa a `fallida` con `aprobacion_proveedor_rechazada` o `aprobacion_proveedor_vencida` y se libera la reserva. Verificado (OQ-18, prueba real del 2026-11-28): el confirm siempre espera al titular, por la app de Belo o por el enlace con código por correo; tras aprobar por enlace, la operación termina en `success` con `approval` nulo (`04-contratos.md` §4).
+**Proveedor real.** Una compra en un comercio (`pagar_comercio`) solo existe en el simulador: Belo no tiene pago a comercios ni tarjetas para cuentas personales (BK-8). El tramo `else` muestra lo que pasa con una operación que sí tiene respaldo real (`transferir` por belotag, por ejemplo un envío P2P): el confirm de Belo puede quedar en `awaiting_approval` hasta que el titular lo apruebe en la app de Belo o con el enlace por correo, que vence a los 15 minutos. Esa aprobación es del proveedor y no reemplaza la de Belo Kids: el motor y, si correspondía, el titular ya decidieron antes de cotizar. Si Belo responde `failed`, o la aprobación se rechaza o vence, la propuesta pasa a `fallida` con `aprobacion_proveedor_rechazada` o `aprobacion_proveedor_vencida` y se libera la reserva. Observado en dos operaciones del 2026-11-28 (OQ-18): el confirm esperó al titular por el enlace con código por correo y, tras aprobar, la operación terminó en `success` con `approval` nulo. El aviso en la app de Belo solo consta en la descripción de la herramienta (`04-contratos.md` §4).
 
 Si el `Idempotency-Key` ya existe con el mismo contenido, el paso 2 devuelve el resultado guardado con `replayed: true` y no se repite nada. Si el modelo no responde en 2,5 s (BK-23), responde el respaldo de plantillas (`MockFallbackAdapter`) con la misma forma de salida; solo si también falla, el niño recibe `pombo_no_disponible` y no se crea ninguna propuesta. Si Pombo responde `PEDIR_DATOS`, `INFORMATIVA` o `RECHAZAR_FUERA_DE_ALCANCE`, tampoco se crea propuesta: es solo conversación.
 
