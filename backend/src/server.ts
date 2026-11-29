@@ -143,8 +143,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         comercio?: { id?: string; nombre: string };
         contraparte?: { contacto_id: string; nombre?: string };
         contexto?: { resumen_para_padre?: string; solicitud_nino?: string };
-        creada_en?: string;
-        ttl_aprobacion_segundos?: number;
       };
 
       const idempotencyKey = body.idempotency_key?.trim() || headerIdem;
@@ -175,7 +173,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         contraparte: body.contraparte,
         contexto: body.contexto,
         creada_en: clock().toISOString(),
-        ttl_aprobacion_segundos: body.ttl_aprobacion_segundos,
       });
 
       return reply.status(200).send(actor.rol === "hijo" ? orchestrator.toKidsView(view) : view);
@@ -223,7 +220,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         canal?: "app_padre" | "notificacion_push";
         comentario?: string;
         idempotency_key?: string;
-        decidido_en?: string;
       };
 
       const idempotencyKey = body.idempotency_key?.trim() || headerIdem;
@@ -267,7 +263,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     try {
       const actor = resolveActorFromRequest(families, req);
       const { propuestaId } = req.params as { propuestaId: string };
-      const body = (req.body ?? {}) as { now_iso?: string };
       const view = await orchestrator.conciliarPropuesta(actor, {
         propuesta_id: propuestaId,
         now_iso: clock().toISOString(),
@@ -283,7 +278,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     try {
       const actor = resolveActorFromRequest(families, req);
       const { propuestaId } = req.params as { propuestaId: string };
-      const body = (req.body ?? {}) as { resolucion?: "confirmar" | "liberar"; now_iso?: string };
+      const body = (req.body ?? {}) as { resolucion?: "confirmar" | "liberar" };
       if (body.resolucion !== "confirmar" && body.resolucion !== "liberar") {
         throw new DomainError({
           codigo: "validacion_esquema",
@@ -307,7 +302,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     try {
       const actor = resolveActorFromRequest(families, req);
       const { billeteraId } = req.params as { billeteraId: string };
-      const body = (req.body ?? {}) as { now_iso?: string; correlacion_id?: string };
+      const body = (req.body ?? {}) as { correlacion_id?: string };
       const result = await orchestrator.congelarBilleteraYCancelarPendientes(actor, {
         billetera_id: billeteraId,
         now_iso: clock().toISOString(),

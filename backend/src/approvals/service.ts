@@ -519,6 +519,14 @@ export class ApprovalsService {
               });
             }
 
+            if (current.estado === "cancelada" && current.cancelacion?.motivo === "billetera_congelada") {
+              throw new DomainError({
+                codigo: "billetera_congelada",
+                httpStatus: 409,
+                mensaje: `La aprobación '${current.aprobacion_id}' se canceló porque la billetera está congelada.`,
+              });
+            }
+
             if (current.estado !== "pendiente") {
               throw new DomainError({
                 codigo: "ya_decidida",
@@ -621,15 +629,23 @@ export class ApprovalsService {
     if (explicit && explicit.length > 0) {
       return explicit;
     }
+    // Solo se avisa a quien puede decidir: el titular y los cotutores con 'aprobaciones.decidir'.
     const rows = this.db
       .prepare(
-        `SELECT usuario_id FROM usuarios
+        `SELECT usuario_id, rol, permisos_json FROM usuarios
          WHERE familia_id = ? AND rol IN ('padre', 'cotutor')
          ORDER BY usuario_id ASC`
       )
-      .all(familiaId) as Array<{ usuario_id: string }>;
-    if (rows.length > 0) {
-      return rows.map((r) => r.usuario_id);
+      .all(familiaId) as Array<{ usuario_id: string; rol: string; permisos_json: string | null }>;
+    const destinatarios = rows.filter((r) => {
+      if (r.rol === "padre") {
+        return true;
+      }
+      const permisos = JSON.parse(r.permisos_json ?? "[]") as string[];
+      return permisos.includes("aprobaciones.decidir") || permisos.includes("*");
+    });
+    if (destinatarios.length > 0) {
+      return destinatarios.map((r) => r.usuario_id);
     }
     return ["usr_titular"];
   }

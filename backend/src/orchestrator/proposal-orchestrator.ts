@@ -31,6 +31,7 @@ import type {
 import {
   IdempotencyConflictError,
   executeIdempotent,
+  isInImmediateTransaction,
   withImmediateTransaction,
 } from "../db/sqlite.ts";
 import {
@@ -45,7 +46,27 @@ import { FamiliesService } from "../families/service.ts";
 import { LedgerService } from "../ledger/service.ts";
 import { evaluateProposalDecision } from "../rules/engine.ts";
 import type { HistorialIntentoBilletera, RiskDetectionContext } from "../rules/risk-detector.ts";
-import { executeThroughOrchestratorGuard } from "./ports.ts";
+import { ExecutionGuardError, executeThroughOrchestratorGuard } from "./ports.ts";
+
+/**
+ * Las explicaciones de este módulo salen de plantillas del backend, no de Pombo: se auditan con el
+ * orquestador como actor. Pombo solo figura cuando su salida (origen_texto "llm") es la explicación.
+ */
+const ACTOR_EXPLICACION_PLANTILLA: Actor = { tipo: "sistema", id: "orquestador" };
+
+/** Tipos que pasan por este flujo de solicitudes; mesada y ahorro_meta se liquidan en el ledger (BK-12). */
+const TIPOS_SOLICITUD_EJECUTABLES = ["compra", "suscripcion", "transferencia_p2p"] as const;
+
+const COLUMNAS_PROPUESTA_MUTABLES = [
+  "aprobacion_id",
+  "explicacion_json",
+  "decision_reevaluacion_id",
+  "referencia_proveedor",
+  "cotizacion_json",
+  "ultimo_resultado_ejecucion_json",
+  "intentos_conciliacion",
+] as const;
+type ColumnaPropuestaMutable = (typeof COLUMNAS_PROPUESTA_MUTABLES)[number];
 
 export const ORCHESTRATOR_SQLITE_DDL = `
 CREATE TABLE IF NOT EXISTS propuestas (
@@ -124,7 +145,6 @@ export interface ProcesarSolicitudInput {
   precio_original?: Propuesta["precio_original"];
   contexto?: Propuesta["contexto"];
   creada_en?: string;
-  ttl_aprobacion_segundos?: number;
   riesgo_contexto?: Partial<Omit<RiskDetectionContext, "propuesta" | "politica" | "evaluado_en">>;
   decision_sugerida_pombo?: PomboOutput["decision_sugerida"] | null;
   revision_cobro_pombo?: Pick<PomboOutput["alerta_riesgo"], "es_sospechoso"> | null;
@@ -319,6 +339,15 @@ export class ProposalOrchestrator {
       });
     }
 
+    if (!(TIPOS_SOLICITUD_EJECUTABLES as readonly string[]).includes(input.tipo)) {
+      throw new DomainError({
+        codigo: "validacion_esquema",
+        httpStatus: 422,
+        mensaje: `El tipo '${input.tipo}' no se pide por este flujo: la mesada y el ahorro a meta se registran en el libro mayor (POST /v1/billeteras/:billeteraId/mesadas y /metas/:metaId/aportes).`,
+        detalle: { tipos_permitidos: [...TIPOS_SOLICITUD_EJECUTABLES] },
+      });
+    }
+
     const wallet = this.getWalletMetaOrNotFound(input.billetera_id);
     assertCanReadWalletAndMovements(
       actor,
@@ -390,8 +419,8 @@ export class ProposalOrchestrator {
           const politica = this.families.obtenerPoliticaVigente(actor, input.billetera_id);
           const saldo = this.ledger.obtenerSaldo(actor, input.billetera_id);
           const edadMenor = this.getUserAge(wallet.hijo_usuario_id);
-          const ttlSegundos =
-            input.ttl_aprobacion_segundos ?? this.getFamilyApprovalTtl(wallet.familia_id);
+          // El TTL de la aprobación sale solo de la configuración de la familia, nunca del pedido.
+          const ttlSegundos = this.getFamilyApprovalTtl(wallet.familia_id);
           const riskCtx = this.buildRiskContext(
             input.billetera_id,
             politica,
@@ -569,7 +598,7 @@ export class ProposalOrchestrator {
                 billetera_id: propuesta.billetera_id,
                 propuesta_id: propuesta.propuesta_id,
                 correlacion_id: correlacionId,
-                actor: { tipo: "pombo", id: "pombo_agente" },
+                actor: ACTOR_EXPLICACION_PLANTILLA,
                 accion: "explicacion_generada",
                 de_estado: "pendiente_aprobacion",
                 a_estado: "pendiente_aprobacion",
@@ -585,7 +614,7 @@ export class ProposalOrchestrator {
                 billetera_id: propuesta.billetera_id,
                 propuesta_id: propuesta.propuesta_id,
                 correlacion_id: correlacionId,
-                actor: { tipo: "pombo", id: "pombo_agente" },
+                actor: ACTOR_EXPLICACION_PLANTILLA,
                 accion: "explicacion_generada",
                 de_estado: "bloqueada",
                 a_estado: "bloqueada",
@@ -613,19 +642,13 @@ export class ProposalOrchestrator {
               });
             }
 
-            this.db
-              .prepare(
-                `UPDATE propuestas
-                 SET estado = ?, aprobacion_id = ?, explicacion_json = ?, actualizada_en = ?
-                 WHERE propuesta_id = ?`
-              )
-              .run(
-                nextEstado,
-                aprobacionId,
-                JSON.stringify(explicacion),
-                nowIso,
-                propuesta.propuesta_id
-              );
+            this.transicionarPropuestaInTx({
+              propuesta_id: propuesta.propuesta_id,
+              desde: "recibida",
+              hacia: nextEstado,
+              now_iso: nowIso,
+              campos: { aprobacion_id: aprobacionId, explicacion_json: JSON.stringify(explicacion) },
+            });
           });
 
           return { propuesta_id: propuesta.propuesta_id };
@@ -655,6 +678,8 @@ export class ProposalOrchestrator {
     }
 
     if (!executed.createdNew) {
+      // Si un intento anterior se cortó con la propuesta en `aprobada`, la repetición la retoma.
+      await this.reanudarPropuestaAprobada(actor, executed.propuesta_id, nowIso, input.riesgo_contexto);
       const view = this.obtenerVistaPropuestaPadreInternal(actor, executed.propuesta_id, nowIso);
       return { ...view, replayed: true };
     }
@@ -735,7 +760,7 @@ export class ProposalOrchestrator {
 
     const nowIso = input.decidido_en ?? this.nowIso();
 
-    // Sync any lazy expirations to propuestas table before deciding so 410 reflects both tables.
+    // La expiración se materializa en su propia transacción: el 410 posterior no debe revertirla.
     const expired = this.approvals.materializarExpiracionPerezosa({
       aprobacion_id: input.aprobacion_id,
       now_iso: nowIso,
@@ -750,59 +775,58 @@ export class ProposalOrchestrator {
       | { correlacion_id: string; propuesta_id: string }
       | undefined;
 
-    const decisionRes = this.approvals.registrarDecisionTitular({
-      aprobacion_id: input.aprobacion_id,
-      actor,
-      resultado: input.resultado,
-      hash_propuesta_esperado: input.hash_propuesta,
-      canal: input.canal ?? "app_padre",
-      ...(input.comentario !== undefined ? { comentario: input.comentario } : {}),
-      idempotency_key: input.idempotency_key,
-      now_iso: nowIso,
-      correlacion_id: propByApproval?.correlacion_id ?? `corr_${input.aprobacion_id}`,
-      evento_auditoria_id: this.nextId("aud"),
-    });
-
-    const row = this.getPropuestaRowOrNotFound(decisionRes.aprobacion.propuesta_id);
-
-    if (decisionRes.replayed) {
-      return {
-        ...this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso),
-        replayed: true,
-      };
-    }
-
-    const propuesta = JSON.parse(row.propuesta_json) as Propuesta;
-    const decisionInicial = this.getDecisionOrNull(row.decision_inicial_id)!;
-
-    if (input.resultado === "rechazar") {
-      const saldoActual = this.ledger.obtenerSaldo(actor, row.billetera_id);
-      const explicacion = buildTemplateExplanation({
-        propuesta,
-        estado: "bloqueada",
-        motivos: decisionInicial.motivos.map((m) => m.codigo),
-        saldo: saldoActual,
+    // Decisión del titular, rechazo o reevaluación post-aprobación (D7) y el estado resultante de la
+    // propuesta se confirman juntos: si algo falla en el medio, la aprobación sigue pendiente y la
+    // misma clave de idempotencia puede reintentarse.
+    const outcome = withImmediateTransaction(this.db, () => {
+      const decisionRes = this.approvals.registrarDecisionTitular({
+        aprobacion_id: input.aprobacion_id,
+        actor,
+        resultado: input.resultado,
+        hash_propuesta_esperado: input.hash_propuesta,
+        canal: input.canal ?? "app_padre",
+        ...(input.comentario !== undefined ? { comentario: input.comentario } : {}),
+        idempotency_key: input.idempotency_key,
+        now_iso: nowIso,
+        correlacion_id: propByApproval?.correlacion_id ?? `corr_${input.aprobacion_id}`,
+        evento_auditoria_id: this.nextId("aud"),
       });
-      const explicacionRechazo = {
-        para_padre: clampString(
-          `Rechazaste la solicitud en ${propuesta.comercio?.nombre ?? propuesta.categoria} por ${formatMoneyLabel(propuesta.monto)}. No se desconto saldo.`,
-          400
-        ),
-        para_nino: clampString(
-          `Tu familia rechazo la solicitud en ${propuesta.comercio?.nombre ?? propuesta.categoria} por ${formatMoneyLabel(propuesta.monto)}.`,
-          600
-        ),
-        origen_texto: explicacion.origen_texto,
-      };
 
-      withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas
-             SET estado = 'rechazada', explicacion_json = ?, actualizada_en = ?
-             WHERE propuesta_id = ?`
-          )
-          .run(JSON.stringify(explicacionRechazo), nowIso, row.propuesta_id);
+      const row = this.getPropuestaRowOrNotFound(decisionRes.aprobacion.propuesta_id);
+      if (decisionRes.replayed) {
+        return { tipo: "repeticion" as const, row };
+      }
+
+      const propuesta = JSON.parse(row.propuesta_json) as Propuesta;
+      const decisionInicial = this.getDecisionOrNull(row.decision_inicial_id)!;
+
+      if (input.resultado === "rechazar") {
+        const saldoActual = this.ledger.obtenerSaldo(actor, row.billetera_id);
+        const explicacion = buildTemplateExplanation({
+          propuesta,
+          estado: "bloqueada",
+          motivos: decisionInicial.motivos.map((m) => m.codigo),
+          saldo: saldoActual,
+        });
+        const explicacionRechazo = {
+          para_padre: clampString(
+            `Rechazaste la solicitud en ${propuesta.comercio?.nombre ?? propuesta.categoria} por ${formatMoneyLabel(propuesta.monto)}. No se desconto saldo.`,
+            400
+          ),
+          para_nino: clampString(
+            `Tu familia rechazo la solicitud en ${propuesta.comercio?.nombre ?? propuesta.categoria} por ${formatMoneyLabel(propuesta.monto)}.`,
+            600
+          ),
+          origen_texto: explicacion.origen_texto,
+        };
+
+        this.transicionarPropuestaInTx({
+          propuesta_id: row.propuesta_id,
+          desde: "pendiente_aprobacion",
+          hacia: "rechazada",
+          now_iso: nowIso,
+          campos: { explicacion_json: JSON.stringify(explicacionRechazo) },
+        });
 
         this.audit.appendInTx({
           evento_id: this.nextId("aud"),
@@ -811,7 +835,7 @@ export class ProposalOrchestrator {
           billetera_id: row.billetera_id,
           propuesta_id: row.propuesta_id,
           correlacion_id: row.correlacion_id,
-          actor: { tipo: "pombo", id: "pombo_agente" },
+          actor: ACTOR_EXPLICACION_PLANTILLA,
           accion: "explicacion_generada",
           de_estado: "rechazada",
           a_estado: "rechazada",
@@ -819,57 +843,59 @@ export class ProposalOrchestrator {
           payload: { destinatario: "padre_y_nino" },
           explicacion: explicacionRechazo,
         });
-      });
+        return { tipo: "rechazada" as const, row };
+      }
 
-      return {
-        ...this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso),
-        replayed: false,
-      };
-    }
+      // Reevaluacion post-aprobacion (D7)
+      const politica = this.families.obtenerPoliticaVigente(actor, row.billetera_id);
+      const saldo = this.ledger.obtenerSaldo(actor, row.billetera_id);
+      const wallet = this.getWalletMetaOrNotFound(row.billetera_id);
+      const edadMenor = this.getUserAge(wallet.hijo_usuario_id);
+      const riskCtx = this.buildRiskContext(row.billetera_id, politica, input.riesgo_contexto);
 
-    // Reevaluacion post-aprobacion (D7)
-    const politica = this.families.obtenerPoliticaVigente(actor, row.billetera_id);
-    const saldo = this.ledger.obtenerSaldo(actor, row.billetera_id);
-    const wallet = this.getWalletMetaOrNotFound(row.billetera_id);
-    const edadMenor = this.getUserAge(wallet.hijo_usuario_id);
-    const riskCtx = this.buildRiskContext(row.billetera_id, politica, input.riesgo_contexto);
+      const decisionReevaluacion = this.contracts.assertValid(
+        "decision",
+        evaluateProposalDecision({
+          decision_id: this.nextId("dec"),
+          propuesta,
+          politica,
+          saldo,
+          momento: "reevaluacion_post_aprobacion",
+          aprobacion: decisionRes.aprobacion,
+          edad_menor: edadMenor,
+          ttl_aprobacion_segundos: decisionInicial.ttl_aprobacion_segundos ?? undefined,
+          evaluado_en: nowIso,
+          riesgo_contexto: riskCtx,
+          contracts: this.contracts,
+        })
+      );
 
-    const decisionReevaluacion = this.contracts.assertValid(
-      "decision",
-      evaluateProposalDecision({
-        decision_id: this.nextId("dec"),
-        propuesta,
-        politica,
-        saldo,
-        momento: "reevaluacion_post_aprobacion",
-        aprobacion: decisionRes.aprobacion,
-        edad_menor: edadMenor,
-        ttl_aprobacion_segundos: decisionInicial.ttl_aprobacion_segundos ?? undefined,
-        evaluado_en: nowIso,
-        riesgo_contexto: riskCtx,
-        contracts: this.contracts,
-      })
-    );
+      const postReevalEstado: EstadoPropuesta =
+        decisionReevaluacion.resultado_final === "PERMITIR" ? "aprobada" : "bloqueada";
+      const motivosReeval = decisionReevaluacion.motivos.map((m) => m.codigo);
 
-    const postReevalEstado: EstadoPropuesta =
-      decisionReevaluacion.resultado_final === "PERMITIR" ? "aprobada" : "bloqueada";
-    const motivosReeval = decisionReevaluacion.motivos.map((m) => m.codigo);
-
-    withImmediateTransaction(this.db, () => {
       this.persistDecisionInTx(row.familia_id, row.billetera_id, decisionReevaluacion);
 
-      this.db
-        .prepare(
-          `UPDATE propuestas
-           SET estado = ?, decision_reevaluacion_id = ?, actualizada_en = ?
-           WHERE propuesta_id = ?`
-        )
-        .run(
-          postReevalEstado,
-          decisionReevaluacion.decision_id,
-          nowIso,
-          row.propuesta_id
-        );
+      const expBloq =
+        postReevalEstado === "bloqueada"
+          ? buildTemplateExplanation({
+              propuesta,
+              estado: "bloqueada",
+              motivos: motivosReeval,
+              saldo,
+            })
+          : null;
+
+      this.transicionarPropuestaInTx({
+        propuesta_id: row.propuesta_id,
+        desde: "pendiente_aprobacion",
+        hacia: postReevalEstado,
+        now_iso: nowIso,
+        campos: {
+          decision_reevaluacion_id: decisionReevaluacion.decision_id,
+          ...(expBloq ? { explicacion_json: JSON.stringify(expBloq) } : {}),
+        },
+      });
 
       this.audit.appendInTx({
         evento_id: this.nextId("aud"),
@@ -891,17 +917,7 @@ export class ProposalOrchestrator {
         explicacion: null,
       });
 
-      if (postReevalEstado === "bloqueada") {
-        const expBloq = buildTemplateExplanation({
-          propuesta,
-          estado: "bloqueada",
-          motivos: motivosReeval,
-          saldo,
-        });
-        this.db
-          .prepare("UPDATE propuestas SET explicacion_json = ? WHERE propuesta_id = ?")
-          .run(JSON.stringify(expBloq), row.propuesta_id);
-
+      if (expBloq) {
         this.audit.appendInTx({
           evento_id: this.nextId("aud"),
           ts: nowIso,
@@ -909,7 +925,7 @@ export class ProposalOrchestrator {
           billetera_id: row.billetera_id,
           propuesta_id: row.propuesta_id,
           correlacion_id: row.correlacion_id,
-          actor: { tipo: "pombo", id: "pombo_agente" },
+          actor: ACTOR_EXPLICACION_PLANTILLA,
           accion: "explicacion_generada",
           de_estado: "bloqueada",
           a_estado: "bloqueada",
@@ -917,11 +933,16 @@ export class ProposalOrchestrator {
           payload: { destinatario: "padre_y_nino" },
           explicacion: expBloq,
         });
+        return { tipo: "bloqueada" as const, row, decisionReevaluacion };
       }
+
+      return { tipo: "aprobada" as const, row };
     });
 
-    if (postReevalEstado === "bloqueada") {
-      if (decisionReevaluacion.acciones.includes("congelar_billetera")) {
+    const { row } = outcome;
+
+    if (outcome.tipo === "bloqueada") {
+      if (outcome.decisionReevaluacion.acciones.includes("congelar_billetera")) {
         await this.aplicarCongelamientoPorRiesgo(
           row.familia_id,
           row.billetera_id,
@@ -930,28 +951,64 @@ export class ProposalOrchestrator {
           nowIso
         );
       }
-      return {
-        ...this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso),
-        replayed: false,
-      };
+    } else if (outcome.tipo === "aprobada" || outcome.tipo === "repeticion") {
+      // Una repetición también reanuda: si la ejecución se cortó tras confirmar la decisión, la propuesta
+      // quedó en `aprobada` con su reevaluación PERMITIR guardada y nadie más la va a avanzar.
+      await this.reanudarPropuestaAprobada(actor, row.propuesta_id, nowIso, input.riesgo_contexto);
     }
-
-    await this.reservarYEjecutarPropuesta({
-      actor,
-      propuesta,
-      correlacionId: row.correlacion_id,
-      decisionInicial,
-      aprobacion: decisionRes.aprobacion,
-      decisionReevaluacion,
-      saldoVersionEsperada: decisionReevaluacion.saldo_version,
-      nowIso,
-      riesgoContexto: input.riesgo_contexto,
-    });
 
     return {
       ...this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso),
-      replayed: false,
+      replayed: outcome.tipo === "repeticion",
     };
+  }
+
+  /**
+   * Retoma la reserva y ejecución de una propuesta que quedó en `aprobada` (decisión inicial PERMITIR,
+   * o aprobación con reevaluación PERMITIR ya guardada). Si la propuesta ya avanzó, no hace nada.
+   * La reserva es única por propuesta y la ejecución usa la clave estable `bk-exec-<propuesta_id>`,
+   * así que retomar nunca duplica el cargo.
+   */
+  private async reanudarPropuestaAprobada(
+    actor: ActorSession,
+    propuestaId: string,
+    nowIso: string,
+    riesgoContexto?: Partial<Omit<RiskDetectionContext, "propuesta" | "politica" | "evaluado_en">>
+  ): Promise<void> {
+    const row = this.getPropuestaRowOrNotFound(propuestaId);
+    if (row.estado !== "aprobada") {
+      return;
+    }
+    const decisionInicial = this.getDecisionOrNull(row.decision_inicial_id);
+    if (!decisionInicial) {
+      return;
+    }
+    const decisionReevaluacion = this.getDecisionOrNull(row.decision_reevaluacion_id);
+    const aprobacion = this.approvals.obtenerPorPropuestaId(row.propuesta_id);
+    const requiereAprobacion = decisionInicial.resultado_final === "PEDIR_APROBACION";
+    if (requiereAprobacion && (!aprobacion || decisionReevaluacion?.resultado_final !== "PERMITIR")) {
+      return;
+    }
+
+    try {
+      await this.reservarYEjecutarPropuesta({
+        actor,
+        propuesta: JSON.parse(row.propuesta_json) as Propuesta,
+        correlacionId: row.correlacion_id,
+        decisionInicial,
+        aprobacion: requiereAprobacion ? aprobacion : null,
+        decisionReevaluacion: requiereAprobacion ? decisionReevaluacion : null,
+        saldoVersionEsperada: (requiereAprobacion ? decisionReevaluacion! : decisionInicial).saldo_version,
+        nowIso,
+        riesgoContexto,
+      });
+    } catch (error) {
+      // Otro pedido concurrente ya tomó la propuesta: la vista mostrará su avance.
+      if (error instanceof DomainError && error.codigo === "propuesta_en_proceso") {
+        return;
+      }
+      throw error;
+    }
   }
 
   public async conciliarPropuesta(
@@ -990,43 +1047,43 @@ export class ProposalOrchestrator {
         propuesta.contraparte?.contacto_id ??
         propuesta.categoria;
 
-      const updatedSaldo = this.ledger.confirmarReservaComoDebito({
-        billetera_id: propuesta.billetera_id,
-        propuesta_id: propuesta.propuesta_id,
-        movimiento_id: this.nextId("mov"),
-        tipo_movimiento: propuesta.tipo === "transferencia_p2p" ? "transferencia_p2p" : "compra",
-        etiqueta,
-        referencia_proveedor: refProv,
-        evento_auditoria_id: this.nextId("aud"),
-        correlacion_id: row.correlacion_id,
-        now_iso: nowIso,
-        de_estado: estadoActual,
-        a_estado: "ejecutada",
-        accion_auditoria: "conciliacion_resuelta",
-        actor_auditoria: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
-        comision: respuesta.comision ?? {
-          unidades_menores: 0,
-          exponente: propuesta.monto.exponente,
-          moneda: propuesta.monto.moneda,
-        },
-        payload_extra: { hallazgo: respuesta.hallazgo },
-      });
-
-      const exp = buildTemplateExplanation({
-        propuesta,
-        estado: "ejecutada",
-        motivos: [],
-        saldo: updatedSaldo,
-      });
-
       withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas
-             SET estado = 'ejecutada', referencia_proveedor = ?, explicacion_json = ?, actualizada_en = ?
-             WHERE propuesta_id = ?`
-          )
-          .run(refProv, JSON.stringify(exp), nowIso, row.propuesta_id);
+        const updatedSaldo = this.ledger.confirmarReservaComoDebito({
+          billetera_id: propuesta.billetera_id,
+          propuesta_id: propuesta.propuesta_id,
+          movimiento_id: this.nextId("mov"),
+          tipo_movimiento: propuesta.tipo === "transferencia_p2p" ? "transferencia_p2p" : "compra",
+          etiqueta,
+          referencia_proveedor: refProv,
+          evento_auditoria_id: this.nextId("aud"),
+          correlacion_id: row.correlacion_id,
+          now_iso: nowIso,
+          de_estado: estadoActual,
+          a_estado: "ejecutada",
+          accion_auditoria: "conciliacion_resuelta",
+          actor_auditoria: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
+          comision: respuesta.comision ?? {
+            unidades_menores: 0,
+            exponente: propuesta.monto.exponente,
+            moneda: propuesta.monto.moneda,
+          },
+          payload_extra: { hallazgo: respuesta.hallazgo },
+        });
+
+        const exp = buildTemplateExplanation({
+          propuesta,
+          estado: "ejecutada",
+          motivos: [],
+          saldo: updatedSaldo,
+        });
+
+        this.transicionarPropuestaInTx({
+          propuesta_id: row.propuesta_id,
+          desde: estadoActual,
+          hacia: "ejecutada",
+          now_iso: nowIso,
+          campos: { referencia_proveedor: refProv, explicacion_json: JSON.stringify(exp) },
+        });
 
         this.audit.appendInTx({
           evento_id: this.nextId("aud"),
@@ -1035,7 +1092,7 @@ export class ProposalOrchestrator {
           billetera_id: row.billetera_id,
           propuesta_id: row.propuesta_id,
           correlacion_id: row.correlacion_id,
-          actor: { tipo: "pombo", id: "pombo_agente" },
+          actor: ACTOR_EXPLICACION_PLANTILLA,
           accion: "explicacion_generada",
           de_estado: "ejecutada",
           a_estado: "ejecutada",
@@ -1048,41 +1105,48 @@ export class ProposalOrchestrator {
       return this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso);
     }
 
-    if (respuesta.hallazgo === "encontrada_rechazada" || respuesta.hallazgo === "no_encontrada") {
-      const updatedSaldo = this.ledger.liberarReserva({
-        billetera_id: propuesta.billetera_id,
-        propuesta_id: propuesta.propuesta_id,
-        evento_auditoria_id: this.nextId("aud"),
-        correlacion_id: row.correlacion_id,
-        now_iso: nowIso,
-        de_estado: estadoActual,
-        a_estado: "fallida",
-        accion_auditoria: "conciliacion_resuelta",
-        actor_auditoria: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
-        payload_extra: {
-          hallazgo: respuesta.hallazgo,
-          motivo_rechazo: respuesta.motivo_rechazo ?? null,
-          referencia_proveedor: respuesta.referencia_proveedor ?? row.referencia_proveedor,
-        },
-      });
-
-      const exp = buildTemplateExplanation({
-        propuesta,
-        estado: "fallida",
-        motivos: [],
-        saldo: updatedSaldo,
-      });
-
+    if (respuesta.hallazgo === "encontrada_rechazada") {
       withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas
-             SET estado = 'fallida', explicacion_json = ?, actualizada_en = ?
-             WHERE propuesta_id = ?`
-          )
-          .run(JSON.stringify(exp), nowIso, row.propuesta_id);
+        const updatedSaldo = this.ledger.liberarReserva({
+          billetera_id: propuesta.billetera_id,
+          propuesta_id: propuesta.propuesta_id,
+          evento_auditoria_id: this.nextId("aud"),
+          correlacion_id: row.correlacion_id,
+          now_iso: nowIso,
+          de_estado: estadoActual,
+          a_estado: "fallida",
+          accion_auditoria: "conciliacion_resuelta",
+          actor_auditoria: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
+          payload_extra: {
+            hallazgo: respuesta.hallazgo,
+            motivo_rechazo: respuesta.motivo_rechazo ?? null,
+            referencia_proveedor: respuesta.referencia_proveedor ?? row.referencia_proveedor,
+          },
+        });
+
+        const exp = buildTemplateExplanation({
+          propuesta,
+          estado: "fallida",
+          motivos: [],
+          saldo: updatedSaldo,
+        });
+
+        this.transicionarPropuestaInTx({
+          propuesta_id: row.propuesta_id,
+          desde: estadoActual,
+          hacia: "fallida",
+          now_iso: nowIso,
+          campos: { explicacion_json: JSON.stringify(exp) },
+        });
       });
 
+      return this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso);
+    }
+
+    if (respuesta.hallazgo === "no_encontrada") {
+      // D9 y 02-flujos F5: la cotización nunca se confirmó. Se repite el mismo confirm con la misma
+      // referencia_proveedor (intento siguiente), nunca una cotización nueva y nunca se libera a ciegas.
+      await this.reintentarConfirmTrasNoEncontrada(actor, row, propuesta, nowIso);
       return this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso);
     }
 
@@ -1091,13 +1155,13 @@ export class ProposalOrchestrator {
       const nextAttempts = row.intentos_conciliacion + 1;
       const refProv = respuesta.referencia_proveedor ?? row.referencia_proveedor;
       withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas
-             SET estado = 'pendiente_proveedor', referencia_proveedor = ?, intentos_conciliacion = ?, actualizada_en = ?
-             WHERE propuesta_id = ?`
-          )
-          .run(refProv, nextAttempts, nowIso, row.propuesta_id);
+        this.transicionarPropuestaInTx({
+          propuesta_id: row.propuesta_id,
+          desde: estadoActual,
+          hacia: "pendiente_proveedor",
+          now_iso: nowIso,
+          campos: { referencia_proveedor: refProv, intentos_conciliacion: nextAttempts },
+        });
 
         if (estadoActual === "incierta") {
           this.audit.appendInTx({
@@ -1131,13 +1195,13 @@ export class ProposalOrchestrator {
     const nextState: EstadoPropuesta = exhausted ? "requiere_revision" : estadoActual;
 
     withImmediateTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `UPDATE propuestas
-           SET estado = ?, intentos_conciliacion = ?, actualizada_en = ?
-           WHERE propuesta_id = ?`
-        )
-        .run(nextState, nextAttempts, nowIso, row.propuesta_id);
+      this.transicionarPropuestaInTx({
+        propuesta_id: row.propuesta_id,
+        desde: estadoActual,
+        hacia: nextState,
+        now_iso: nowIso,
+        campos: { intentos_conciliacion: nextAttempts },
+      });
 
       if (exhausted) {
         this.audit.appendInTx({
@@ -1192,64 +1256,68 @@ export class ProposalOrchestrator {
         propuesta.contraparte?.contacto_id ??
         propuesta.categoria;
 
-      const updatedSaldo = this.ledger.confirmarReservaComoDebito({
-        billetera_id: propuesta.billetera_id,
-        propuesta_id: propuesta.propuesta_id,
-        movimiento_id: this.nextId("mov"),
-        tipo_movimiento: propuesta.tipo === "transferencia_p2p" ? "transferencia_p2p" : "compra",
-        etiqueta,
-        referencia_proveedor: refProv,
-        evento_auditoria_id: this.nextId("aud"),
-        correlacion_id: row.correlacion_id,
-        now_iso: nowIso,
-        de_estado: "requiere_revision",
-        a_estado: "ejecutada",
-        accion_auditoria: "resolucion_manual",
-        actor_auditoria: actorDecision,
-        payload_extra: { resolucion: "confirmar" },
-      });
-
-      const exp = buildTemplateExplanation({
-        propuesta,
-        estado: "ejecutada",
-        motivos: [],
-        saldo: updatedSaldo,
-      });
-
       withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas SET estado = 'ejecutada', explicacion_json = ?, actualizada_en = ? WHERE propuesta_id = ?`
-          )
-          .run(JSON.stringify(exp), nowIso, row.propuesta_id);
+        const updatedSaldo = this.ledger.confirmarReservaComoDebito({
+          billetera_id: propuesta.billetera_id,
+          propuesta_id: propuesta.propuesta_id,
+          movimiento_id: this.nextId("mov"),
+          tipo_movimiento: propuesta.tipo === "transferencia_p2p" ? "transferencia_p2p" : "compra",
+          etiqueta,
+          referencia_proveedor: refProv,
+          evento_auditoria_id: this.nextId("aud"),
+          correlacion_id: row.correlacion_id,
+          now_iso: nowIso,
+          de_estado: "requiere_revision",
+          a_estado: "ejecutada",
+          accion_auditoria: "resolucion_manual",
+          actor_auditoria: actorDecision,
+          payload_extra: { resolucion: "confirmar" },
+        });
+
+        const exp = buildTemplateExplanation({
+          propuesta,
+          estado: "ejecutada",
+          motivos: [],
+          saldo: updatedSaldo,
+        });
+
+        this.transicionarPropuestaInTx({
+          propuesta_id: row.propuesta_id,
+          desde: "requiere_revision",
+          hacia: "ejecutada",
+          now_iso: nowIso,
+          campos: { explicacion_json: JSON.stringify(exp) },
+        });
       });
     } else {
-      const updatedSaldo = this.ledger.liberarReserva({
-        billetera_id: propuesta.billetera_id,
-        propuesta_id: propuesta.propuesta_id,
-        evento_auditoria_id: this.nextId("aud"),
-        correlacion_id: row.correlacion_id,
-        now_iso: nowIso,
-        de_estado: "requiere_revision",
-        a_estado: "fallida",
-        accion_auditoria: "resolucion_manual",
-        actor_auditoria: actorDecision,
-        payload_extra: { resolucion: "liberar" },
-      });
-
-      const exp = buildTemplateExplanation({
-        propuesta,
-        estado: "fallida",
-        motivos: [],
-        saldo: updatedSaldo,
-      });
-
       withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas SET estado = 'fallida', explicacion_json = ?, actualizada_en = ? WHERE propuesta_id = ?`
-          )
-          .run(JSON.stringify(exp), nowIso, row.propuesta_id);
+        const updatedSaldo = this.ledger.liberarReserva({
+          billetera_id: propuesta.billetera_id,
+          propuesta_id: propuesta.propuesta_id,
+          evento_auditoria_id: this.nextId("aud"),
+          correlacion_id: row.correlacion_id,
+          now_iso: nowIso,
+          de_estado: "requiere_revision",
+          a_estado: "fallida",
+          accion_auditoria: "resolucion_manual",
+          actor_auditoria: actorDecision,
+          payload_extra: { resolucion: "liberar" },
+        });
+
+        const exp = buildTemplateExplanation({
+          propuesta,
+          estado: "fallida",
+          motivos: [],
+          saldo: updatedSaldo,
+        });
+
+        this.transicionarPropuestaInTx({
+          propuesta_id: row.propuesta_id,
+          desde: "requiere_revision",
+          hacia: "fallida",
+          now_iso: nowIso,
+          campos: { explicacion_json: JSON.stringify(exp) },
+        });
       });
     }
 
@@ -1443,16 +1511,25 @@ export class ProposalOrchestrator {
     // Reserva tardia con 1 reintento en caso de saldo_cambiado concurrente (con reevaluacion previa).
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        reservedSaldo = this.ledger.reservarFondos({
-          billetera_id: propuesta.billetera_id,
-          propuesta_id: propuesta.propuesta_id,
-          unidades_menores: propuesta.monto.unidades_menores,
-          saldo_version_esperada: expectedVersion,
-          evento_auditoria_id: this.nextId("aud"),
-          correlacion_id: correlacionId,
-          now_iso: nowIso,
-          de_estado: "aprobada",
-          a_estado: "reservada",
+        reservedSaldo = withImmediateTransaction(this.db, () => {
+          const saldoReservado = this.ledger.reservarFondos({
+            billetera_id: propuesta.billetera_id,
+            propuesta_id: propuesta.propuesta_id,
+            unidades_menores: propuesta.monto.unidades_menores,
+            saldo_version_esperada: expectedVersion,
+            evento_auditoria_id: this.nextId("aud"),
+            correlacion_id: correlacionId,
+            now_iso: nowIso,
+            de_estado: "aprobada",
+            a_estado: "reservada",
+          });
+          this.transicionarPropuestaInTx({
+            propuesta_id: propuesta.propuesta_id,
+            desde: "aprobada",
+            hacia: "reservada",
+            now_iso: nowIso,
+          });
+          return saldoReservado;
         });
         break;
       } catch (error) {
@@ -1501,18 +1578,40 @@ export class ProposalOrchestrator {
         }
 
         const freshSaldo = this.ledger.obtenerSaldo(actor, propuesta.billetera_id);
+        const motivosFallo: CodigoMotivo[] =
+          error instanceof DomainError && error.codigo === "saldo_insuficiente" ? ["saldo_insuficiente"] : [];
         const exp = buildTemplateExplanation({
           propuesta,
           estado: "fallida",
-          motivos: error instanceof DomainError && error.codigo === "saldo_insuficiente" ? ["saldo_insuficiente"] : [],
+          motivos: motivosFallo,
           saldo: freshSaldo,
         });
         withImmediateTransaction(this.db, () => {
-          this.db
-            .prepare(
-              `UPDATE propuestas SET estado = 'fallida', explicacion_json = ?, actualizada_en = ? WHERE propuesta_id = ?`
-            )
-            .run(JSON.stringify(exp), nowIso, propuesta.propuesta_id);
+          this.transicionarPropuestaInTx({
+            propuesta_id: propuesta.propuesta_id,
+            desde: "aprobada",
+            hacia: "fallida",
+            now_iso: nowIso,
+            campos: { explicacion_json: JSON.stringify(exp) },
+          });
+          this.audit.appendInTx({
+            evento_id: this.nextId("aud"),
+            ts: nowIso,
+            familia_id: propuesta.familia_id,
+            billetera_id: propuesta.billetera_id,
+            propuesta_id: propuesta.propuesta_id,
+            correlacion_id: correlacionId,
+            actor: { tipo: "sistema", id: "orquestador" },
+            accion: "ejecucion_rechazada",
+            de_estado: "aprobada",
+            a_estado: "fallida",
+            motivos: motivosFallo,
+            payload: {
+              motivo: "reserva_fallida",
+              codigo_error: error instanceof DomainError ? error.codigo : "error_interno",
+            },
+            explicacion: null,
+          });
         });
         return;
       }
@@ -1521,12 +1620,6 @@ export class ProposalOrchestrator {
     if (!reservedSaldo) {
       return;
     }
-
-    withImmediateTransaction(this.db, () => {
-      this.db
-        .prepare("UPDATE propuestas SET estado = 'reservada', actualizada_en = ? WHERE propuesta_id = ?")
-        .run(nowIso, propuesta.propuesta_id);
-    });
 
     const claveExec = `bk-exec-${propuesta.propuesta_id}`;
     const operacion: SolicitudEjecucion["operacion"] =
@@ -1550,9 +1643,18 @@ export class ProposalOrchestrator {
     };
 
     withImmediateTransaction(this.db, () => {
-      this.db
-        .prepare("UPDATE propuestas SET estado = 'ejecutando', actualizada_en = ? WHERE propuesta_id = ?")
-        .run(nowIso, propuesta.propuesta_id);
+      this.transicionarPropuestaInTx({
+        propuesta_id: propuesta.propuesta_id,
+        desde: "reservada",
+        hacia: "ejecutando",
+        now_iso: nowIso,
+      });
+      this.ledger.actualizarEstadoReservaActivaInTx({
+        billetera_id: propuesta.billetera_id,
+        propuesta_id: propuesta.propuesta_id,
+        estado_ejecucion: "ejecutando",
+        now_iso: nowIso,
+      });
 
       this.audit.appendInTx({
         evento_id: this.nextId("aud"),
@@ -1573,13 +1675,6 @@ export class ProposalOrchestrator {
         },
         explicacion: null,
       });
-    });
-
-    this.ledger.actualizarEstadoReservaActivaInTx({
-      billetera_id: propuesta.billetera_id,
-      propuesta_id: propuesta.propuesta_id,
-      estado_ejecucion: "ejecutando",
-      now_iso: nowIso,
     });
 
     let cotizacion: CotizacionEjecucion;
@@ -1648,6 +1743,12 @@ export class ProposalOrchestrator {
     const quoteMatch = verifyQuoteMatchesExpectedAmount(propuesta.monto, cotizacion.monto);
     if (!quoteMatch.matches) {
       withImmediateTransaction(this.db, () => {
+        this.transicionarPropuestaInTx({
+          propuesta_id: propuesta.propuesta_id,
+          desde: "ejecutando",
+          hacia: "fallida",
+          now_iso: nowIso,
+        });
         this.audit.appendInTx({
           evento_id: this.nextId("aud"),
           ts: nowIso,
@@ -1668,32 +1769,34 @@ export class ProposalOrchestrator {
           },
           explicacion: null,
         });
-      });
 
-      const freedSaldo = this.ledger.liberarReserva({
-        billetera_id: propuesta.billetera_id,
-        propuesta_id: propuesta.propuesta_id,
-        evento_auditoria_id: this.nextId("aud"),
-        correlacion_id: correlacionId,
-        now_iso: nowIso,
-        de_estado: "fallida",
-        a_estado: "fallida",
-        payload_extra: { motivo: "cotizacion_monto_distinto" },
-      });
+        const freedSaldo = this.ledger.liberarReserva({
+          billetera_id: propuesta.billetera_id,
+          propuesta_id: propuesta.propuesta_id,
+          evento_auditoria_id: this.nextId("aud"),
+          correlacion_id: correlacionId,
+          now_iso: nowIso,
+          de_estado: "fallida",
+          a_estado: "fallida",
+          payload_extra: { motivo: "cotizacion_monto_distinto" },
+        });
 
-      const exp = buildTemplateExplanation({
-        propuesta,
-        estado: "fallida",
-        motivos: [],
-        saldo: freedSaldo,
-      });
-      withImmediateTransaction(this.db, () => {
+        const exp = buildTemplateExplanation({
+          propuesta,
+          estado: "fallida",
+          motivos: [],
+          saldo: freedSaldo,
+        });
         this.db
-          .prepare(
-            "UPDATE propuestas SET estado = 'fallida', explicacion_json = ?, actualizada_en = ? WHERE propuesta_id = ?"
-          )
-          .run(JSON.stringify(exp), nowIso, propuesta.propuesta_id);
+          .prepare("UPDATE propuestas SET explicacion_json = ? WHERE propuesta_id = ?")
+          .run(JSON.stringify(exp), propuesta.propuesta_id);
       });
+      return;
+    }
+
+    // Guardia previa al confirm (03-estados §6): entre cotizar y confirmar pudo congelarse la billetera,
+    // cambiar la propuesta o la reserva, o vencer la cotización.
+    if (!this.verificarGuardiaPreConfirm({ actor, propuesta, cotizacion, correlacionId, nowIso, desde: "ejecutando" })) {
       return;
     }
 
@@ -1767,9 +1870,12 @@ export class ProposalOrchestrator {
       }
 
       withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare("UPDATE propuestas SET estado = 'incierta', actualizada_en = ? WHERE propuesta_id = ?")
-          .run(nowIso, propuesta.propuesta_id);
+        this.transicionarPropuestaInTx({
+          propuesta_id: propuesta.propuesta_id,
+          desde: "ejecutando",
+          hacia: "incierta",
+          now_iso: nowIso,
+        });
 
         this.audit.appendInTx({
           evento_id: this.nextId("aud"),
@@ -1808,8 +1914,10 @@ export class ProposalOrchestrator {
     cotizacion: CotizacionEjecucion;
     resultado: ResultadoEjecucion;
     nowIso: string;
+    desde?: EstadoPropuesta;
   }): Promise<void> {
     const { propuesta, correlacionId, cotizacion, resultado, nowIso } = params;
+    const desde: EstadoPropuesta = params.desde ?? "ejecutando";
     const refProv = resultado.referencia_proveedor ?? cotizacion.referencia_proveedor;
 
     if (resultado.resultado === "confirmado") {
@@ -1819,44 +1927,41 @@ export class ProposalOrchestrator {
         propuesta.contraparte?.contacto_id ??
         propuesta.categoria;
 
-      const updatedSaldo = this.ledger.confirmarReservaComoDebito({
-        billetera_id: propuesta.billetera_id,
-        propuesta_id: propuesta.propuesta_id,
-        movimiento_id: this.nextId("mov"),
-        tipo_movimiento: propuesta.tipo === "transferencia_p2p" ? "transferencia_p2p" : "compra",
-        etiqueta,
-        referencia_proveedor: refProv,
-        evento_auditoria_id: this.nextId("aud"),
-        correlacion_id: correlacionId,
-        now_iso: nowIso,
-        de_estado: "ejecutando",
-        a_estado: "ejecutada",
-        actor_auditoria: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
-        comision: resultado.comision ?? cotizacion.comision,
-      });
-
-      const exp = buildTemplateExplanation({
-        propuesta,
-        estado: "ejecutada",
-        motivos: [],
-        saldo: updatedSaldo,
-      });
-
       withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas
-             SET estado = 'ejecutada', referencia_proveedor = ?, ultimo_resultado_ejecucion_json = ?,
-                 explicacion_json = ?, actualizada_en = ?
-             WHERE propuesta_id = ?`
-          )
-          .run(
-            refProv,
-            JSON.stringify(resultado),
-            JSON.stringify(exp),
-            nowIso,
-            propuesta.propuesta_id
-          );
+        const updatedSaldo = this.ledger.confirmarReservaComoDebito({
+          billetera_id: propuesta.billetera_id,
+          propuesta_id: propuesta.propuesta_id,
+          movimiento_id: this.nextId("mov"),
+          tipo_movimiento: propuesta.tipo === "transferencia_p2p" ? "transferencia_p2p" : "compra",
+          etiqueta,
+          referencia_proveedor: refProv,
+          evento_auditoria_id: this.nextId("aud"),
+          correlacion_id: correlacionId,
+          now_iso: nowIso,
+          de_estado: desde,
+          a_estado: "ejecutada",
+          actor_auditoria: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
+          comision: resultado.comision ?? cotizacion.comision,
+        });
+
+        const exp = buildTemplateExplanation({
+          propuesta,
+          estado: "ejecutada",
+          motivos: [],
+          saldo: updatedSaldo,
+        });
+
+        this.transicionarPropuestaInTx({
+          propuesta_id: propuesta.propuesta_id,
+          desde,
+          hacia: "ejecutada",
+          now_iso: nowIso,
+          campos: {
+            referencia_proveedor: refProv,
+            ultimo_resultado_ejecucion_json: JSON.stringify(resultado),
+            explicacion_json: JSON.stringify(exp),
+          },
+        });
 
         this.audit.appendInTx({
           evento_id: this.nextId("aud"),
@@ -1865,7 +1970,7 @@ export class ProposalOrchestrator {
           billetera_id: propuesta.billetera_id,
           propuesta_id: propuesta.propuesta_id,
           correlacion_id: correlacionId,
-          actor: { tipo: "pombo", id: "pombo_agente" },
+          actor: ACTOR_EXPLICACION_PLANTILLA,
           accion: "explicacion_generada",
           de_estado: "ejecutada",
           a_estado: "ejecutada",
@@ -1888,7 +1993,7 @@ export class ProposalOrchestrator {
           correlacion_id: correlacionId,
           actor: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
           accion: "ejecucion_rechazada",
-          de_estado: "ejecutando",
+          de_estado: desde,
           a_estado: "fallida",
           motivos: [],
           payload: {
@@ -1897,40 +2002,35 @@ export class ProposalOrchestrator {
           },
           explicacion: null,
         });
-      });
 
-      const freedSaldo = this.ledger.liberarReserva({
-        billetera_id: propuesta.billetera_id,
-        propuesta_id: propuesta.propuesta_id,
-        evento_auditoria_id: this.nextId("aud"),
-        correlacion_id: correlacionId,
-        now_iso: nowIso,
-        de_estado: "fallida",
-        a_estado: "fallida",
-      });
+        const freedSaldo = this.ledger.liberarReserva({
+          billetera_id: propuesta.billetera_id,
+          propuesta_id: propuesta.propuesta_id,
+          evento_auditoria_id: this.nextId("aud"),
+          correlacion_id: correlacionId,
+          now_iso: nowIso,
+          de_estado: "fallida",
+          a_estado: "fallida",
+        });
 
-      const exp = buildTemplateExplanation({
-        propuesta,
-        estado: "fallida",
-        motivos: [],
-        saldo: freedSaldo,
-      });
+        const exp = buildTemplateExplanation({
+          propuesta,
+          estado: "fallida",
+          motivos: [],
+          saldo: freedSaldo,
+        });
 
-      withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas
-             SET estado = 'fallida', referencia_proveedor = ?, ultimo_resultado_ejecucion_json = ?,
-                 explicacion_json = ?, actualizada_en = ?
-             WHERE propuesta_id = ?`
-          )
-          .run(
-            refProv,
-            JSON.stringify(resultado),
-            JSON.stringify(exp),
-            nowIso,
-            propuesta.propuesta_id
-          );
+        this.transicionarPropuestaInTx({
+          propuesta_id: propuesta.propuesta_id,
+          desde,
+          hacia: "fallida",
+          now_iso: nowIso,
+          campos: {
+            referencia_proveedor: refProv,
+            ultimo_resultado_ejecucion_json: JSON.stringify(resultado),
+            explicacion_json: JSON.stringify(exp),
+          },
+        });
       });
       return;
     }
@@ -1938,14 +2038,16 @@ export class ProposalOrchestrator {
     if (resultado.resultado === "pendiente_proveedor") {
       // Mantiene reserva activa hasta conciliar liquidacion o aprobacion del titular en Belo.
       withImmediateTransaction(this.db, () => {
-        this.db
-          .prepare(
-            `UPDATE propuestas
-             SET estado = 'pendiente_proveedor', referencia_proveedor = ?,
-                 ultimo_resultado_ejecucion_json = ?, actualizada_en = ?
-             WHERE propuesta_id = ?`
-          )
-          .run(refProv, JSON.stringify(resultado), nowIso, propuesta.propuesta_id);
+        this.transicionarPropuestaInTx({
+          propuesta_id: propuesta.propuesta_id,
+          desde,
+          hacia: "pendiente_proveedor",
+          now_iso: nowIso,
+          campos: {
+            referencia_proveedor: refProv,
+            ultimo_resultado_ejecucion_json: JSON.stringify(resultado),
+          },
+        });
 
         this.audit.appendInTx({
           evento_id: this.nextId("aud"),
@@ -1956,7 +2058,7 @@ export class ProposalOrchestrator {
           correlacion_id: correlacionId,
           actor: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
           accion: "ejecucion_pendiente",
-          de_estado: "ejecutando",
+          de_estado: desde,
           a_estado: "pendiente_proveedor",
           motivos: [],
           comision: resultado.comision ?? cotizacion.comision,
@@ -1973,14 +2075,16 @@ export class ProposalOrchestrator {
 
     // resultado === "incierto": mantiene la reserva retenida (D9) hasta conciliar por referencia_proveedor.
     withImmediateTransaction(this.db, () => {
-      this.db
-        .prepare(
-          `UPDATE propuestas
-           SET estado = 'incierta', referencia_proveedor = ?,
-               ultimo_resultado_ejecucion_json = ?, actualizada_en = ?
-           WHERE propuesta_id = ?`
-        )
-        .run(refProv, JSON.stringify(resultado), nowIso, propuesta.propuesta_id);
+      this.transicionarPropuestaInTx({
+        propuesta_id: propuesta.propuesta_id,
+        desde,
+        hacia: "incierta",
+        now_iso: nowIso,
+        campos: {
+          referencia_proveedor: refProv,
+          ultimo_resultado_ejecucion_json: JSON.stringify(resultado),
+        },
+      });
 
       this.audit.appendInTx({
         evento_id: this.nextId("aud"),
@@ -1991,12 +2095,271 @@ export class ProposalOrchestrator {
         correlacion_id: correlacionId,
         actor: { tipo: "proveedor", id: `belo_${this.belo.mode}` },
         accion: "ejecucion_incierta",
-        de_estado: "ejecutando",
+        de_estado: desde,
         a_estado: "incierta",
         motivos: [],
         payload: {
           referencia_proveedor: refProv,
           causa_incertidumbre: resultado.causa_incertidumbre,
+        },
+        explicacion: null,
+      });
+    });
+  }
+
+  /**
+   * Guardia previa al confirm (03-estados §6, D9). Justo antes de confirmar revalida, en una sola
+   * transacción, lo que pudo cambiar desde la cotización: estado y hash de la propuesta, billetera
+   * activa, reserva activa por el mismo monto y vigencia de la cotización. Si algo no se cumple, no
+   * confirma: audita `ejecucion_rechazada` con el motivo, libera la reserva si sigue activa y deja la
+   * propuesta en `fallida`. Devuelve true solo si se puede confirmar.
+   */
+  private verificarGuardiaPreConfirm(params: {
+    actor: ActorSession;
+    propuesta: Propuesta;
+    cotizacion: CotizacionEjecucion;
+    correlacionId: string;
+    nowIso: string;
+    desde: EstadoPropuesta;
+  }): boolean {
+    const { actor, propuesta, cotizacion, correlacionId, nowIso, desde } = params;
+    return withImmediateTransaction(this.db, () => {
+      const row = this.getPropuestaRowOrNotFound(propuesta.propuesta_id);
+      const saldo = this.ledger.obtenerSaldo(actor, propuesta.billetera_id);
+      const reserva = saldo.reservas_activas.find((r) => r.propuesta_id === propuesta.propuesta_id);
+
+      let motivo: string | null = null;
+      const motivos: CodigoMotivo[] = [];
+      if (row.estado !== desde) {
+        motivo = "estado_propuesta_cambiado";
+      } else if (row.hash_propuesta !== computeProposalHash(propuesta)) {
+        motivo = "hash_propuesta_cambiado";
+      } else if (saldo.estado_billetera !== "activa") {
+        motivo = "billetera_congelada";
+        motivos.push("billetera_congelada");
+      } else if (!reserva || reserva.unidades_menores !== propuesta.monto.unidades_menores) {
+        motivo = "reserva_ausente";
+      } else if (
+        // La vigencia se mide con el reloj en el momento del confirm, no con la hora de inicio del pedido.
+        Date.parse(cotizacion.expira_en) <= Math.max(Date.parse(nowIso), this.clock().getTime())
+      ) {
+        motivo = "cotizacion_vencida";
+      }
+
+      if (!motivo) {
+        return true;
+      }
+      if (row.estado !== desde) {
+        // Otro proceso ya movió la propuesta: no se toca nada más.
+        return false;
+      }
+
+      this.transicionarPropuestaInTx({
+        propuesta_id: propuesta.propuesta_id,
+        desde,
+        hacia: "fallida",
+        now_iso: nowIso,
+      });
+      this.audit.appendInTx({
+        evento_id: this.nextId("aud"),
+        ts: nowIso,
+        familia_id: propuesta.familia_id,
+        billetera_id: propuesta.billetera_id,
+        propuesta_id: propuesta.propuesta_id,
+        correlacion_id: correlacionId,
+        actor: { tipo: "sistema", id: "orquestador" },
+        accion: "ejecucion_rechazada",
+        de_estado: desde,
+        a_estado: "fallida",
+        motivos,
+        payload: {
+          motivo,
+          fase: "confirmar",
+          referencia_proveedor: cotizacion.referencia_proveedor,
+        },
+        explicacion: null,
+      });
+
+      const saldoFinal = reserva
+        ? this.ledger.liberarReserva({
+            billetera_id: propuesta.billetera_id,
+            propuesta_id: propuesta.propuesta_id,
+            evento_auditoria_id: this.nextId("aud"),
+            correlacion_id: correlacionId,
+            now_iso: nowIso,
+            de_estado: "fallida",
+            a_estado: "fallida",
+            payload_extra: { motivo },
+          })
+        : saldo;
+      const exp = buildTemplateExplanation({ propuesta, estado: "fallida", motivos, saldo: saldoFinal });
+      this.db
+        .prepare("UPDATE propuestas SET explicacion_json = ? WHERE propuesta_id = ?")
+        .run(JSON.stringify(exp), propuesta.propuesta_id);
+      return false;
+    });
+  }
+
+  /**
+   * Conciliación con hallazgo `no_encontrada` (02-flujos F5, D9): la cotización nunca se confirmó en el
+   * proveedor. Se repite el mismo confirm con la misma `referencia_proveedor` y el intento siguiente,
+   * nunca una cotización nueva. La reserva se conserva hasta que el resultado la resuelva; si los
+   * intentos se agotan sin resolver, la propuesta pasa a `requiere_revision`.
+   */
+  private async reintentarConfirmTrasNoEncontrada(
+    actor: ActorSession,
+    row: PropuestaRow,
+    propuesta: Propuesta,
+    nowIso: string
+  ): Promise<void> {
+    const desde = row.estado;
+    const intentosConciliacion = row.intentos_conciliacion + 1;
+
+    if (!row.cotizacion_json || !row.referencia_proveedor) {
+      this.marcarConciliacionAgotada(row, intentosConciliacion, "no_encontrada", nowIso);
+      return;
+    }
+    const cotizacion = JSON.parse(row.cotizacion_json) as CotizacionEjecucion;
+
+    if (!this.verificarGuardiaPreConfirm({ actor, propuesta, cotizacion, correlacionId: row.correlacion_id, nowIso, desde })) {
+      return;
+    }
+
+    const intento = intentosConciliacion + 1;
+    const claveExec = `bk-exec-${propuesta.propuesta_id}`;
+    withImmediateTransaction(this.db, () => {
+      this.transicionarPropuestaInTx({
+        propuesta_id: row.propuesta_id,
+        desde,
+        hacia: desde,
+        now_iso: nowIso,
+        campos: { intentos_conciliacion: intentosConciliacion },
+      });
+      this.audit.appendInTx({
+        evento_id: this.nextId("aud"),
+        ts: nowIso,
+        familia_id: row.familia_id,
+        billetera_id: row.billetera_id,
+        propuesta_id: row.propuesta_id,
+        correlacion_id: row.correlacion_id,
+        actor: { tipo: "sistema", id: "orquestador" },
+        accion: "ejecucion_solicitada",
+        de_estado: desde,
+        a_estado: desde,
+        motivos: [],
+        payload: {
+          clave_idempotencia: claveExec,
+          intento,
+          fase: "confirmar",
+          referencia_proveedor: cotizacion.referencia_proveedor,
+          hallazgo_previo: "no_encontrada",
+        },
+        explicacion: null,
+      });
+    });
+
+    const confirmRequest: SolicitudEjecucion = {
+      schema_version: "1.1.0",
+      tipo_mensaje: "solicitud_ejecucion",
+      operacion: propuesta.tipo === "transferencia_p2p" ? "transferir" : "pagar_comercio",
+      fase: "confirmar",
+      referencia_proveedor: cotizacion.referencia_proveedor,
+      clave_idempotencia: claveExec,
+      referencia_externa: propuesta.propuesta_id,
+      propuesta_id: propuesta.propuesta_id,
+      billetera_id: propuesta.billetera_id,
+      monto: propuesta.monto,
+      ...(propuesta.comercio ? { comercio: propuesta.comercio } : {}),
+      ...(propuesta.contraparte ? { contraparte: propuesta.contraparte } : {}),
+      intento,
+      plazo_ms: 5000,
+      solicitada_en: nowIso,
+    };
+
+    const decisionInicial = this.getDecisionOrNull(row.decision_inicial_id)!;
+    const requiereAprobacion = decisionInicial.resultado_final === "PEDIR_APROBACION";
+    let resultado: ResultadoEjecucion | null = null;
+    try {
+      const raw = await executeThroughOrchestratorGuard(
+        this.belo,
+        {
+          decisionInicial,
+          aprobacion: requiereAprobacion ? this.approvals.obtenerPorPropuestaId(row.propuesta_id) : null,
+          decisionReevaluacion: requiereAprobacion ? this.getDecisionOrNull(row.decision_reevaluacion_id) : null,
+          nowIso,
+        },
+        confirmRequest
+      );
+      if (raw.tipo_mensaje === "resultado_ejecucion") {
+        resultado = raw;
+      }
+    } catch (error) {
+      if (error instanceof ExecutionGuardError) {
+        // La autorización ya no está vigente: el confirm no sale y la cotización nunca se confirmó,
+        // así que liberar no deshace ningún cobro.
+        await this.handlePreConfirmFailure({
+          propuesta,
+          correlacionId: row.correlacion_id,
+          nowIso,
+          isNotSent: true,
+          reason: error.message,
+          desde,
+        });
+        return;
+      }
+      // Transporte: la propuesta sigue en su estado con la reserva retenida.
+    }
+
+    if (resultado) {
+      await this.applyExecutionOutcome({
+        propuesta,
+        correlacionId: row.correlacion_id,
+        cotizacion,
+        resultado,
+        nowIso,
+        desde,
+      });
+    }
+
+    const actual = this.getPropuestaRowOrNotFound(row.propuesta_id);
+    if (
+      (actual.estado === "incierta" || actual.estado === "pendiente_proveedor") &&
+      actual.intentos_conciliacion >= this.maxReconciliationAttempts
+    ) {
+      this.marcarConciliacionAgotada(actual, actual.intentos_conciliacion, "no_encontrada", nowIso);
+    }
+  }
+
+  private marcarConciliacionAgotada(
+    row: PropuestaRow,
+    intentos: number,
+    hallazgo: RespuestaConsulta["hallazgo"],
+    nowIso: string
+  ): void {
+    withImmediateTransaction(this.db, () => {
+      this.transicionarPropuestaInTx({
+        propuesta_id: row.propuesta_id,
+        desde: row.estado,
+        hacia: "requiere_revision",
+        now_iso: nowIso,
+        campos: { intentos_conciliacion: intentos },
+      });
+      this.audit.appendInTx({
+        evento_id: this.nextId("aud"),
+        ts: nowIso,
+        familia_id: row.familia_id,
+        billetera_id: row.billetera_id,
+        propuesta_id: row.propuesta_id,
+        correlacion_id: row.correlacion_id,
+        actor: { tipo: "sistema", id: "orquestador" },
+        accion: "conciliacion_agotada",
+        de_estado: row.estado,
+        a_estado: "requiere_revision",
+        motivos: [],
+        payload: {
+          intentos,
+          referencia_proveedor: row.referencia_proveedor,
+          hallazgo,
         },
         explicacion: null,
       });
@@ -2009,32 +2372,35 @@ export class ProposalOrchestrator {
     nowIso: string;
     isNotSent: boolean;
     reason: string;
+    desde?: EstadoPropuesta;
   }): Promise<void> {
-    const freed = this.ledger.liberarReserva({
-      billetera_id: params.propuesta.billetera_id,
-      propuesta_id: params.propuesta.propuesta_id,
-      evento_auditoria_id: this.nextId("aud"),
-      correlacion_id: params.correlacionId,
-      now_iso: params.nowIso,
-      de_estado: "ejecutando",
-      a_estado: "fallida",
-      payload_extra: {
-        motivo: params.isNotSent ? "belo_no_enviado" : "cotizacion_fallida",
-        detalle: clampString(params.reason, 200),
-      },
-    });
-    const exp = buildTemplateExplanation({
-      propuesta: params.propuesta,
-      estado: "fallida",
-      motivos: [],
-      saldo: freed,
-    });
     withImmediateTransaction(this.db, () => {
-      this.db
-        .prepare(
-          "UPDATE propuestas SET estado = 'fallida', explicacion_json = ?, actualizada_en = ? WHERE propuesta_id = ?"
-        )
-        .run(JSON.stringify(exp), params.nowIso, params.propuesta.propuesta_id);
+      const freed = this.ledger.liberarReserva({
+        billetera_id: params.propuesta.billetera_id,
+        propuesta_id: params.propuesta.propuesta_id,
+        evento_auditoria_id: this.nextId("aud"),
+        correlacion_id: params.correlacionId,
+        now_iso: params.nowIso,
+        de_estado: params.desde ?? "ejecutando",
+        a_estado: "fallida",
+        payload_extra: {
+          motivo: params.isNotSent ? "belo_no_enviado" : "cotizacion_fallida",
+          detalle: clampString(params.reason, 200),
+        },
+      });
+      const exp = buildTemplateExplanation({
+        propuesta: params.propuesta,
+        estado: "fallida",
+        motivos: [],
+        saldo: freed,
+      });
+      this.transicionarPropuestaInTx({
+        propuesta_id: params.propuesta.propuesta_id,
+        desde: params.desde ?? "ejecutando",
+        hacia: "fallida",
+        now_iso: params.nowIso,
+        campos: { explicacion_json: JSON.stringify(exp) },
+      });
     });
   }
 
@@ -2052,11 +2418,13 @@ export class ProposalOrchestrator {
       saldo,
     });
     withImmediateTransaction(this.db, () => {
-      this.db
-        .prepare(
-          "UPDATE propuestas SET estado = 'bloqueada', explicacion_json = ?, actualizada_en = ? WHERE propuesta_id = ?"
-        )
-        .run(JSON.stringify(exp), nowIso, propuesta.propuesta_id);
+      this.transicionarPropuestaInTx({
+        propuesta_id: propuesta.propuesta_id,
+        desde: "aprobada",
+        hacia: "bloqueada",
+        now_iso: nowIso,
+        campos: { explicacion_json: JSON.stringify(exp) },
+      });
 
       this.audit.appendInTx({
         evento_id: this.nextId("aud"),
@@ -2412,6 +2780,55 @@ export class ProposalOrchestrator {
       .prepare("SELECT ttl_aprobacion_segundos FROM config_familia WHERE familia_id = ?")
       .get(familiaId) as { ttl_aprobacion_segundos: number } | undefined;
     return row?.ttl_aprobacion_segundos ?? DEFAULT_DEMO_APPROVAL_TTL_SECONDS;
+  }
+
+  /**
+   * Transición de estado con compare-and-set (D11, D12): solo avanza si la propuesta sigue en uno de
+   * los estados esperados, y se llama dentro de la misma transacción que su evento de auditoría.
+   * Si otro proceso ya la movió, responde 409 `propuesta_en_proceso` y la transacción se revierte.
+   */
+  private transicionarPropuestaInTx(params: {
+    propuesta_id: string;
+    desde: EstadoPropuesta | readonly EstadoPropuesta[];
+    hacia: EstadoPropuesta;
+    now_iso: string;
+    campos?: Partial<Record<ColumnaPropuestaMutable, string | number | null>>;
+  }): void {
+    if (!isInImmediateTransaction(this.db)) {
+      throw new Error("transicionarPropuestaInTx exige una transacción BEGIN IMMEDIATE abierta.");
+    }
+    const desde = (Array.isArray(params.desde) ? params.desde : [params.desde]) as EstadoPropuesta[];
+    const campos = Object.entries(params.campos ?? {}) as Array<[ColumnaPropuestaMutable, string | number | null]>;
+    for (const [columna] of campos) {
+      if (!COLUMNAS_PROPUESTA_MUTABLES.includes(columna)) {
+        throw new Error(`Columna de propuesta no permitida: ${columna}`);
+      }
+    }
+    const sets = ["estado = ?", ...campos.map(([columna]) => `${columna} = ?`), "actualizada_en = ?"];
+    const res = this.db
+      .prepare(
+        `UPDATE propuestas SET ${sets.join(", ")}
+         WHERE propuesta_id = ? AND estado IN (${desde.map(() => "?").join(", ")})`
+      )
+      .run(
+        params.hacia,
+        ...campos.map(([, valor]) => valor),
+        params.now_iso,
+        params.propuesta_id,
+        ...desde
+      );
+    if (res.changes !== 1) {
+      const actual = this.db
+        .prepare("SELECT estado FROM propuestas WHERE propuesta_id = ?")
+        .get(params.propuesta_id) as { estado: EstadoPropuesta } | undefined;
+      throw new DomainError({
+        codigo: "propuesta_en_proceso",
+        httpStatus: 409,
+        reintentable: true,
+        mensaje: `La propuesta '${params.propuesta_id}' ya no está en ${desde.join(" | ")} (actual: ${actual?.estado ?? "inexistente"}).`,
+        detalle: { estado_actual: actual?.estado ?? null, estado_esperado: desde, estado_destino: params.hacia },
+      });
+    }
   }
 
   private nowIso(): string {
