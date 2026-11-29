@@ -1110,3 +1110,95 @@ describe("BK-11 revisión PR 14", () => {
     );
   });
 });
+
+describe("BK-11 revisión PR 14, ronda 2", () => {
+  async function compraIncierta(h: ReturnType<typeof createTestHarness>, propuestaId: string, idem: string) {
+    h.mockBelo.setExecutionScenario(propuestaId, {
+      outcome: "incierto",
+      causa_incertidumbre: "timeout",
+      final_lookup_hallazgo: "no_encontrada",
+    });
+    const inc = await h.orchestrator.procesarSolicitud(h.hijo, {
+      billetera_id: h.billeteraId,
+      idempotency_key: idem,
+      propuesta_id: propuestaId,
+      tipo: "compra",
+      monto: { unidades_menores: 500000, exponente: 2, moneda: "ARS" },
+      categoria: "juegos",
+      comercio: { nombre: "Tienda Incierta" },
+    });
+    assert.equal(inc.estado, "incierta");
+    assert.equal(inc.saldo.reservado, 500000);
+    return inc;
+  }
+
+  function sinLiberacion(h: ReturnType<typeof createTestHarness>, propuestaId: string) {
+    const eventos = h.audit.listFamilyEvents(h.familiaId).filter((e) => e.propuesta_id === propuestaId);
+    assert.equal(eventos.some((e) => e.accion === "reserva_liberada"), false);
+    assert.equal(eventos.some((e) => e.a_estado === "fallida"), false);
+    const agotada = eventos.find((e) => e.accion === "conciliacion_agotada");
+    assert.ok(agotada, "audita conciliacion_agotada");
+    assert.equal(agotada.de_estado, "incierta");
+    assert.equal(agotada.a_estado, "requiere_revision");
+    return agotada.payload as { motivo?: string };
+  }
+
+  it("Conciliación con la cotización vencida: no confirma ni libera; pasa a requiere_revision con la reserva retenida", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    await compraIncierta(h, "prop_r2_cot_vencida", "idem_r2_cot_vencida_1");
+
+    h.advanceSeconds(3600);
+    const res = await h.orchestrator.conciliarPropuesta(h.titular, { propuesta_id: "prop_r2_cot_vencida" });
+    assert.equal(res.estado, "requiere_revision");
+    assert.equal(res.saldo.reservado, 500000);
+    assert.equal(sinLiberacion(h, "prop_r2_cot_vencida").motivo, "cotizacion_vencida");
+    assert.equal(confirmsEnviados(h, "prop_r2_cot_vencida"), 1);
+    assert.equal(h.audit.verifyFamilyAuditChain(h.familiaId).valid, true);
+  });
+
+  it("Conciliación con la billetera congelada: no confirma ni libera; pasa a requiere_revision con la reserva retenida", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    await compraIncierta(h, "prop_r2_congelada", "idem_r2_congelada_001");
+
+    h.ledger.congelarBilletera(h.titular, {
+      billetera_id: h.billeteraId,
+      evento_auditoria_id: "aud_r2_congelar",
+      correlacion_id: "corr_r2_congelar",
+      now_iso: h.clock().toISOString(),
+    });
+    const res = await h.orchestrator.conciliarPropuesta(h.titular, { propuesta_id: "prop_r2_congelada" });
+    assert.equal(res.estado, "requiere_revision");
+    assert.equal(res.saldo.reservado, 500000);
+    assert.equal(sinLiberacion(h, "prop_r2_congelada").motivo, "billetera_congelada");
+    assert.equal(confirmsEnviados(h, "prop_r2_congelada"), 1);
+  });
+
+  it("Conciliación con la aprobación parental vencida: el confirm no sale y la reserva queda retenida en requiere_revision", async (t) => {
+    const h = createTestHarness();
+    t.after(h.close);
+    h.mockBelo.setExecutionScenario("prop_r2_apr_vencida", {
+      outcome: "incierto",
+      causa_incertidumbre: "timeout",
+      final_lookup_hallazgo: "no_encontrada",
+    });
+    const sol = await pedirPase(h, "prop_r2_apr_vencida", "idem_r2_apr_vencida_1");
+    h.advanceSeconds(30);
+    const inc = await h.orchestrator.decidirAprobacion(h.titular, {
+      aprobacion_id: sol.aprobacion!.aprobacion_id,
+      resultado: "aprobar",
+      hash_propuesta: sol.hash_propuesta,
+      idempotency_key: "idem_dec_r2_apr_venc1",
+    });
+    assert.equal(inc.estado, "incierta");
+
+    // Pasa la vigencia de la aprobación (120 s) pero no la de la cotización (5 min).
+    h.advanceSeconds(150);
+    const res = await h.orchestrator.conciliarPropuesta(h.titular, { propuesta_id: "prop_r2_apr_vencida" });
+    assert.equal(res.estado, "requiere_revision");
+    assert.equal(res.saldo.reservado, 4500000);
+    assert.match(sinLiberacion(h, "prop_r2_apr_vencida").motivo ?? "", /^autorizacion_no_vigente:/);
+    assert.equal(confirmsEnviados(h, "prop_r2_apr_vencida"), 1);
+  });
+});

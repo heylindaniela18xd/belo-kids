@@ -2111,8 +2111,11 @@ export class ProposalOrchestrator {
    * Guardia previa al confirm (03-estados §6, D9). Justo antes de confirmar revalida, en una sola
    * transacción, lo que pudo cambiar desde la cotización: estado y hash de la propuesta, billetera
    * activa, reserva activa por el mismo monto y vigencia de la cotización. Si algo no se cumple, no
-   * confirma: audita `ejecucion_rechazada` con el motivo, libera la reserva si sigue activa y deja la
-   * propuesta en `fallida`. Devuelve true solo si se puede confirmar.
+   * confirma. En la ejecución normal (`alFallar: "fallida"`, el confirm nunca salió) audita
+   * `ejecucion_rechazada`, libera la reserva y deja la propuesta `fallida`. En la conciliación
+   * (`alFallar: "requiere_revision"`) un confirm anterior pudo haber llegado al proveedor, así que no se
+   * libera nada: la propuesta pasa a `requiere_revision` con la reserva retenida (03-estados, D9).
+   * Devuelve true solo si se puede confirmar.
    */
   private verificarGuardiaPreConfirm(params: {
     actor: ActorSession;
@@ -2121,6 +2124,8 @@ export class ProposalOrchestrator {
     correlacionId: string;
     nowIso: string;
     desde: EstadoPropuesta;
+    alFallar?: "fallida" | "requiere_revision";
+    intentosConciliacion?: number;
   }): boolean {
     const { actor, propuesta, cotizacion, correlacionId, nowIso, desde } = params;
     return withImmediateTransaction(this.db, () => {
@@ -2151,6 +2156,17 @@ export class ProposalOrchestrator {
       }
       if (row.estado !== desde) {
         // Otro proceso ya movió la propuesta: no se toca nada más.
+        return false;
+      }
+
+      if (params.alFallar === "requiere_revision") {
+        this.marcarConciliacionAgotada(
+          row,
+          params.intentosConciliacion ?? row.intentos_conciliacion + 1,
+          "no_encontrada",
+          nowIso,
+          motivo
+        );
         return false;
       }
 
@@ -2221,7 +2237,18 @@ export class ProposalOrchestrator {
     }
     const cotizacion = JSON.parse(row.cotizacion_json) as CotizacionEjecucion;
 
-    if (!this.verificarGuardiaPreConfirm({ actor, propuesta, cotizacion, correlacionId: row.correlacion_id, nowIso, desde })) {
+    if (
+      !this.verificarGuardiaPreConfirm({
+        actor,
+        propuesta,
+        cotizacion,
+        correlacionId: row.correlacion_id,
+        nowIso,
+        desde,
+        alFallar: "requiere_revision",
+        intentosConciliacion,
+      })
+    ) {
       return;
     }
 
@@ -2295,16 +2322,15 @@ export class ProposalOrchestrator {
       }
     } catch (error) {
       if (error instanceof ExecutionGuardError) {
-        // La autorización ya no está vigente: el confirm no sale y la cotización nunca se confirmó,
-        // así que liberar no deshace ningún cobro.
-        await this.handlePreConfirmFailure({
-          propuesta,
-          correlacionId: row.correlacion_id,
+        // La autorización ya no está vigente: este confirm no sale, pero el original pudo haber llegado
+        // al proveedor. No se libera nada: requiere_revision con la reserva retenida.
+        this.marcarConciliacionAgotada(
+          this.getPropuestaRowOrNotFound(row.propuesta_id),
+          intentosConciliacion,
+          "no_encontrada",
           nowIso,
-          isNotSent: true,
-          reason: error.message,
-          desde,
-        });
+          `autorizacion_no_vigente:${error.code}`
+        );
         return;
       }
       // Transporte: la propuesta sigue en su estado con la reserva retenida.
@@ -2334,7 +2360,8 @@ export class ProposalOrchestrator {
     row: PropuestaRow,
     intentos: number,
     hallazgo: RespuestaConsulta["hallazgo"],
-    nowIso: string
+    nowIso: string,
+    motivo?: string
   ): void {
     withImmediateTransaction(this.db, () => {
       this.transicionarPropuestaInTx({
@@ -2360,6 +2387,7 @@ export class ProposalOrchestrator {
           intentos,
           referencia_proveedor: row.referencia_proveedor,
           hallazgo,
+          ...(motivo ? { motivo } : {}),
         },
         explicacion: null,
       });
