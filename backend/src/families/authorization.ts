@@ -23,6 +23,12 @@ export type CodigoErrorDominio =
   | "idempotency_key_requerida"
   | "idempotency_key_reuse"
   | "hash_no_coincide"
+  | "propuesta_en_proceso"
+  | "ya_decidida"
+  | "aprobacion_expirada"
+  | "proveedor_no_disponible"
+  | "pombo_no_disponible"
+  | "rate_limited"
   | "error_interno";
 
 export interface ErrorEnvelope {
@@ -114,6 +120,27 @@ export function assertCanEditPolicy(actor: ActorSession): {
     httpStatus: 403,
     mensaje:
       "Solo el titular o un cotutor con permiso 'reglas.editar' puede guardar o modificar reglas.",
+  });
+}
+
+export function assertCanDecideApproval(actor: ActorSession): {
+  tipo: "padre" | "cotutor";
+  id: string;
+} {
+  if (actor.rol === "padre") {
+    return { tipo: "padre", id: actor.usuario_id };
+  }
+  if (
+    actor.rol === "cotutor" &&
+    (actor.permisos.includes("aprobaciones.decidir") || actor.permisos.includes("*"))
+  ) {
+    return { tipo: "cotutor", id: actor.usuario_id };
+  }
+  throw new DomainError({
+    codigo: "sin_permiso",
+    httpStatus: 403,
+    mensaje:
+      "Solo el titular o un cotutor con permiso 'aprobaciones.decidir' puede aprobar o rechazar solicitudes.",
   });
 }
 
