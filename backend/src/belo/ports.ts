@@ -96,6 +96,11 @@ export interface HolderTransferConfirmResult {
   readonly expira_en: string | null;
   readonly motivo_rechazo: MotivoRechazoProveedor | null;
   readonly causa_incertidumbre: CausaIncertidumbreProveedor | null;
+  /**
+   * Enlace de Belo donde el titular aprueba la operación con el código por correo, cuando el confirm
+   * responde `approval_required` (canal b de `04-contratos.md` §4). `null` u omitido en el canal de la app.
+   */
+  readonly enlace_aprobacion?: string | null;
   readonly recibido_en: string;
 }
 
@@ -125,4 +130,15 @@ export interface BeloMcpBridge {
   conciliarTransferenciaTitular(
     referenciaProveedor: string
   ): Promise<HolderTransferReconcileResult>;
+}
+
+/**
+ * La llamada al proveedor no salió (por ejemplo, Belo no está conectado). A diferencia de un corte después
+ * de enviar, no deja la operación incierta: el orquestador devuelve la cotización a `cotizada`.
+ */
+export class BeloRequestNotSentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BeloRequestNotSentError";
+  }
 }
