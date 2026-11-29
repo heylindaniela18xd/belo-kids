@@ -77,8 +77,8 @@
 
       const stage = document.body.dataset.stage;
       document.querySelectorAll('.stage-options [data-stage]').forEach(link=>link.setAttribute('aria-pressed',String(link.dataset.stage===stage)));
-      document.getElementById('stage-context').textContent = preview ? `${preview.label} · ${preview.name}, ${preview.age} años · Ejemplo de solo lectura` : `Billetera conectada de ${ws.hijo.apodo || ws.hijo.nombre} · ${ws.hijo.edad} años · La etapa viene de su perfil`;
-      document.getElementById('connected-wallet').textContent = preview ? 'Volver a la billetera conectada →' : 'Estás en la billetera conectada';
+      document.getElementById('stage-context').textContent = preview ? `Ejemplo · No permite operaciones` : `Billetera de ${ws.hijo.apodo || ws.hijo.nombre} · ${ws.hijo.edad} años`;
+      document.getElementById('connected-wallet').hidden = !preview;
       document.getElementById('intro-title').innerHTML = stage==='puppy'?'De a poquito,<br>¡juntamos un montón!':stage==='urban'?'Tu dinero.<br>Tus próximos pasos.':'Hoy un poquito.<br>Mañana, tu bici.';
       document.getElementById('intro-copy').textContent = stage==='puppy'?'Descubrir, pedir y guardar. Siempre con compañía.':stage==='urban'?'Control de tus gastos, claridad para tus metas y un copiloto cerca.':'Un lugar para aprender a usar tu dinero, con Pombo a tu lado.';
       window.PomboPanel.update(ws, preview ? '' : state.actorId);

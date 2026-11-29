@@ -165,3 +165,19 @@ body[data-experience] .device { position: relative; isolation: isolate; }
 .experience-switch span { font-size: 12px; color: var(--muted); }
 .experience-switch [aria-current="page"] { background: var(--violet); border-color: var(--violet); color: white; }
 .experience-switch [aria-current="page"] span { color: white; opacity: .9; }
+
+.stage-picker h2 { margin: 0 0 18px; font-size: 24px; }
+.stage-picker .experience-switch { margin-bottom: 0; }
+.experience-switch a { min-height: 84px; }
+.experience-switch span { margin-top: 4px; font-size: 15px; line-height: 1.35; }
+.age-picker-title { margin: 24px 0 12px; font-size: 18px; }
+.stage-picker .stage-options { margin-top: 0; }
+.stage-picker .stage-options strong { font-size: 16px; }
+.stage-picker .stage-options span { margin-top: 3px; font-size: 14px; }
+.stage-picker #stage-context { font-size: 15px; margin-top: 14px; }
+.stage-picker #connected-wallet { font-size: 15px; margin-top: 10px; }
+.stage-picker #connected-wallet[hidden] { display: none; }
+
+.stage-picker .experience-switch { padding: 0; background: transparent; border: 0; box-shadow: none; }
+.stage-picker .stage-options [aria-pressed="true"] { background: #6b00f9; border-color: #6b00f9; color: white; }
+.stage-picker .stage-options [aria-pressed="true"] span { color: white; }

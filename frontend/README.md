@@ -233,3 +233,8 @@ cambian entre páginas separadas; no cambian roles, permisos ni la edad de sesi�
 
 La sincronización de voz con estos fragmentos queda para un ajuste posterior
 por indicación del usuario; esta entrega conserva los tiempos de lectura actuales.
+
+El panel exterior guía en dos pasos: elegir Padre o tutor (reglas/permisos) o
+Niño (metas/pedidos/Pombo), y solo en Niño elegir rango de edad. Padre no muestra
+edades. Se evita texto redundante y los rótulos secundarios son de al menos14px.
+Los ejemplos mantienen un único aviso claro de que no permiten operaciones.
