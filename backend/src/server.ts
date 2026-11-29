@@ -42,6 +42,9 @@ import { createDemoPinVerifier } from "./demo/operator-pin.ts";
 import { DemoP2PAdapter } from "./orchestrator/demo-p2p-adapter.ts";
 import { registerDemoBalances, type DemoBalanceCaller } from "./orchestrator/demo-balances.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
+import { PomboExplanationGateway } from "./orchestrator/pombo-explanation-gateway.ts";
+import { PomboProposalGateway } from "./orchestrator/pombo-proposal-gateway.ts";
+import { LocalPomboReadPort, type PomboReadPort } from "./orchestrator/pombo-read-port.ts";
 import {
   ProposalOrchestrator,
   createSimulatedProposalOrchestrator,
@@ -71,6 +74,12 @@ export interface BackendRuntime {
   approvals: ApprovalsService;
   orchestrator: ProposalOrchestrator;
   pombo: PomboRuntime;
+  /** Puerto de lectura de Pombo (BK-37); respaldado por el ledger local. */
+  pomboRead: PomboReadPort;
+  /** Pasarela que convierte la propuesta de Pombo y la pasa por el motor (BK-37). */
+  pomboProposal: PomboProposalGateway;
+  /** Pasarela que arma la explicación de Pombo a partir de una decisión del motor (BK-37). */
+  pomboExplanation: PomboExplanationGateway;
   /** Puente real con Belo; solo existe con `BELO_REAL_ENABLED=true` (config ya validada como local). */
   beloReal: BeloRealRuntime | null;
   close: () => Promise<void>;
@@ -344,6 +353,9 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const orchestrator = demoPayments ? new ProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock,belo:demoPayments})
     : createSimulatedProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock}).orchestrator;
 
+  const pomboRead = new LocalPomboReadPort(ledger);
+  const pomboProposal = new PomboProposalGateway(contracts);
+
   // El servidor (que sí puede ver config/ y contracts/) inyecta en el runtime de
   // Pombo la config mínima, la ruta del repo y el validador del esquema, para
   // que pombo/ permanezca aislado de esas capas (architecture-isolation).
@@ -360,6 +372,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     const nicknames = db.prepare("SELECT apodo FROM perfiles_kids_detalle").all() as Array<{ apodo: string }>;
     return speech.register(wallet, stage, text, [...names.map(n => n.nombre), ...nicknames.map(n => n.apodo), ...extraPrivate].filter(Boolean));
   }
+  const pomboExplanation = new PomboExplanationGateway(pombo);
 
   const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config, { db, contracts }) : null;
 
@@ -1449,6 +1462,9 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     approvals,
     orchestrator,
     pombo,
+    pomboRead,
+    pomboProposal,
+    pomboExplanation,
     beloReal,
     close: async () => {
       await app.close();
