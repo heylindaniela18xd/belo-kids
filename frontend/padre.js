@@ -12,6 +12,9 @@
     inFlight: false,
   };
 
+  let renderedView = null, renderedChildren = null;
+  const viewSnapshot = () => JSON.stringify([state.actorId, state.selectedWalletId, state.session, state.walletState, state.auditData]);
+
   const els = {
     actorSelect: document.getElementById("actor-select"),
     alertBanner: document.getElementById("alert-banner"),
@@ -138,8 +141,9 @@
 
       renderChildSelector();
       renderPendingBadge();
-      if (!silent || !isUserEditingForm()) {
-        renderTab();
+      if (!silent) renderTab();
+      else if (viewSnapshot() !== renderedView && !isUserEditingForm() && !document.querySelector(".device[data-overlay]")) {
+        S.refreshView(els.main, renderTab);
       }
     } catch (err) {
       showBanner("error", `No pudimos actualizar tu familia: ${err.message}`);
@@ -152,6 +156,9 @@
   function renderChildSelector() {
     if (!state.session) return;
     const hijos = state.session.hijos.filter((h) => h.billetera_id);
+    const snapshot = JSON.stringify([hijos, state.selectedWalletId]);
+    if (snapshot === renderedChildren) return;
+    renderedChildren = snapshot;
     els.childSelector.hidden = hijos.length < 2;
     els.childSelector.innerHTML = hijos
       .map((h) => {
@@ -183,6 +190,7 @@
   }
 
   function renderTab() {
+    renderedView = viewSnapshot();
     if (!state.walletState) {
       els.main.innerHTML = `<section class="bk-card"><p class="bk-muted">Sin billeteras cargadas.</p></section>`;
       return;

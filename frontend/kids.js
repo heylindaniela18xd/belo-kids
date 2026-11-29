@@ -13,6 +13,8 @@
     sending: false,
   };
 
+  let renderedWallet = null;
+
   const els = {
     kidBadge: document.getElementById("kid-badge"),
     alertBanner: document.getElementById("alert-banner"),
@@ -77,8 +79,10 @@
 
       const stage = document.body.dataset.stage;
       document.querySelectorAll('.stage-options [data-stage]').forEach(link=>link.setAttribute('aria-pressed',String(link.dataset.stage===stage)));
-      document.getElementById('stage-context').textContent = preview ? `Ejemplo · No permite operaciones` : `Billetera de ${ws.hijo.apodo || ws.hijo.nombre} · ${ws.hijo.edad} años`;
-      document.getElementById('connected-wallet').hidden = !preview;
+      document.getElementById('stage-context').textContent = preview ? `Ejemplo de ${preview.name} · ${preview.age} años · Sin pagos reales` : `Billetera de ${ws.hijo.apodo || ws.hijo.nombre} · ${ws.hijo.edad} años`;
+      const walletLink = document.getElementById('connected-wallet');
+      walletLink.hidden = !preview;
+      walletLink.textContent = 'Salir del ejemplo →';
       document.getElementById('intro-title').innerHTML = stage==='puppy'?'De a poquito,<br>¡juntamos un montón!':stage==='urban'?'Tu dinero.<br>Tus próximos pasos.':'Hoy un poquito.<br>Mañana, tu bici.';
       document.getElementById('intro-copy').textContent = stage==='puppy'?'Descubrir, pedir y guardar. Siempre con compañía.':stage==='urban'?'Control de tus gastos, claridad para tus metas y un copiloto cerca.':'Un lugar para aprender a usar tu dinero, con Pombo a tu lado.';
       window.PomboPanel.update(ws, preview ? '' : state.actorId);
@@ -89,8 +93,9 @@
         await fetchPomboForProposal(ws.billetera_id, latest.propuesta_id, latest.estado);
       }
 
-      if (!silent || !isUserEditingForm()) {
-        renderTab();
+      if (!silent) renderTab();
+      else if (JSON.stringify(state.walletState) !== renderedWallet && !isUserEditingForm() && !document.querySelector(".device[data-overlay]")) {
+        S.refreshView(els.main, renderTab);
       }
       window.BeloKidsDesign.syncNav();
     } catch (err) {
@@ -103,6 +108,7 @@
 
   function renderTab() {
     if (!state.walletState) return;
+    renderedWallet = JSON.stringify(state.walletState);
     if (state.activeTab === "inicio") return renderInicio();
     if (state.activeTab === "meta") return renderMeta();
     if (state.activeTab === "pedir") return renderPedir();

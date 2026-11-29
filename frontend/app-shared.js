@@ -53,7 +53,7 @@ window.BeloKidsShared = (() => {
 
   async function apiFetch(path, { actorId, method = "GET", body, idempotencyKey } = {}) {
     if (window.BeloKidsStagePreview && method !== "GET") {
-      throw new Error("Esta vista de ejemplo no envía operaciones. Volvé a la billetera conectada para operar.");
+      throw new Error("Esta vista de ejemplo no envía operaciones. Salí del ejemplo para usar la billetera de tu sesión.");
     }
     const headers = { Accept: "application/json" };
     if (actorId) headers["x-actor-id"] = actorId;
@@ -280,8 +280,21 @@ window.BeloKidsShared = (() => {
       .join(" · ");
   }
 
+  // Refresco de datos: no reinicia las animaciones ni la posición de lectura.
+  function refreshView(main, render) {
+    const top = main.scrollTop, left = main.scrollLeft;
+    const pageX = window.scrollX, pageY = window.scrollY;
+    const focusedId = main.contains(document.activeElement) ? document.activeElement.id : null;
+    render();
+    for (const child of main.children) child.style.animation = "none";
+    main.scrollTop = top; main.scrollLeft = left;
+    if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+    window.scrollTo({ left: pageX, top: pageY, behavior: "instant" });
+  }
+
   return {
     escapeHtml,
+    refreshView,
     formatArs,
     formatHormiguitas,
     formatDateTime,

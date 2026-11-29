@@ -238,3 +238,16 @@ El panel exterior guía en dos pasos: elegir Padre o tutor (reglas/permisos) o
 Niño (metas/pedidos/Pombo), y solo en Niño elegir rango de edad. Padre no muestra
 edades. Se evita texto redundante y los rótulos secundarios son de al menos14px.
 Los ejemplos mantienen un único aviso claro de que no permiten operaciones.
+
+## Refresco sin interrumpir la lectura
+
+Padre y Kids consultan datos periódicamente, pero no reconstruyen el contenido
+si su estado no cambia. Cuando cambian datos y no hay edición ni un diálogo
+abierto, el refresco conserva desplazamiento de la app/página y foco identificable,
+sin repetir las animaciones de entrada. Las actualizaciones aplazadas se comparan
+contra el último contenido renderizado para no perder cambios. El selector de
+hijos también evita reemplazarse si no cambió.
+
+Los rangos de edad abren ejemplos visuales; «Salir del ejemplo» vuelve a la
+billetera de la sesión, cuya edad no cambia. En la demo precargada ambos pueden
+ser Júnior porque Santi tiene11años. Los ejemplos no envían operaciones.
