@@ -263,11 +263,23 @@ test("confirm: approval_required sin un enlace válido queda incierto y no expon
 });
 
 test("confirm: un enlace de aprobación de otra operación no se presenta como de esta", async () => {
-  const otraOperacion = APPROVAL_REQUIRED_TEXT.replace(TX, "11111111-2222-4333-8444-555555555555");
-  const { bridge } = bridgeWith({ belo_confirm_transfer: fail(otraOperacion) });
-  const result = await bridge.confirmarTransferenciaTitular(TX);
-  assert.equal(result.estado, "incierto");
-  assert.equal(result.enlace_aprobacion, null);
+  const OTRA = "11111111-2222-4333-8444-555555555555";
+  const variantes = [
+    // El texto repite otro transactionId.
+    APPROVAL_REQUIRED_TEXT.replace(TX, OTRA),
+    // El id esperado aparece suelto, sin el patrón anclado.
+    APPROVAL_REQUIRED_TEXT.replace(`transactionId (${TX})`, `transactionId (${OTRA})`) + `\nnota ${TX}`,
+    // Dos transactionId distintos.
+    `${APPROVAL_REQUIRED_TEXT}\ncall again with the same transactionId (${OTRA})`,
+    // Sin transactionId.
+    APPROVAL_REQUIRED_TEXT.replace(`transactionId (${TX})`, "transactionId"),
+  ];
+  for (const text of variantes) {
+    const { bridge } = bridgeWith({ belo_confirm_transfer: fail(text) });
+    const result = await bridge.confirmarTransferenciaTitular(TX);
+    assert.equal(result.estado, "incierto");
+    assert.equal(result.enlace_aprobacion, null);
+  }
 });
 
 test("confirm: una respuesta de otra transacción no confirma esta", async () => {

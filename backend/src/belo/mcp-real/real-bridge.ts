@@ -149,12 +149,13 @@ export class RealBeloMcpBridge implements BeloMcpBridge {
     }
 
     if (!outcome.ok) {
-      // El id del enlace de consentimiento no es el transactionId (observado el 2026-11-28), pero el texto
-      // del error repite el transactionId del confirm: sin él, el enlace no se ata a esta operación.
+      // El id del enlace de consentimiento no es el transactionId (observado el 2026-11-28): Belo no permite
+      // correlacionarlos por la URL. El texto del error repite el transactionId del confirm, y se exige
+      // igualdad estricta con él (patrón anclado, fuera de la línea del enlace); si no, no hay enlace.
       if (
         outcome.code === "approval_required" &&
         outcome.approvalUrl &&
-        outcome.rawText.includes(referenciaProveedor)
+        outcome.approvalTransactionId === referenciaProveedor.toLowerCase()
       ) {
         return {
           ...base,

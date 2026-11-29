@@ -30,8 +30,11 @@ export type BeloToolOutcome =
       readonly message: string;
       readonly approvalUrl: string | null;
       readonly approvalExpiresAt: string | null;
-      /** Texto completo del error, para atar el enlace a la operación pedida. */
-      readonly rawText: string;
+      /**
+       * `transactionId` que repite el texto de `approval_required` ("... with the same transactionId (<uuid>) ..."),
+       * extraído con un patrón anclado fuera de la línea del enlace; `null` si falta o aparece más de uno.
+       */
+      readonly approvalTransactionId: string | null;
     };
 
 const CODE_RE = /^code:\s*([a-z0-9_]+)/im;
@@ -62,8 +65,25 @@ export function parseBeloToolResult(result: BeloToolCallResult): BeloToolOutcome
     message,
     approvalUrl: code === "approval_required" ? extractApprovalUrl(result.text) : null,
     approvalExpiresAt: code === "approval_required" ? (EXPIRES_RE.exec(result.text)?.[1] ?? null) : null,
-    rawText: result.text,
+    approvalTransactionId: code === "approval_required" ? extractApprovalTransactionId(result.text) : null,
   };
+}
+
+const TRANSACTION_ID_RE =
+  /\btransactionId \(([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/gi;
+
+/** Un único `transactionId (<uuid>)` en las líneas que no son el enlace, normalizado a minúsculas. */
+function extractApprovalTransactionId(text: string): string | null {
+  const ids = new Set<string>();
+  for (const line of text.split(/\r?\n/)) {
+    if (APPROVAL_URL_RE.test(line.trim())) {
+      continue;
+    }
+    for (const match of line.matchAll(TRANSACTION_ID_RE)) {
+      ids.add(match[1]!.toLowerCase());
+    }
+  }
+  return ids.size === 1 ? [...ids][0]! : null;
 }
 
 /** Exactamente una línea con el enlace de consentimiento de Belo; cualquier otra forma se descarta. */
