@@ -30,7 +30,7 @@ function fixture(){
   class Audio {pause(){}removeAttribute(){}load(){}play(){htmlPlays++;return Promise.reject(Error("NotAllowedError"));}}
   const noop=()=>{};
   const document=Object.assign(new EventTarget(),{getElementById:get,createElement:()=>new Node(),hidden:false});
-  const window={AudioContext:Context,BeloKidsShared:{getPomboAsset:()=>"pose"},PomboMotion:{create:()=>({show:noop,close:noop})},PomboCaptions:{create:()=>({start:noop,stop:noop})},BeloKidsOverlays:{open:noop},PomboPanel:null as any};
+  const window={AudioContext:Context,BeloKidsShared:{getPomboAsset:()=>"pose"},PomboMotion:{create:()=>({show:noop,close:noop})},PomboCaptions:{create:()=>({start:noop,stop:noop,follow:noop,finish:noop,halt:noop})},BeloKidsOverlays:{open:noop},PomboPanel:null as any};
   const context=vm.createContext({window,document,matchMedia:()=>Object.assign(new EventTarget(),{matches:false}),Audio,AbortController,fetch:()=>response,URL,setTimeout:()=>0,clearTimeout:noop});
   vm.runInContext(source,context);
   window.PomboPanel.update({billetera_id:"kid",hijo:{plantilla_edad:"10_13"},politica:{voz_pombo_habilitada:true,voz_pombo_disponible:true},saldo:{estado_billetera:"activa"}},"kid");
