@@ -38,7 +38,8 @@
   "herramientas": {
     "lectura_permitidas": ["account.balances", "account.activity", "account.yields", "exchange.fx"],
     "escritura_prohibidas": ["transaction.approve", "card.manage"],
-    "fuente": "belo-kids.md sección 7.2, último párrafo"
+    "fuente": "belo-kids.md sección 7.2, último párrafo",
+    "nota_bk37": "Desde BK-37 el runtime de Pombo NO invoca herramientas: las lecturas las hace el backend por PomboReadPort y se entregan en el contexto (ver docs/reglas/pombo-backend.md, A1–A4). Esta lista solo se usa como guardia del corredor de evals: si un turno observado emitiera un tool_call debe estar aquí; en la integración real no se esperan tool_calls. Pendiente BK-33: alinear el corredor con la forma sin herramientas."
   },
   "plazos_ms": {
     "pombo": 2500,
