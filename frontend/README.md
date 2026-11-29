@@ -251,3 +251,13 @@ hijos también evita reemplazarse si no cambió.
 Los rangos de edad abren ejemplos visuales; «Salir del ejemplo» vuelve a la
 billetera de la sesión, cuya edad no cambia. En la demo precargada ambos pueden
 ser Júnior porque Santi tiene11años. Los ejemplos no envían operaciones.
+
+## Panel exterior de saldos reales (consulta local)
+
+`?belo_demo=1` agrega un panel separado del teléfono para dos cuentas adultas de
+prueba autorizadas por separado. Los botones inician OAuth de solo lectura y el
+backend consulta los saldos reales; sin conexión no inventa saldos. Los ejemplos
+Kids siguen siendo visuales y sus operaciones no pasan a reales. Enlace y pasos
+de arranque en `backend/src/demo/README.md`. Los topes COP se muestran como
+configuración, con ejecución explícitamente desactivada: no hay pagos reales
+implementados en este panel. Ninguna clave ni token llega al navegador.

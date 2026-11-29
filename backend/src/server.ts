@@ -37,6 +37,7 @@ import {
   type DocumentoTyc,
 } from "./families/service.ts";
 import { LedgerService } from "./ledger/service.ts";
+import { registerDemoBalances, type DemoBalanceCaller } from "./orchestrator/demo-balances.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
 import {
   ProposalOrchestrator,
@@ -52,6 +53,7 @@ export interface BuildServerOptions {
   clock?: () => Date;
   approvalTtlSeconds?: number;
   speechFetch?: typeof fetch;
+  demoBalanceCallers?: Record<"origen" | "tienda", DemoBalanceCaller>;
 }
 
 export interface BackendRuntime {
@@ -358,6 +360,10 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   });
 
   const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config, { db, contracts }) : null;
+
+  const demoBalances = registerDemoBalances(app, { raw: options.rawEnv ?? process.env, config, repoRoot,
+    isTitular: request => { try { return resolveActorFromRequest(families, request).rol === "padre"; } catch { return false; } },
+    callers: options.demoBalanceCallers });
 
   app.get("/health", async () => {
     return {
@@ -1408,6 +1414,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
   app.addHook("onClose", async () => {
     await beloReal?.close().catch(() => undefined);
+    await demoBalances.close().catch(() => undefined);
     try {
       db.close();
     } catch {
