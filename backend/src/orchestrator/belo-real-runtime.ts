@@ -37,8 +37,8 @@ export function buildBeloRealRuntime(app: FastifyInstance, config: BackendEnvCon
       try {
         await caller.finishAuthorization(code, state);
       } catch (callbackError) {
-        // Solo el mensaje: nunca el código ni los tokens.
-        console.error(`Callback OAuth de Belo falló: ${(callbackError as Error).message}`);
+        // Solo la clase del error: el mensaje del proveedor puede traer datos de la cuenta.
+        console.error(`Callback OAuth de Belo falló (${(callbackError as Error)?.name ?? "Error"}).`);
         return reply.code(400).type("text/plain; charset=utf-8").send("No se pudo completar la conexión con Belo.");
       }
       return reply.type("text/plain; charset=utf-8").send("Belo quedó conectado. Puedes cerrar esta ventana.");

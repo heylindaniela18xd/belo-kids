@@ -33,7 +33,8 @@ export type BeloToolOutcome =
     };
 
 const CODE_RE = /^code:\s*([a-z0-9_]+)/im;
-const APPROVAL_URL_RE = /(https:\/\/bifrost\.belo\.app\/[^\s)]+)/;
+const APPROVAL_URL_RE =
+  /^https:\/\/bifrost\.belo\.app\/oauth\/consent\/transactions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXPIRES_RE = /expires at\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)/i;
 
 export function parseBeloToolResult(result: BeloToolCallResult): BeloToolOutcome {
@@ -57,9 +58,18 @@ export function parseBeloToolResult(result: BeloToolCallResult): BeloToolOutcome
     ok: false,
     code,
     message,
-    approvalUrl: code === "approval_required" ? (APPROVAL_URL_RE.exec(result.text)?.[1] ?? null) : null,
+    approvalUrl: code === "approval_required" ? extractApprovalUrl(result.text) : null,
     approvalExpiresAt: code === "approval_required" ? (EXPIRES_RE.exec(result.text)?.[1] ?? null) : null,
   };
+}
+
+/** Exactamente una línea con el enlace de consentimiento de Belo; cualquier otra forma se descarta. */
+function extractApprovalUrl(text: string): string | null {
+  const matches = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => APPROVAL_URL_RE.test(line));
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 /** La respuesta de Belo no tiene la forma esperada. */

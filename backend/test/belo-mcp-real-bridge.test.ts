@@ -7,6 +7,7 @@ import { formatMinorUnits, parseBeloAmount } from "../src/belo/mcp-real/currency
 import { BELO_BRIDGE_SCOPES, FileOAuthProvider } from "../src/belo/mcp-real/oauth-file-provider.ts";
 import { RealBeloMcpBridge } from "../src/belo/mcp-real/real-bridge.ts";
 import {
+  BeloResponseError,
   BeloToolError,
   parseBeloToolResult,
   type BeloToolCallResult,
@@ -116,6 +117,44 @@ test("cotizar transferencia: envía BELOTAG sin @, token COLt e importe decimal;
   assert.deepEqual(quote.monto, { unidades_menores: 1, exponente: 0, moneda: "COP" });
   assert.deepEqual(quote.comision, { unidades_menores: 0, exponente: 0, moneda: "COP" });
   assert.equal(quote.expira_en, "2026-11-28T23:53:31.725Z");
+});
+
+test("cotizar transferencia: rechaza exponente distinto al de Belo y cotizaciones que no repiten lo pedido", async () => {
+  const input = {
+    titular_id: "tit_1",
+    belotag_destino: "jugodenaranja935",
+    monto: { unidades_menores: 1, exponente: 0, moneda: "COP" },
+    solicitada_en: NOW,
+  };
+  const { caller } = bridgeWith({ belo_preview_transfer: ok(PREVIEW_TRANSFER) });
+  const strict = new RealBeloMcpBridge({ caller, now: () => NOW });
+  await assert.rejects(
+    strict.cotizarTransferenciaTitular({ ...input, monto: { unidades_menores: 1, exponente: 0, moneda: "ARS" } }),
+    BeloToolError
+  );
+  assert.equal(caller.calls.length, 0);
+
+  for (const tampered of [
+    { ...PREVIEW_TRANSFER, address: "otro-destino" },
+    { ...PREVIEW_TRANSFER, amount: "100" },
+    { ...PREVIEW_TRANSFER, currency: "ARGt", amount: "0.01" },
+  ]) {
+    const { bridge } = bridgeWith({ belo_preview_transfer: ok(tampered) });
+    await assert.rejects(bridge.cotizarTransferenciaTitular(input), BeloResponseError);
+  }
+});
+
+test("parseBeloToolResult descarta enlaces de otro host, otra ruta o repetidos", () => {
+  const variants = [
+    APPROVAL_REQUIRED_TEXT.replace("https://bifrost.belo.app/oauth/consent", "https://bifrost.belo.app.evil.example/oauth/consent"),
+    APPROVAL_REQUIRED_TEXT.replace("/oauth/consent/transactions/", "/otra/ruta/"),
+    `${APPROVAL_REQUIRED_TEXT}
+https://bifrost.belo.app/oauth/consent/transactions/11111111-2222-4333-8444-555555555555`,
+  ];
+  for (const text of variants) {
+    const outcome = parseBeloToolResult(fail(text));
+    assert.equal(outcome.ok ? "ok" : outcome.approvalUrl, null);
+  }
 });
 
 test("cotizar transferencia: insufficient_funds e invalid_address se propagan como BeloToolError", async () => {

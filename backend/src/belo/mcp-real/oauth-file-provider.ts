@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
@@ -147,8 +147,14 @@ export class FileOAuthProvider implements OAuthClientProvider {
 
   private write(state: StoredOAuthState): void {
     mkdirSync(path.dirname(this.options.tokenPath), { recursive: true, mode: 0o700 });
-    const tmp = `${this.options.tokenPath}.tmp`;
-    writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
-    renameSync(tmp, this.options.tokenPath);
+    // Temporal con nombre aleatorio y creación exclusiva: no sigue un enlace ni pisa un archivo existente.
+    const tmp = `${this.options.tokenPath}.${randomBytes(8).toString("hex")}.tmp`;
+    try {
+      writeFileSync(tmp, JSON.stringify(state), { mode: 0o600, flag: "wx" });
+      renameSync(tmp, this.options.tokenPath);
+    } catch (error) {
+      rmSync(tmp, { force: true });
+      throw error;
+    }
   }
 }

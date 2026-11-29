@@ -80,18 +80,38 @@ export class RealBeloMcpBridge implements BeloMcpBridge, BeloMcpSwapBridge {
   public async cotizarTransferenciaTitular(
     input: HolderTransferPreviewInput
   ): Promise<HolderTransferPreviewQuote> {
-    const { token } = beloTokenForMoneda(input.monto.moneda);
+    const { token, decimals } = beloTokenForMoneda(input.monto.moneda);
+    // El tope del orquestador se compara en unidades menores: el exponente debe ser el de la moneda en Belo,
+    // o "1" con exponente 0 en ARS enviaría 100 unidades reales y saltaría el tope.
+    if (input.monto.exponente !== decimals) {
+      throw new BeloToolError(
+        null,
+        `El monto en ${input.monto.moneda} debe usar exponente ${decimals} (recibido ${input.monto.exponente}).`
+      );
+    }
     const belotag = input.belotag_destino.replace(/^@/, "");
     const data = await this.callOrThrow("belo_preview_transfer", {
       address: belotag,
       addressType: "BELOTAG",
       currency: token,
-      quoteAmount: formatMinorUnits(input.monto.unidades_menores, input.monto.exponente),
+      quoteAmount: formatMinorUnits(input.monto.unidades_menores, decimals),
     });
+    // La cotización debe repetir exactamente lo pedido; si no, no se presenta al titular.
+    const monto = parseBeloAmount(requireString(data, "amount"), requireString(data, "currency"));
+    if (
+      data.addressType !== "BELOTAG" ||
+      data.address !== belotag ||
+      data.currency !== token ||
+      monto.unidades_menores !== input.monto.unidades_menores ||
+      monto.exponente !== input.monto.exponente ||
+      monto.moneda !== input.monto.moneda
+    ) {
+      throw new BeloResponseError("La cotización de Belo no coincide con el destino, la moneda o el monto pedidos.");
+    }
     return {
       referencia_proveedor: requireString(data, "id"),
       belotag_destino: input.belotag_destino,
-      monto: parseBeloAmount(requireString(data, "amount"), token),
+      monto,
       comision: typeof data.fee === "string" ? parseBeloAmount(data.fee, token) : null,
       expira_en: requireString(data, "expiresAt"),
       recibido_en: this.now(),
