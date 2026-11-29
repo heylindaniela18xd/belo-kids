@@ -43,7 +43,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     };
   });
 
-  const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config) : null;
+  const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config, { db, contracts }) : null;
 
   app.addHook("onClose", async () => {
     await beloReal?.close().catch(() => undefined);

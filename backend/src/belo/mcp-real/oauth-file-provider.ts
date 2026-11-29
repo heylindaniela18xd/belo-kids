@@ -9,7 +9,7 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 
 /**
- * Permisos mínimos del puente (saldo, transferencia por belotag, conversión y consulta) más `offline_access`
+ * Permisos mínimos del puente (saldo, transferencia por belotag y consulta) más `offline_access`
  * para el refresh token. El SDK pediría todos los `scopes_supported` del recurso (tarjetas, pagos, pix):
  * se acota la URL de autorización a esta lista.
  */
@@ -18,7 +18,6 @@ export const BELO_BRIDGE_SCOPES = [
   "transactions:read",
   "transfers:read",
   "transfers:initiate",
-  "swaps:execute",
   "offline_access",
 ].join(" ");
 
@@ -62,6 +61,8 @@ export class FileOAuthProvider implements OAuthClientProvider {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
+      // El registro dinámico declara solo estos permisos; la URL de autorización se acota a la misma lista.
+      scope: BELO_BRIDGE_SCOPES,
     };
   }
 

@@ -132,30 +132,13 @@ export interface BeloMcpBridge {
   ): Promise<HolderTransferReconcileResult>;
 }
 
-/** Conversión de moneda del titular (ADR 0002). Los importes quedan como cadenas decimales de Belo. */
-export interface HolderSwapPreviewInput {
-  readonly titular_id: string;
-  /** Par de Belo, por ejemplo `USDT/COLt`. */
-  readonly par: string;
-  readonly tipo: "BUY" | "SELL";
-  /** Importe decimal en `moneda_monto`, por ejemplo "1" o "0.50". */
-  readonly monto_decimal: string;
-  readonly moneda_monto: string;
-  readonly solicitada_en: string;
-}
-
-export interface HolderSwapPreviewQuote {
-  readonly referencia_proveedor: string;
-  readonly par: string;
-  readonly tipo: "BUY" | "SELL";
-  readonly precio: string;
-  readonly monto_base: string;
-  readonly monto_cotizado: string;
-  readonly expira_en: string;
-  readonly recibido_en: string;
-}
-
-export interface BeloMcpSwapBridge {
-  cotizarConversionTitular(input: HolderSwapPreviewInput): Promise<HolderSwapPreviewQuote>;
-  confirmarConversionTitular(referenciaProveedor: string): Promise<HolderTransferConfirmResult>;
+/**
+ * La llamada al proveedor no salió (por ejemplo, Belo no está conectado). A diferencia de un corte después
+ * de enviar, no deja la operación incierta: el orquestador devuelve la cotización a `cotizada`.
+ */
+export class BeloRequestNotSentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BeloRequestNotSentError";
+  }
 }

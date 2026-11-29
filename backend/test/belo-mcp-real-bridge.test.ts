@@ -6,6 +6,7 @@ import test from "node:test";
 import { formatMinorUnits, parseBeloAmount } from "../src/belo/mcp-real/currency.ts";
 import { BELO_BRIDGE_SCOPES, FileOAuthProvider } from "../src/belo/mcp-real/oauth-file-provider.ts";
 import { RealBeloMcpBridge } from "../src/belo/mcp-real/real-bridge.ts";
+import { BeloRequestNotSentError } from "../src/belo/ports.ts";
 import {
   BeloResponseError,
   BeloToolError,
@@ -14,7 +15,7 @@ import {
   type BeloToolCaller,
 } from "../src/belo/mcp-real/tool-result.ts";
 
-// Respuestas reales del MCP de Belo observadas el 2026-11-28 (`.ai/spikes/belo-mcp-estudio.md` §§12 y 13).
+// Respuestas reales del MCP de Belo observadas el 2026-11-28 (`docs/decisiones/evidencia-belo-mcp-2026-11-28.md`).
 const TX = "fb914af5-0b76-446d-afb5-69b1dd7314e8";
 const PREVIEW_TRANSFER = {
   id: TX,
@@ -253,39 +254,53 @@ test("saldo: convierte cada moneda con sus decimals a unidades menores bigint", 
   assert.equal(snapshot.saldos[1]?.unidades_menores, 284n);
 });
 
-test("conversión: cotiza con el par y confirma con approval_required igual que la transferencia", async () => {
-  const { caller, bridge } = bridgeWith({
-    belo_preview_swap: ok({
-      id: "9f40c480-ffe4-4626-8b18-3f97f2922ad7",
-      status: "pending",
-      pairCode: "USDT/COLt",
-      type: "BUY",
-      price: "3519.535595105672969800",
-      baseAmount: "0.000284",
-      quoteAmount: "1",
-      expiresAt: "2026-11-28T23:59:15.617Z",
+test("confirm: approval_required sin un enlace válido queda incierto y no expone enlace", async () => {
+  const sinEnlace = APPROVAL_REQUIRED_TEXT.replace(/^https:.*$/m, "https://evil.example/consent/123");
+  const { bridge } = bridgeWith({ belo_confirm_transfer: fail(sinEnlace) });
+  const result = await bridge.confirmarTransferenciaTitular(TX);
+  assert.equal(result.estado, "incierto");
+  assert.equal(result.enlace_aprobacion, null);
+});
+
+test("confirm: una respuesta de otra transacción no confirma esta", async () => {
+  const { bridge } = bridgeWith({
+    belo_confirm_transfer: ok({ id: "11111111-2222-4333-8444-555555555555", status: "success" }),
+  });
+  const result = await bridge.confirmarTransferenciaTitular(TX);
+  assert.equal(result.estado, "incierto");
+  assert.equal(result.causa_incertidumbre, "respuesta_ilegible");
+});
+
+test("conciliar: otra transacción u otro tipo no cuentan como confirmación", async () => {
+  const otra = bridgeWith({
+    belo_get_transaction: ok({ ...TX_SUCCESS, id: "11111111-2222-4333-8444-555555555555" }),
+  });
+  assert.equal((await otra.bridge.conciliarTransferenciaTitular(TX)).hallazgo, "consulta_fallida");
+
+  const swap = bridgeWith({ belo_get_transaction: ok({ ...TX_SUCCESS, type: "swap" }) });
+  assert.equal((await swap.bridge.conciliarTransferenciaTitular(TX)).hallazgo, "consulta_fallida");
+});
+
+test("conciliar y confirm leen el vencimiento solo de approvalExpiresAt", async () => {
+  const conCampo = bridgeWith({
+    belo_get_transaction: ok({
+      ...TX_SUCCESS,
+      status: "awaiting_approval",
+      approvalExpiresAt: "2026-11-29T00:10:00.000Z",
+      approval: { status: "awaiting", expiresAt: "2030-01-01T00:00:00.000Z" },
     }),
-    belo_confirm_swap: fail(APPROVAL_REQUIRED_TEXT.replace("transfer", "swap")),
   });
-  const quote = await bridge.cotizarConversionTitular({
-    titular_id: "tit_1",
-    par: "USDT/COLt",
-    tipo: "BUY",
-    monto_decimal: "1",
-    moneda_monto: "COLt",
-    solicitada_en: NOW,
+  assert.equal((await conCampo.bridge.conciliarTransferenciaTitular(TX)).expira_en, "2026-11-29T00:10:00.000Z");
+
+  const sinCampo = bridgeWith({
+    belo_get_transaction: ok({ ...TX_SUCCESS, status: "awaiting_approval", approval: { status: "awaiting" } }),
   });
-  assert.deepEqual(caller.calls[0]?.args, {
-    pairCode: "USDT/COLt",
-    type: "BUY",
-    quoteAmount: "1",
-    quoteCurrency: "COLt",
-  });
-  assert.equal(quote.monto_base, "0.000284");
-  assert.equal(quote.precio, "3519.535595105672969800");
-  const result = await bridge.confirmarConversionTitular(quote.referencia_proveedor);
-  assert.equal(result.estado, "pendiente_proveedor");
-  assert.equal(caller.calls[1]?.name, "belo_confirm_swap");
+  assert.equal((await sinCampo.bridge.conciliarTransferenciaTitular(TX)).expira_en, null);
+});
+
+test("confirm: si la llamada no salió (Belo no conectado) el puente lo propaga sin marcar incierto", async () => {
+  const { bridge } = bridgeWith({ belo_confirm_transfer: new BeloRequestNotSentError("Belo no está conectado") });
+  await assert.rejects(bridge.confirmarTransferenciaTitular(TX), BeloRequestNotSentError);
 });
 
 test("FileOAuthProvider guarda cliente y tokens en BELO_TOKEN_PATH, valida state y prefiere BELO_OAUTH_CLIENT_ID", () => {

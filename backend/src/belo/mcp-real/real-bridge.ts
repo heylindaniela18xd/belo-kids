@@ -1,11 +1,9 @@
 import type { Monto, MotivoRechazoProveedor } from "../../contracts/types.ts";
 import {
+  BeloRequestNotSentError,
   parseDecimalToMinorUnitsBigInt,
   type BeloMcpBridge,
-  type BeloMcpSwapBridge,
   type HolderBalanceSnapshot,
-  type HolderSwapPreviewInput,
-  type HolderSwapPreviewQuote,
   type HolderTransferConfirmResult,
   type HolderTransferPreviewInput,
   type HolderTransferPreviewQuote,
@@ -40,11 +38,12 @@ export interface RealBeloMcpBridgeOptions {
 }
 
 /**
- * Puente real con el MCP de Belo (BK-7). Solo lo invoca `HolderMcpOrchestratorGateway`, que valida sesión,
- * lista permitida, tope y estado propio antes de llamar. Nunca usa `waitForApproval`: tras un confirm que
- * pide aprobación, el estado se lee con `belo_get_transaction` (`04-contratos.md` §4).
+ * Puente real con el MCP de Belo (BK-7): saldo y transferencia por belotag del titular. Solo lo invoca
+ * `HolderMcpOrchestratorGateway`, que valida sesión, lista permitida, tope y estado propio antes de llamar.
+ * Nunca usa `waitForApproval`: tras un confirm que pide aprobación, el estado se lee con
+ * `belo_get_transaction` (`04-contratos.md` §4). La conversión de moneda (ADR 0002) va en su propio cambio.
  */
-export class RealBeloMcpBridge implements BeloMcpBridge, BeloMcpSwapBridge {
+export class RealBeloMcpBridge implements BeloMcpBridge {
   private readonly caller: BeloToolCaller;
   private readonly now: () => string;
 
@@ -102,9 +101,7 @@ export class RealBeloMcpBridge implements BeloMcpBridge, BeloMcpSwapBridge {
       data.addressType !== "BELOTAG" ||
       data.address !== belotag ||
       data.currency !== token ||
-      monto.unidades_menores !== input.monto.unidades_menores ||
-      monto.exponente !== input.monto.exponente ||
-      monto.moneda !== input.monto.moneda
+      !sameMonto(monto, input.monto)
     ) {
       throw new BeloResponseError("La cotización de Belo no coincide con el destino, la moneda o el monto pedidos.");
     }
@@ -121,7 +118,80 @@ export class RealBeloMcpBridge implements BeloMcpBridge, BeloMcpSwapBridge {
   public async confirmarTransferenciaTitular(
     referenciaProveedor: string
   ): Promise<HolderTransferConfirmResult> {
-    return this.confirm("belo_confirm_transfer", referenciaProveedor);
+    const base: HolderTransferConfirmResult = {
+      referencia_proveedor: referenciaProveedor,
+      estado: "incierto",
+      comision: null,
+      causa_pendiente: null,
+      expira_en: null,
+      motivo_rechazo: null,
+      causa_incertidumbre: null,
+      enlace_aprobacion: null,
+      recibido_en: "",
+    };
+
+    let outcome: BeloToolOutcome;
+    try {
+      outcome = parseBeloToolResult(
+        await this.caller.callTool("belo_confirm_transfer", { transactionId: referenciaProveedor })
+      );
+    } catch (error) {
+      if (error instanceof BeloRequestNotSentError) {
+        throw error;
+      }
+      const timeout = (error as { code?: unknown })?.code === MCP_REQUEST_TIMEOUT;
+      const ilegible = error instanceof BeloResponseError;
+      return {
+        ...base,
+        causa_incertidumbre: timeout ? "timeout" : ilegible ? "respuesta_ilegible" : "conexion_cortada",
+        recibido_en: this.now(),
+      };
+    }
+
+    if (!outcome.ok) {
+      if (outcome.code === "approval_required" && outcome.approvalUrl) {
+        return {
+          ...base,
+          estado: "pendiente_proveedor",
+          causa_pendiente: "aprobacion_titular",
+          expira_en: outcome.approvalExpiresAt,
+          enlace_aprobacion: outcome.approvalUrl,
+          recibido_en: this.now(),
+        };
+      }
+      const motivo = outcome.code ? NOTHING_EXECUTED_CODES[outcome.code] : undefined;
+      if (motivo) {
+        return { ...base, estado: "rechazado", motivo_rechazo: motivo, recibido_en: this.now() };
+      }
+      // Cualquier otro error tras un confirm (incluido upstream_unavailable o approval_required sin enlace
+      // válido) no prueba que no se ejecutó.
+      return { ...base, causa_incertidumbre: "error_5xx", recibido_en: this.now() };
+    }
+
+    const data = outcome.data;
+    // Una respuesta de otra transacción no describe esta: se concilia.
+    if (data.id !== referenciaProveedor) {
+      return { ...base, causa_incertidumbre: "respuesta_ilegible", recibido_en: this.now() };
+    }
+    const approval = (data.approval ?? null) as Record<string, unknown> | null;
+    switch (data.status) {
+      case "success":
+        return { ...base, estado: "confirmado", recibido_en: this.now() };
+      case "pending":
+        return { ...base, estado: "pendiente_proveedor", causa_pendiente: "liquidacion", recibido_en: this.now() };
+      case "awaiting_approval":
+        return {
+          ...base,
+          estado: "pendiente_proveedor",
+          causa_pendiente: "aprobacion_titular",
+          expira_en: approvalExpiresAt(data),
+          recibido_en: this.now(),
+        };
+      case "failed":
+        return { ...base, estado: "rechazado", motivo_rechazo: failedReason(approval), recibido_en: this.now() };
+      default:
+        return { ...base, causa_incertidumbre: "respuesta_ilegible", recibido_en: this.now() };
+    }
   }
 
   public async conciliarTransferenciaTitular(
@@ -152,6 +222,10 @@ export class RealBeloMcpBridge implements BeloMcpBridge, BeloMcpSwapBridge {
     }
 
     const data = outcome.data;
+    // Solo cuenta la transacción pedida y del tipo de la operación: otra con `success` no la confirma.
+    if (data.id !== referenciaProveedor || data.type !== "transfer") {
+      return { ...base, hallazgo: "consulta_fallida", consultado_en: this.now() };
+    }
     const status = data.status;
     const monto = this.optionalAmount(data.amount, data.currency);
     const receipt = (data.receipt ?? null) as Record<string, unknown> | null;
@@ -166,105 +240,9 @@ export class RealBeloMcpBridge implements BeloMcpBridge, BeloMcpSwapBridge {
       return { ...common, hallazgo: "encontrada_rechazada", motivo_rechazo: failedReason(approval) };
     }
     if (status === "pending" || status === "awaiting_approval") {
-      const expira = typeof approval?.expiresAt === "string" ? approval.expiresAt : null;
-      return { ...common, hallazgo: "encontrada_pendiente", expira_en: expira };
+      return { ...common, hallazgo: "encontrada_pendiente", expira_en: approvalExpiresAt(data) };
     }
     return { ...common, hallazgo: "consulta_fallida" };
-  }
-
-  public async cotizarConversionTitular(input: HolderSwapPreviewInput): Promise<HolderSwapPreviewQuote> {
-    if (!/^\d+(\.\d+)?$/.test(input.monto_decimal)) {
-      throw new BeloToolError(null, `Importe decimal inválido para la conversión: '${input.monto_decimal}'.`);
-    }
-    const data = await this.callOrThrow("belo_preview_swap", {
-      pairCode: input.par,
-      type: input.tipo,
-      quoteAmount: input.monto_decimal,
-      quoteCurrency: input.moneda_monto,
-    });
-    return {
-      referencia_proveedor: requireString(data, "id"),
-      par: requireString(data, "pairCode"),
-      tipo: input.tipo,
-      precio: requireString(data, "price"),
-      monto_base: requireString(data, "baseAmount"),
-      monto_cotizado: requireString(data, "quoteAmount"),
-      expira_en: requireString(data, "expiresAt"),
-      recibido_en: this.now(),
-    };
-  }
-
-  public async confirmarConversionTitular(
-    referenciaProveedor: string
-  ): Promise<HolderTransferConfirmResult> {
-    return this.confirm("belo_confirm_swap", referenciaProveedor);
-  }
-
-  private async confirm(tool: string, referenciaProveedor: string): Promise<HolderTransferConfirmResult> {
-    const base: HolderTransferConfirmResult = {
-      referencia_proveedor: referenciaProveedor,
-      estado: "incierto",
-      comision: null,
-      causa_pendiente: null,
-      expira_en: null,
-      motivo_rechazo: null,
-      causa_incertidumbre: null,
-      enlace_aprobacion: null,
-      recibido_en: "",
-    };
-
-    let outcome: BeloToolOutcome;
-    try {
-      outcome = parseBeloToolResult(await this.caller.callTool(tool, { transactionId: referenciaProveedor }));
-    } catch (error) {
-      const timeout = (error as { code?: unknown })?.code === MCP_REQUEST_TIMEOUT;
-      const ilegible = error instanceof BeloResponseError;
-      return {
-        ...base,
-        causa_incertidumbre: timeout ? "timeout" : ilegible ? "respuesta_ilegible" : "conexion_cortada",
-        recibido_en: this.now(),
-      };
-    }
-
-    if (!outcome.ok) {
-      if (outcome.code === "approval_required" && outcome.approvalUrl) {
-        return {
-          ...base,
-          estado: "pendiente_proveedor",
-          causa_pendiente: "aprobacion_titular",
-          expira_en: outcome.approvalExpiresAt,
-          enlace_aprobacion: outcome.approvalUrl,
-          recibido_en: this.now(),
-        };
-      }
-      const motivo = outcome.code ? NOTHING_EXECUTED_CODES[outcome.code] : undefined;
-      if (motivo) {
-        return { ...base, estado: "rechazado", motivo_rechazo: motivo, recibido_en: this.now() };
-      }
-      // Cualquier otro error tras un confirm (incluido upstream_unavailable) no prueba que no se ejecutó.
-      return { ...base, causa_incertidumbre: "error_5xx", recibido_en: this.now() };
-    }
-
-    const data = outcome.data;
-    const approval = (data.approval ?? null) as Record<string, unknown> | null;
-    switch (data.status) {
-      case "success":
-        return { ...base, estado: "confirmado", recibido_en: this.now() };
-      case "pending":
-        return { ...base, estado: "pendiente_proveedor", causa_pendiente: "liquidacion", recibido_en: this.now() };
-      case "awaiting_approval":
-        return {
-          ...base,
-          estado: "pendiente_proveedor",
-          causa_pendiente: "aprobacion_titular",
-          expira_en: typeof data.approvalExpiresAt === "string" ? data.approvalExpiresAt : null,
-          recibido_en: this.now(),
-        };
-      case "failed":
-        return { ...base, estado: "rechazado", motivo_rechazo: failedReason(approval), recibido_en: this.now() };
-      default:
-        return { ...base, causa_incertidumbre: "respuesta_ilegible", recibido_en: this.now() };
-    }
   }
 
   private async callOrThrow(tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -285,6 +263,19 @@ export class RealBeloMcpBridge implements BeloMcpBridge, BeloMcpSwapBridge {
       return null;
     }
   }
+}
+
+/**
+ * Vencimiento de la aprobación en la app de Belo. El único campo documentado es `approvalExpiresAt`
+ * (descripción de `belo_confirm_transfer`: "answers `awaiting_approval` with `approvalExpiresAt`"); se usa
+ * el mismo en confirm y conciliación. Sin él, `null`.
+ */
+function approvalExpiresAt(data: Record<string, unknown>): string | null {
+  return typeof data.approvalExpiresAt === "string" ? data.approvalExpiresAt : null;
+}
+
+function sameMonto(a: Monto, b: Monto): boolean {
+  return a.unidades_menores === b.unidades_menores && a.exponente === b.exponente && a.moneda === b.moneda;
 }
 
 function failedReason(approval: Record<string, unknown> | null): MotivoRechazoProveedor {
