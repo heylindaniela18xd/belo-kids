@@ -758,6 +758,7 @@ export class ProposalOrchestrator {
       existingApprovalRow.familia_id,
       existingApprovalRow.billetera_id
     );
+    this.vencerCotizacionesReales(actor, existingApprovalRow.billetera_id);
 
     const nowIso = input.decidido_en ?? this.nowIso();
 

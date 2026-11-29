@@ -518,7 +518,6 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         const { billeteraId } = req.params as { billeteraId: string };
         const nowIso = clock().toISOString();
 
-        if(demoPayments)orchestrator.vencerCotizacionesReales(actor,billeteraId);
         const saldo = ledger.obtenerSaldo(actor, billeteraId, nowIso);
         const politica = families.obtenerPoliticaVigente(actor, billeteraId);
         const metas = ledger.obtenerProgresoMetas(actor, billeteraId);

@@ -35,14 +35,14 @@ export class DemoP2PAdapter implements BeloAdapter {
     return this.budgetSnapshot();
   }
   private budgetSnapshot() {
-    const row = this.options.db.prepare("SELECT COALESCE(SUM(CASE WHEN comprometido=1 THEN debito_cop ELSE 0 END),0) AS comprometido, COALESCE(SUM(CASE WHEN comprometido=0 AND estado IN ('cotizando','cotizada') THEN debito_cop ELSE 0 END),0) AS reservado FROM demo_p2p_pagos").get() as { comprometido: number; reservado: number };
+    const row = this.options.db.prepare("SELECT COALESCE(SUM(CASE WHEN comprometido=1 AND estado NOT IN ('rechazado','encontrada_rechazada') THEN debito_cop ELSE 0 END),0) AS comprometido, COALESCE(SUM(CASE WHEN comprometido=0 AND estado IN ('cotizando','cotizada') THEN debito_cop ELSE 0 END),0) AS reservado FROM demo_p2p_pagos").get() as { comprometido: number; reservado: number };
     return { total: this.options.total, committed: row.comprometido, reserved: row.reservado, available: Math.max(0,this.options.total-row.comprometido-row.reservado), currency: "COP" };
   }
   detail(proposal: string) {
     const row = this.options.db.prepare("SELECT * FROM demo_p2p_pagos WHERE propuesta=?").get(proposal) as unknown as PaymentRow | undefined;
     return row ? { quote_hash: row.cotizacion ? sha256Hex(canonicalJson(JSON.parse(row.cotizacion))) : null, approval_url: row.enlace,
       failure: row.estado === "limite_con_comision" ? "El importe más la comisión supera el límite por pago o el presupuesto disponible. Pedí un importe menor." : null,
-      status: row.estado, committed: row.comprometido === 1, origin: this.options.origin, destination: this.options.shop } : null;
+      status: row.estado, committed: row.comprometido === 1 && row.estado !== "rechazado" && row.estado !== "encontrada_rechazada", origin: this.options.origin, destination: this.options.shop } : null;
   }
   aprobacionCotizacionPendiente(proposal:string) {
     return Boolean((this.options.db.prepare("SELECT aceptada_hash FROM demo_p2p_pagos WHERE propuesta=?").get(proposal) as {aceptada_hash:string|null}|undefined)?.aceptada_hash);
@@ -75,7 +75,7 @@ export class DemoP2PAdapter implements BeloAdapter {
     if (request.fase === "cotizar") {
       if (row) {
         if (row.cotizacion && row.estado === "cotizada" && row.expira && Date.parse(row.expira)>Date.parse(this.now())) return JSON.parse(row.cotizacion) as CotizacionEjecucion;
-        return this.reject(request, "limite_proveedor");
+        throw new BeloRequestNotSentError("La cotización anterior venció o falló; creá un pedido nuevo para recotizar.");
       }
       if (!this.options.ready()) throw new BeloRequestNotSentError("Conectá y confirmá las cuentas de la demo antes de solicitar un pago.");
       const reserved = withImmediateTransaction(this.options.db, () => {
@@ -137,7 +137,7 @@ export class DemoP2PAdapter implements BeloAdapter {
   async consultarOperacion(request:ConsultaReferencia):Promise<RespuestaConsulta>{
     const base:RespuestaConsulta={schema_version:"1.1.0",tipo_mensaje:"respuesta_consulta",referencia_externa:request.referencia_externa,referencia_proveedor:request.referencia_proveedor??null,hallazgo:"consulta_fallida",monto:null,consultado_en:this.now()};
     const row=this.options.db.prepare("SELECT * FROM demo_p2p_pagos WHERE propuesta=? AND billetera=? AND referencia=?").get(request.referencia_externa,request.billetera_id,request.referencia_proveedor??null) as unknown as PaymentRow|undefined;
-    if(!row?.comprometido||!row.cotizacion||row.estado==="revision_comision")return base;
+    if(!row?.comprometido||!row.cotizacion||row.estado==="revision_comision"||row.estado==="rechazado"||row.estado==="encontrada_rechazada")return base;
     const result=await this.options.bridge.conciliarTransferenciaTitular(row.referencia!);
     // No reenviar un confirm después de un resultado perdido o not_found.
     if(result.hallazgo==="no_encontrada"||result.hallazgo==="consulta_fallida")return base;

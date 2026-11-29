@@ -4,7 +4,7 @@ import { seedCopPaymentDemo } from "./cop-seed.ts";
 import { acquireDemoProcessLock, assertPrivateDemoMode } from "./process-lock.ts";
 import { mkdirSync, openSync, closeSync, statSync } from "node:fs";
 import path from "node:path";
-import { isPathInsideRepo } from "../config/env.ts";
+import { isPathInsideRepo, resolveRepoRootFromModuleDir } from "../config/env.ts";
 
 if(process.env.BELO_REAL_ENABLED==="true" || process.env.BELO_PROVIDER==="real") throw new Error("Esta demo usa su pasarela limitada; no habilites además el puente general.");
 const execution=process.env.BELO_DEMO_EXECUTION_ENABLED==="true";
@@ -13,7 +13,7 @@ let release: (()=>void) | undefined;
 process.on("exit",()=>release?.());
 if(execution){
   const file=process.env.DEMO_DB_PATH;
-  if(!file || !path.isAbsolute(file) || isPathInsideRepo(file,process.cwd()))throw new Error("La demo real requiere DEMO_DB_PATH absoluto y privado fuera del repo.");
+  if(!file || !path.isAbsolute(file) || isPathInsideRepo(file,resolveRepoRootFromModuleDir(import.meta.dirname)))throw new Error("La demo real requiere DEMO_DB_PATH absoluto y privado fuera del repo.");
   mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
   assertPrivateDemoMode(statSync(path.dirname(file)).mode,true);
   try{const fd=openSync(file,"wx",0o600);closeSync(fd);}catch(error){if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;}

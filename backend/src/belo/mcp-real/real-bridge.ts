@@ -111,9 +111,20 @@ export class RealBeloMcpBridge implements BeloMcpBridge {
       debits: (() => { try { return Array.isArray(data.debits) ? data.debits.map(value => {
         const debit = value as Record<string,unknown>;
         return parseBeloAmount(requireString(debit,"amount"),requireString(debit,"currency"));
-      }) : undefined; } catch { return undefined; } })(),
+      }) : undefined; } catch (error) {
+        console.warn("[belo-real] No se pudieron interpretar los débitos de la cotización:", error instanceof Error ? error.message : String(error));
+        return undefined;
+      } })(),
       exchange_rate: data.exchangeRate ?? null,
-      provider_payload: data,
+      provider_payload: {
+        id: data.id,
+        addressType: data.addressType,
+        currency: data.currency,
+        amount: data.amount,
+        fee: data.fee ?? null,
+        exchangeRate: data.exchangeRate ?? null,
+        expiresAt: data.expiresAt,
+      },
       referencia_proveedor: requireString(data, "id"),
       belotag_destino: input.belotag_destino,
       monto,

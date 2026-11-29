@@ -309,7 +309,7 @@ test("crash con fila comprometida y proveedor sin rastro (not_found): consulta f
   } finally { cleanup(); }
 });
 
-test("rechazo del proveedor tras confirm enviado mantiene el presupuesto comprometido, también tras reiniciar", async () => {
+test("rechazo definitivo del proveedor libera el presupuesto comprometido, también tras reiniciar", async () => {
   const { file, cleanup } = tempDb();
   try {
     await withHarnesses(file, async open => {
@@ -317,20 +317,75 @@ test("rechazo del proveedor tras confirm enviado mantiene el presupuesto comprom
       const { confirm } = await quoteAndAccept(first, request("pago_rechazado", 1000));
       const result = await first.adapter.ejecutar(confirm) as ResultadoEjecucion;
       assert.equal(result.resultado, "rechazado");
-      assert.equal(first.adapter.budget().committed, 1000);
+      assert.equal(first.adapter.budget().committed, 0);
+      assert.equal(first.adapter.detail("pago_rechazado")?.committed, false);
       first.db.close();
 
       const second = open();
-      assert.deepEqual(second.adapter.budget(), { total: 1500, committed: 1000, reserved: 0, available: 500, currency: "COP" });
+      assert.deepEqual(second.adapter.budget(), { total: 1500, committed: 0, reserved: 0, available: 1500, currency: "COP" });
+
+      // También si inicialmente quedó incierto y luego conciliación confirma rechazo definitivo:
+      second.s.outcome = "incierto";
+      const { confirm: confirm2 } = await quoteAndAccept(second, request("pago_incierto_luego_rechazado", 1000));
+      const res2 = await second.adapter.ejecutar(confirm2) as ResultadoEjecucion;
+      assert.equal(res2.resultado, "incierto");
+      assert.equal(second.adapter.budget().committed, 1000);
       second.s.lookup = "encontrada_rechazada"; second.s.lastAmount = 1000;
-      await second.adapter.consultarOperacion(consulta(confirm));
-      second.advance(30 * 86400000);
-      assert.equal(second.adapter.budget().available, 500, "ni la conciliación ni el tiempo recuperan lo comprometido");
-      await assertNotQuoted(() => second.adapter.ejecutar(request("pago_excede", 600)));
-      assert.equal(second.s.previews, 0, "sin presupuesto ni siquiera se pide cotización al proveedor");
-      const fits = await second.adapter.ejecutar(request("pago_cabe", 500)) as CotizacionEjecucion;
-      assert.equal(fits.tipo_mensaje, "cotizacion");
-      assert.equal(second.s.confirms, 0);
+      const lookup = await second.adapter.consultarOperacion(consulta(confirm2));
+      assert.equal(lookup.hallazgo, "encontrada_rechazada");
+      assert.equal(second.adapter.budget().committed, 0);
+      assert.equal(second.adapter.budget().available, 1500);
+    });
+  } finally { cleanup(); }
+});
+
+test("recotizar con la misma clave tras vencimiento lanza BeloRequestNotSentError en lugar de limite_proveedor", async () => {
+  const { file, cleanup } = tempDb();
+  try {
+    await withHarnesses(file, async open => {
+      const h = open();
+      await h.adapter.ejecutar(request("pago_vencido_recotizar", 500));
+      h.advance(120_000);
+      h.adapter.budget();
+      await assert.rejects(
+        () => h.adapter.ejecutar(request("pago_vencido_recotizar", 500)),
+        (err: unknown) => err instanceof BeloRequestNotSentError,
+      );
+    });
+  } finally { cleanup(); }
+});
+
+test("falta de consentimiento en runtime lanza BeloRequestNotSentError y no marca incierto ni consume presupuesto", async () => {
+  const { file, cleanup } = tempDb();
+  try {
+    await withHarnesses(file, async open => {
+      const h = open();
+      const { quote, confirm } = await quoteAndAccept(h, request("pago_sin_consentimiento_carrera", 700));
+      // Simular limpieza de aprobación entre el chequeo del adapter y el bridge del runtime:
+      const origPrepare = h.db.prepare.bind(h.db);
+      let cleared = false;
+      const wrappedDb = new Proxy(h.db, {
+        get(target, prop) {
+          if (prop === "prepare") {
+            return (sql: string) => {
+              if (!cleared && sql.includes("WHERE referencia=? AND aceptada_hash IS NOT NULL")) {
+                cleared = true;
+                origPrepare("UPDATE demo_p2p_pagos SET aceptada_hash=NULL WHERE referencia=?").run(quote.referencia_proveedor);
+              }
+              return origPrepare(sql);
+            };
+          }
+          const v = Reflect.get(target, prop);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+      const raceGuarded = createGuardedDemoP2PAdapter({
+        db: wrappedDb, contracts, bridge: h.bridge,
+        origin: "demo_origin", shop: "demo_shop_tag", maxPayment: 1500, total: 1500, ready: () => true, clock: () => h.s.now,
+      });
+      await assert.rejects(() => raceGuarded.ejecutar(confirm), (err: unknown) => err instanceof BeloRequestNotSentError);
+      assert.equal(raceGuarded.budget().committed, 0);
+      assert.equal(h.s.confirms, 0);
     });
   } finally { cleanup(); }
 });
@@ -587,8 +642,8 @@ for(const expiry of [false,true])test(`no reutiliza cotización ${expiry?"vencid
     const r=request("pago_no_reutilizable",500);
     const quote=await h.adapter.ejecutar(r) as CotizacionEjecucion;
     if(expiry)h.s.now=new Date(initial.getTime()+61000);else h.adapter.cancelarCotizacionNoEnviada(r.propuesta_id);
-    const again=await h.adapter.ejecutar(r);
-    assert.notEqual(again.tipo_mensaje,"cotizacion");assert.equal(h.s.previews,1);
+    await assertNotQuoted(()=>h.adapter.ejecutar(r));
+    assert.equal(h.s.previews,1);
     await assertNotQuoted(()=>h.adapter.ejecutar({...r,fase:"confirmar",referencia_proveedor:quote.referencia_proveedor}));
     assert.equal(h.s.confirms,0);
   }finally{h.db.close();}

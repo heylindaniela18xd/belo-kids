@@ -74,7 +74,10 @@ Este control local no es autenticación para producción.
    en un éxito directo se consulta la transacción. Si la consulta confirma
    referencia y principal pero omite comisión, se conserva la comisión conocida
    de la cotización aceptada; una comisión informada distinta mantiene revisión
-   y bloquea capacidad. No existe devolución o conversión automática.
+   y bloquea capacidad (`estado='revision_comision'`). Para destrabar ese caso
+   manualmente tras verificar el recibo real en Belo, inspeccionar la fila en
+   `demo_p2p_pagos` en `DEMO_DB_PATH` antes de corregir el débito/estado. No
+   existe devolución o conversión automática.
 
 Una aprobación o cotización vencida antes del envío libera ambas reservas y
 exige un pedido nuevo. Una operación enviada o incierta retiene capacidad hasta
@@ -88,8 +91,9 @@ Mesadas y reset están bloqueados en este modo.
   libro mantiene el principal; la comisión se registra en auditoría.
 - **Capacidad global de la demo:** límite persistente que incluye principal y
   comisión. Se exige exactamente un débito COP igual a esa suma, sin FX.
-  Cuenta todas las cotizaciones vigentes y todos los confirms enviados. Incluso
-  un confirm rechazado sigue consumiendo capacidad de forma conservadora.
+  Cuenta todas las cotizaciones vigentes y los confirms enviados o inciertos. Un
+  confirm rechazado definitivamente por Belo (`rechazado` o `encontrada_rechazada`)
+  libera la capacidad comprometida porque no movió dinero.
 
 La capacidad total nunca se reinicia al recargar, cambiar el día o reiniciar el
 servidor. Las cotizaciones no enviadas vencen; las operaciones enviadas nunca se

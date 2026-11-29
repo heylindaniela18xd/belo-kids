@@ -29,7 +29,7 @@ export function createGuardedDemoP2PAdapter(options: {
     cotizarTransferenciaTitular: input => gateway.cotizarTransferenciaTitular(session,{...input,titular_id:session.titularId}),
     confirmarTransferenciaTitular: async ref => {
       const row=options.db.prepare("SELECT cotizacion FROM demo_p2p_pagos WHERE referencia=? AND aceptada_hash IS NOT NULL").get(ref) as {cotizacion:string}|undefined;
-      if(!row)throw new Error("Falta el consentimiento de la cotización.");
+      if(!row)throw new BeloRequestNotSentError("Falta el consentimiento de la cotización.");
       const quote=JSON.parse(row.cotizacion) as CotizacionEjecucion;
       try {
         return await gateway.confirmarTransferenciaTitular(session,{titular_id:session.titularId,referencia_proveedor:ref,belotag_destino:options.shop,monto:quote.monto,comision:quote.comision,aprobada_en:now()},now());
