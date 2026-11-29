@@ -57,7 +57,7 @@
         e.preventDefault();
         cleanup(false);
       };
-      els.dialog.showModal();
+      window.BeloKidsOverlays.open(els.dialog);
     });
   }
 

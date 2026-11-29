@@ -12,7 +12,7 @@ motores de simulación dentro de la app integrada.
 
 Kids recupera idea → precio → revisión. El botón final mantiene `/solicitudes`,
 sesión, idempotencia y decisión del servidor. La etapa sigue viniendo de la sesión;
-no hay selector que cambie la edad del hijo. Consultar a Pombo durante el pedido
+el selector exterior abre ejemplos de solo lectura y no cambia la edad del hijo. Consultar a Pombo durante el pedido
 conserva los datos. El chat se abre desde el botón flotante, en lugar de mostrar
 detalles técnicos en el formulario de compra. Los movimientos y metas se leen
 de la billetera actual, sin recuperar saldos ficticios escritos en el prototipo.
@@ -28,6 +28,26 @@ La revisión de navegador de esta adaptación se detiene antes de enviar la
 compra o crear una billetera. Usa una instancia separada, datos ficticios y
 registra cero POST/PUT en esos recorridos. Las pruebas automáticas offline siguen
 usando sus simuladores: no hacen operaciones con cuentas externas de Belo.
+
+## Tres etapas y conversación dentro del teléfono
+
+`/kids?vista=puppy`, `/kids?vista=junior` y `/kids?vista=urban` permiten revisar
+Cachorro (6–9), Júnior (10–13) y Urbano (14–17). Son ejemplos identificados,
+sin consultas al backend ni operaciones; el cliente compartido bloquea escrituras.
+`/kids` conserva la billetera conectada y su etapa real de sesión.
+
+Mi meta recupera la bicicleta, progreso, ahorro automático y nota de Pombo del
+diseño original. Tarjeta recupera la tarjeta oscura y sus reglas; Cachorro muestra
+compras acompañadas por la familia. Los datos conectados vienen del backend;
+las proyecciones de mesadas solo aparecen en los ejemplos, porque el backend
+actual no expone un calendario. La tarjeta se identifica como demostración.
+
+Todos los diálogos de Kids y Padre se abren dentro de `.device`, con fondo
+atenuado y difuminado solo dentro del teléfono. `design/phone-overlays.js`
+controla foco, Escape, cancelación y restauración de elementos inertes, sin usar
+la capa modal del documento entero. Pombo conversa sobre esa capa transparente,
+con mensajes y un compositor redondeado inferior. Enter envía; Shift+Enter
+agrega una línea. El micrófono es visual, deshabilitado y sin APIs de audio.
 
 ## Estado de la entrega local
 
@@ -91,7 +111,7 @@ No se recrearon el maestro SVG ni el pensando vectorial para esas dos etapas.
   también detiene la reproducción y libera sus fuentes.
 - Botón en la cabecera y diálogo con nombre accesible, cierre, Escape, texto
   alternativo y estado de espera. Pombo no se superpone a los controles del saldo.
-- No hay micrófono ni entrada de audio del niño.
+- El micrófono es solo visual y está deshabilitado por decisión del usuario; no hay captura ni transcripción de audio.
 
 Regenerar las poses con las dependencias de video instaladas:
 

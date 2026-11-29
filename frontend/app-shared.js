@@ -52,6 +52,9 @@ window.BeloKidsShared = (() => {
   }
 
   async function apiFetch(path, { actorId, method = "GET", body, idempotencyKey } = {}) {
+    if (window.BeloKidsStagePreview && method !== "GET") {
+      throw new Error("Esta vista de ejemplo no envía operaciones. Volvé a la billetera conectada para operar.");
+    }
     const headers = { Accept: "application/json" };
     if (actorId) headers["x-actor-id"] = actorId;
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;

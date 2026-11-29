@@ -24,3 +24,10 @@ de las rutas relativas del prototipo. Se conserva la atribución visible.
 
 Los HTML incluyen una revisión por contenido en las URLs de CSS/JS para que una
 recarga muestre esta versión, sin mezclar scripts de la interfaz anterior.
+
+`stage-previews.js` ofrece tres ejemplos por edad, separados de la billetera
+conectada: los datos son locales y toda escritura queda bloqueada.
+`restored.js` incluye la bicicleta SVG del diseño original para Mi meta.
+`phone-overlays.js` contiene los diálogos dentro del teléfono, atenúa su fondo y
+controla foco, Escape y cancelación. Pombo usa una capa transparente con chat
+inferior; el micrófono es solo visual y permanece deshabilitado.

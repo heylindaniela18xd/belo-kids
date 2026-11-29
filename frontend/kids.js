@@ -1,5 +1,6 @@
 (() => {
   const S = window.BeloKidsShared;
+  const preview = window.BeloKidsStagePreview;
 
   const state = {
     actorId: new URLSearchParams(window.location.search).get("kid") || "kid_santi",
@@ -66,7 +67,7 @@
     state.inFlight = true;
     if (!silent) els.loadingBanner.hidden = false;
     try {
-      const ws = await S.apiFetch(`/billeteras/${encodeURIComponent(state.actorId)}/estado`, {
+      const ws = preview ? preview.wallet() : await S.apiFetch(`/billeteras/${encodeURIComponent(state.actorId)}/estado`, {
         actorId: state.actorId,
       });
       state.walletState = ws;
@@ -74,7 +75,13 @@
       document.getElementById("kid-avatar").src = `/avatars/${encodeURIComponent(ws.hijo.avatar_id || "leo")}.svg`;
       document.querySelector('[data-tab="tarjeta"]').hidden = ws.hijo.plantilla_edad === "6_9";
 
-      window.PomboPanel.update(ws, state.actorId);
+      const stage = document.body.dataset.stage;
+      document.querySelectorAll('.stage-options [data-stage]').forEach(link=>link.setAttribute('aria-pressed',String(link.dataset.stage===stage)));
+      document.getElementById('stage-context').textContent = preview ? `${preview.label} · ${preview.name}, ${preview.age} años · Ejemplo de solo lectura` : `Billetera conectada de ${ws.hijo.apodo || ws.hijo.nombre} · ${ws.hijo.edad} años · La etapa viene de su perfil`;
+      document.getElementById('connected-wallet').textContent = preview ? 'Volver a la billetera conectada →' : 'Estás en la billetera conectada';
+      document.getElementById('intro-title').innerHTML = stage==='puppy'?'De a poquito,<br>¡juntamos un montón!':stage==='urban'?'Tu dinero.<br>Tus próximos pasos.':'Hoy un poquito.<br>Mañana, tu bici.';
+      document.getElementById('intro-copy').textContent = stage==='puppy'?'Descubrir, pedir y guardar. Siempre con compañía.':stage==='urban'?'Control de tus gastos, claridad para tus metas y un copiloto cerca.':'Un lugar para aprender a usar tu dinero, con Pombo a tu lado.';
+      window.PomboPanel.update(ws, preview ? '' : state.actorId);
       els.kidBadge.textContent = `${ws.hijo.apodo || ws.hijo.nombre} · ${ws.hijo.edad} años`;
 
       const latest = ws.propuestas_kids?.[0];
@@ -85,6 +92,7 @@
       if (!silent || !isUserEditingForm()) {
         renderTab();
       }
+      window.BeloKidsDesign.syncNav();
     } catch (err) {
       showBanner("error", `No pudimos cargar tu billetera: ${err.message}`);
     } finally {
@@ -118,7 +126,7 @@
       ${saldo.estado_billetera === "congelada" ? '<div class="notice">Tu billetera está en pausa. Un adulto puede ayudarte a revisarla.</div>' : ""}
       <div class="pombo-note"><img src="${S.getPomboAsset(ws.hijo.plantilla_edad,mood)}" alt="Pombo"><div><strong>POMBO TE ACOMPAÑA</strong><p>${S.escapeHtml(explanation?.mensaje_nino || "Tu ahorro va por separado. Vamos a cuidar tus pequeños grandes planes.")}</p></div></div>
       ${latest ? `<section class="card status-card"><span class="pill">${S.escapeHtml(latestState.label)}</span><h3 style="margin-top:12px">${S.escapeHtml(latest.comercio?.nombre || "Tu pedido")}</h3><p class="sub">${S.escapeHtml(latestState.detail)}</p></section>` : ""}
-      ${meta ? `<section class="card"><div class="bike-art">${vectorIcon("bike")}</div><div class="row"><h3>Tu ${S.escapeHtml(meta.nombre)}</h3><span class="pill">${meta.porcentaje_progreso}%</span></div><progress value="${Math.min(100,meta.porcentaje_progreso)}" max="100" aria-label="Progreso de tu meta"></progress><p class="sub">${S.formatArs(meta.acumulado_unidades_menores,saldo.exponente)} de ${S.formatArs(meta.objetivo_unidades_menores,saldo.exponente)}</p><button class="text-btn" data-kids-go="meta">Ver mi meta →</button></section>` : ""}
+      ${meta ? `<section class="card">${window.BeloKidsDesign.bikeArt()}<div class="row"><h3>Tu ${S.escapeHtml(meta.nombre)}</h3><span class="pill">${meta.porcentaje_progreso}%</span></div><progress value="${Math.min(100,meta.porcentaje_progreso)}" max="100" aria-label="Progreso de tu meta"></progress><p class="sub">${S.formatArs(meta.acumulado_unidades_menores,saldo.exponente)} de ${S.formatArs(meta.objetivo_unidades_menores,saldo.exponente)}</p><button class="text-btn" data-kids-go="meta">Ver mi meta →</button></section>` : ""}
       <div class="row section-title"><h3>Lo que pasó con tu dinero</h3><button class="text-btn" data-kids-go="perfil">Ver todo</button></div>
       ${movements(2)}
     `;
@@ -143,67 +151,39 @@
     bindShortcuts();
   }
 
+  function openDetail(html) {
+    const dialog = document.getElementById("kids-detail-dialog");
+    document.getElementById("kids-detail-content").innerHTML = html;
+    window.BeloKidsOverlays.open(dialog);
+  }
+
   function renderMeta() {
-    const ws = state.walletState;
-    const meta = ws.metas?.metas?.[0];
-    if (!meta) {
-      els.main.innerHTML = `<section class="bk-card"><p class="bk-muted">Todavía no tenés una meta activa.</p></section>`;
-      return;
-    }
-    const isFrozen = ws.saldo.estado_billetera === "congelada";
-    els.main.innerHTML = `
-      <section class="bk-card">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px">
-          <h2 style="margin:0">Meta: ${S.escapeHtml(meta.nombre)}</h2>
-          <span class="bk-pill mint">${meta.porcentaje_progreso}%</span>
-        </div>
-        <div class="bk-progress-track">
-          <div class="bk-progress-fill" style="width:${Math.min(100, meta.porcentaje_progreso)}%"></div>
-        </div>
-        <div class="bk-metrics">
-          <div class="bk-metric"><small>Ahorrado</small><strong>${S.formatArs(meta.acumulado_unidades_menores)}</strong></div>
-          <div class="bk-metric"><small>Objetivo</small><strong>${S.formatArs(meta.objetivo_unidades_menores)}</strong></div>
-          <div class="bk-metric"><small>Te falta</small><strong>${S.formatArs(meta.faltante_unidades_menores)}</strong></div>
-        </div>
-        <p class="bk-muted" style="margin-top:10px">
-          De cada mesada se separa automáticamente <strong>${meta.porcentaje_mesada}%</strong> para tu meta.
-        </p>
-
-        <hr style="border:none; border-top:1px solid var(--bk-border); margin:14px 0" />
-        <h3>Guardar un poquito más</h3>
-        <form id="aporte-form">
-          <div class="bk-field">
-            <label for="aporte-ars">¿Cuánto querés pasar desde tu disponible (${S.formatArs(ws.saldo.disponible)})?</label>
-            <input id="aporte-ars" type="number" min="1000" step="1000" value="5000" required ${isFrozen ? "disabled" : ""} />
-          </div>
-          <button type="submit" class="bk-btn primary" ${isFrozen ? "disabled" : ""}>Pasar a mi meta</button>
-        </form>
-      </section>
-    `;
-
-    if (ws.hijo.plantilla_edad === "6_9") {
-      document.getElementById("aporte-form").replaceWith(Object.assign(document.createElement("p"), { className: "sub", textContent: "Parte de tu mesada ya va a tu meta. Si querés guardar más, hablalo con un adulto." }));
-    }
-    document.getElementById("aporte-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      clearBanner();
-      const ars = Number(document.getElementById("aporte-ars").value);
-      try {
-        await S.apiFetch(
-          `/billeteras/${encodeURIComponent(ws.billetera_id)}/metas/${encodeURIComponent(meta.meta_id)}/aportes`,
-          {
-            actorId: state.actorId,
-            method: "POST",
-            idempotencyKey: S.newIdempotencyKey("aporte"),
-            body: { unidades_menores: Math.round(ars * 100) },
-          }
-        );
-        showBanner("ok", `¡Genial! Separaste ${S.formatArs(ars * 100)} más para ${meta.nombre}.`);
-        await loadAll({ silent: true });
-        renderTab();
-      } catch (err) {
-        showBanner("error", err.message);
-      }
+    const ws=state.walletState, meta=ws.metas?.metas?.[0];
+    if(!meta){els.main.innerHTML='<p class="sub">TU PRÓXIMO PLAN</p><h2>Mi meta</h2><section class="card soft"><p>Todavía no tenés una meta activa. Podés planearla con tu familia.</p></section>';return;}
+    const young=ws.hijo.plantilla_edad==="6_9", urban=ws.hijo.plantilla_edad==="14_17";
+    const complete=meta.faltante_unidades_menores<=0;
+    const title=/bici/i.test(meta.nombre)?young?'Mi bici soñada':urban?'Mi próxima bici':'Mi primera bici':S.escapeHtml(meta.nombre);
+    const money=n=>S.formatArs(n,ws.saldo.exponente);
+    const note=complete?'¡Llegaste a tu meta! Ahora podés planear con tu familia cómo usar ese ahorro.':preview?`Con ${money(preview.automatic*100)} de cada mesada, llegarías en ${Math.ceil(meta.faltante_unidades_menores/(preview.automatic*100))} semanas. Es una estimación si seguís con el mismo ahorro.`:`Te faltan ${money(meta.faltante_unidades_menores)} para llegar. Cada aporte te acerca un poquito más.`;
+    els.main.innerHTML=`<p class="sub">${young?'MI ALCANCÍA':urban?'OBJETIVO DE AHORRO':'UN POQUITO CADA SEMANA'}</p><h2>${title}</h2>
+      ${/bici/i.test(meta.nombre)?window.BeloKidsDesign.bikeArt():`<div class="bike-art">${vectorIcon('flag')}</div>`}
+      <section class="card soft"><div class="row"><span>Ya guardaste</span><span class="pill">${meta.porcentaje_progreso}%</span></div><div class="amount">${money(meta.acumulado_unidades_menores)}</div><p class="sub">Meta: ${money(meta.objetivo_unidades_menores)}</p><progress value="${meta.acumulado_unidades_menores}" max="${meta.objetivo_unidades_menores}" aria-label="Progreso de ahorro"></progress><p class="sub">Te faltan ${money(meta.faltante_unidades_menores)}.</p>${young?`<div class="ant-trail" aria-hidden="true">${vectorIcon('ant')}<span>· · ·</span>${vectorIcon('ant')}<span>· · ·</span>${vectorIcon('bike')}</div>`:''}</section>
+      <div class="pombo-note"><img src="${S.getPomboAsset(ws.hijo.plantilla_edad,complete?'feliz':'base')}" alt="Pombo"><div><strong>POMBO TE CUENTA</strong><p>${S.escapeHtml(note)}</p></div></div>
+      <section class="card"><div class="row"><strong>${young?'Tu familia te ayuda a guardar':'Ahorro automático'}</strong><span class="pill">${meta.porcentaje_mesada>0?'ACTIVO':'PAUSADO'} · ${meta.porcentaje_mesada}%</span></div><p class="sub">${preview?`De cada mesada de ${money(preview.allowance*100)}, se guardan ${money(preview.automatic*100)}.`:`De cada mesada se guarda el ${meta.porcentaje_mesada}% para esta meta.`} Tu familia configuró este plan.</p>${young?'':`<button id="open-saving" class="secondary" ${complete||ws.saldo.estado_billetera==='congelada'?'disabled':''}>Guardar un poquito más</button>`}</section>
+      <p class="sub section-title">${vectorIcon('ant')} Una hormiguita representa $1.000. No son puntos ni dinero extra: es otra forma de ver tu ahorro.</p>`;
+    document.getElementById('open-saving')?.addEventListener('click',()=>{
+      const max=Math.min(ws.saldo.disponible,meta.faltante_unidades_menores),factor=10**ws.saldo.exponente;
+      openDetail(`<h2 id="kids-detail-title">Un paso más para tu meta</h2><p class="sub">Disponible: ${money(ws.saldo.disponible)}. Falta: ${money(meta.faltante_unidades_menores)}.</p><form id="aporte-form"><label for="aporte-ars">¿Cuánto querés guardar?</label><input id="aporte-ars" type="number" inputmode="decimal" min="${1/factor}" step="${1/factor}" max="${max/factor}" required><p id="aporte-error" class="error" role="alert"></p><button class="primary" ${preview||max<1?'disabled':''}>Guardar para mi meta</button></form>${preview?'<p class="sub">Vista de ejemplo: podés revisar el diseño, pero no se guarda ni mueve dinero.</p>':''}`);
+      document.getElementById('aporte-form').addEventListener('submit',async event=>{
+        event.preventDefault(); if(preview)return;
+        const units=Math.round(Number(document.getElementById('aporte-ars').value)*factor);
+        if(!Number.isSafeInteger(units)||units<1||units>max)return;
+        const button=event.target.querySelector('button');button.disabled=true;
+        try{
+          await S.apiFetch(`/billeteras/${encodeURIComponent(ws.billetera_id)}/metas/${encodeURIComponent(meta.meta_id)}/aportes`,{actorId:state.actorId,method:'POST',idempotencyKey:S.newIdempotencyKey('aporte'),body:{unidades_menores:units}});
+          document.getElementById('kids-detail-dialog').close(); await loadAll({silent:true});renderTab();
+        }catch(error){document.getElementById('aporte-error').textContent=error.message;button.disabled=false;}
+      });
     });
   }
 
@@ -220,7 +200,7 @@
       <button class="back" data-flow-back="1">← Volver</button><p class="sub">EL PRECIO</p><h2>¿Cuánto cuesta?</h2><p class="flow-description">${S.escapeHtml(p.name)}</p>
       <form id="price-step"><label for="purchase-price">Precio en pesos</label><div class="price-input"><span aria-hidden="true">$</span><input id="purchase-price" name="amount" type="number" inputmode="decimal" min="0.01" step="0.01" value="${S.escapeHtml(p.price)}" placeholder="0" required></div><p class="sub">Tenés ${S.formatArs(ws.saldo.disponible,ws.saldo.exponente)} para usar.</p><button class="primary">Ver mi pedido →</button></form><p class="flow-footnote">El ahorro de tu meta queda separado.</p>
     ` : `
-      <button class="back" data-flow-back="2">← Cambiar el precio</button><p class="sub">TODO A LA VISTA</p><h2>¿Así está bien?</h2><section class="purchase-summary"><span class="summary-icon">${vectorIcon(choices.find(c=>c[0]===p.category)?.[1] || "sparkle")}</span><h3>${S.escapeHtml(p.name)}</h3><div class="amount">${S.formatArs(minor,ws.saldo.exponente)}</div></section><div class="purchase-impact"><div><span>Disponible hoy</span><strong>${S.formatArs(ws.saldo.disponible,ws.saldo.exponente)}</strong></div><div><span>Tu ahorro</span><strong>${S.formatArs(ws.saldo.ahorrado_en_metas,ws.saldo.exponente)}</strong></div></div><p class="permission-hint">Al enviarlo revisamos las reglas de tu familia. Si hace falta permiso, un adulto tiene que confirmar antes del cobro.</p>${frozen ? '<div class="notice">Las compras están en pausa. Un adulto puede ayudarte.</div>' : ''}<button id="send-request" class="primary" ${frozen || state.sending ? 'disabled' : ''}>${state.sending?'Enviando…':'Enviar mi pedido'}</button><button class="text-btn flow-cancel" data-kids-go="inicio">Ahora no</button>
+      <button class="back" data-flow-back="2">← Cambiar el precio</button><p class="sub">TODO A LA VISTA</p><h2>¿Así está bien?</h2><section class="purchase-summary"><span class="summary-icon">${vectorIcon(choices.find(c=>c[0]===p.category)?.[1] || "sparkle")}</span><h3>${S.escapeHtml(p.name)}</h3><div class="amount">${S.formatArs(minor,ws.saldo.exponente)}</div></section><div class="purchase-impact"><div><span>Disponible hoy</span><strong>${S.formatArs(ws.saldo.disponible,ws.saldo.exponente)}</strong></div><div><span>Tu ahorro</span><strong>${S.formatArs(ws.saldo.ahorrado_en_metas,ws.saldo.exponente)}</strong></div></div><p class="permission-hint">Al enviarlo revisamos las reglas de tu familia. Si hace falta permiso, un adulto tiene que confirmar antes del cobro.</p>${frozen ? '<div class="notice">Las compras están en pausa. Un adulto puede ayudarte.</div>' : ''}<button id="send-request" class="primary" ${preview || frozen || state.sending ? 'disabled' : ''}>${preview?'Vista de ejemplo · no envía':state.sending?'Enviando…':'Enviar mi pedido'}</button><button class="text-btn flow-cancel" data-kids-go="inicio">Ahora no</button>
     `);
     els.main.querySelectorAll("[data-flow-back]").forEach(button => button.addEventListener("click",()=>{ p.step=Number(button.dataset.flowBack); renderPedir(); }));
     document.getElementById("idea-step")?.addEventListener("submit",event=>{
@@ -240,6 +220,7 @@
       p.step=3; renderPedir(); els.main.scrollTop=0;
     });
     document.getElementById("send-request")?.addEventListener("click",async()=>{
+      if(preview){showBanner('info','Vista de ejemplo: no se envían pedidos ni se mueve dinero.');return;}
       if(state.sending) return; state.sending=true; clearBanner(); renderPedir();
       p.key ||= S.newIdempotencyKey("sol");
       try {
@@ -253,32 +234,19 @@
   }
 
   function renderTarjeta() {
-    const ws = state.walletState;
-    const isFrozen = ws.saldo.estado_billetera === "congelada";
-    const pol = ws.politica;
-    const umbral =
-      pol.umbral_unidades_menores ??
-      pol.reglas?.find((r) => r.tipo === "limite_transaccion")?.max?.unidades_menores;
-    const semanal =
-      pol.limite_semanal_unidades_menores ??
-      pol.reglas?.find((r) => r.tipo === "limite_semanal")?.max?.unidades_menores;
-
-    els.main.innerHTML = `
-      <section class="bk-virtual-card ${isFrozen ? "frozen" : ""}" style="margin-bottom:14px">
-        <span class="bk-pill ${isFrozen ? "danger" : "mint"}">${isFrozen ? "En pausa (billetera congelada)" : "Tarjeta virtual simulada · Activa"}</span>
-        <p style="margin:18px 0 6px; font-size:1.15rem; letter-spacing:0.12em">•••• •••• •••• 4821</p>
-        <p style="margin:0; opacity:0.85">${S.escapeHtml(ws.hijo.nombre)} · Belo Kids (simulada)</p>
-      </section>
-
-      <section class="bk-card">
-        <h3>Tus reglas actuales (v${pol.version})</h3>
-        <ul class="bk-list">
-          <li class="bk-list-item"><span>Compras que piden permiso</span><strong>Desde ${umbral ? S.formatArs(umbral) : "todas"}</strong></li>
-          <li class="bk-list-item"><span>Límite semanal</span><strong>${semanal ? S.formatArs(semanal) : "Según regla"}</strong></li>
-          <li class="bk-list-item"><span>Estado de billetera</span><strong>${isFrozen ? "Congelada (solo tu mamá/papá la activa)" : "Activa"}</strong></li>
-        </ul>
-      </section>
-    `;
+    const ws=state.walletState, pol=ws.politica, frozen=ws.saldo.estado_billetera==='congelada';
+    const young=ws.hijo.plantilla_edad==='6_9', urban=ws.hijo.plantilla_edad==='14_17';
+    if(young){
+      els.main.innerHTML=`<p class="sub">COMPRAMOS CON COMPAÑÍA</p><h2>Tu familia revisa tus pedidos</h2><div class="pombo-note"><img src="${S.getPomboAsset('6_9','base')}" alt="Pombo"><div><strong>POMBO TE CUENTA</strong><p>Todavía no usás tarjeta. Podés pedir lo que te gustaría y un adulto lo revisa con vos.</p></div></div><button class="primary" data-kids-go="pedir">Pedir algo</button>`;
+      bindShortcuts();return;
+    }
+    const threshold=pol.umbral_unidades_menores??pol.reglas?.find(r=>r.tipo==='limite_transaccion')?.max?.unidades_menores;
+    const weekly=pol.limite_semanal_unidades_menores??pol.reglas?.find(r=>r.tipo==='limite_semanal')?.max?.unidades_menores;
+    els.main.innerHTML=`<p class="sub">${urban?'PAGOS Y SEGURIDAD':'PARA TUS COMPRAS EN LÍNEA'}</p><h2>Mi tarjeta</h2>
+      <div class="virtual-card"><div class="row"><span class="brand">belo<span>kids</span></span><span>${frozen?'EN PAUSA':'VIRTUAL'}</span></div><p class="number">•••• &nbsp; •••• &nbsp; 2048</p><div class="row"><span>${S.escapeHtml(ws.hijo.nombre.toUpperCase())}</span><svg class="card-network" viewBox="0 0 44 28" aria-hidden="true"><circle cx="16" cy="14" r="10" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="28" cy="14" r="10" fill="none" stroke="currentColor" stroke-width="2"/></svg></div></div>
+      ${frozen?'<div class="notice"><strong>Tu tarjeta está en pausa</strong><p>Las compras están bloqueadas. Un adulto de tu familia puede revisar la billetera antes de volver a activarla.</p></div>':`<div class="pombo-note"><img src="${S.getPomboAsset(ws.hijo.plantilla_edad,'base')}" alt="Pombo"><div><strong>POMBO TE CUENTA</strong><p>Tu tarjeta usa el dinero disponible, nunca lo que guardaste para tu meta. No compartas sus datos por chat.</p></div></div>`}
+      <section class="card"><h3>Las reglas de tu tarjeta</h3><div class="detail-line"><span>Umbral por compra</span><strong>${threshold==null?'Según tus reglas':S.formatArs(threshold,ws.saldo.exponente)}</strong></div><div class="detail-line"><span>Tope de la semana</span><strong>${weekly==null?'Según tus reglas':S.formatArs(weekly,ws.saldo.exponente)}</strong></div><div class="detail-line"><span>Horario para comprar</span><strong>${preview?'7 a 22 h':'Lo configura tu familia'}</strong></div><p class="sub">Las reglas de tu familia definen qué compras necesitan permiso. Nunca podés gastar más de lo que tenés.</p></section><button id="card-help" class="secondary">Necesito ayuda con mi tarjeta</button><p class="sub">Tarjeta de demostración. No tiene datos utilizables.</p>`;
+    document.getElementById('card-help').addEventListener('click',()=>openDetail('<h2 id="kids-detail-title">Pedile ayuda a tu familia</h2><p>Si ves un cobro que no reconocés, avisale a un adulto de confianza. No compartas claves, códigos ni datos de tu tarjeta por chat.</p><p>Solo un adulto autorizado puede revisar y quitar una pausa de la billetera.</p>'));
   }
 
   function updateTabButtons() {
@@ -299,9 +267,17 @@
 
   document.getElementById("pombo-ask-form").addEventListener("submit", async event => {
     event.preventDefault(); const ws=state.walletState; const msg=document.getElementById("pombo-msg").value.trim();
-    if(!ws||!msg) return; window.PomboPanel.thinking();
-    try { const data=await S.apiFetch("/pombo/interpretar",{actorId:state.actorId,method:"POST",body:{billetera_id:ws.billetera_id,mensaje_nino:msg}}); state.pomboInterpret=data; window.PomboPanel.answer(data); }
-    catch { window.PomboPanel.rest(); }
+    const send = event.target.querySelector('button[type="submit"]');
+    if(!ws||!msg||send.disabled) return;
+    const bubble=document.getElementById("pombo-user-message");bubble.textContent=msg;bubble.hidden=false;
+    const input=document.getElementById("pombo-msg");input.value="";input.style.height="auto";
+    send.disabled=true;
+    try {
+      if(preview){window.PomboPanel.answer({mensaje_nino:ws.hijo.plantilla_edad==='6_9'?'¡Vamos de a poquito! Tu familia te ayuda a pedir y guardar.':'Te acompaño a revisar tus metas y tus pedidos. Esta vista es un ejemplo.'});return;}
+      window.PomboPanel.thinking();
+      const data=await S.apiFetch("/pombo/interpretar",{actorId:state.actorId,method:"POST",body:{billetera_id:ws.billetera_id,mensaje_nino:msg}});state.pomboInterpret=data;window.PomboPanel.answer(data);
+    } catch { window.PomboPanel.rest(); }
+    finally { send.disabled=false; }
   });
   document.getElementById("pombo-msg").addEventListener("input",()=>window.PomboPanel.listening());
 
@@ -310,10 +286,11 @@
     loadAll();
   });
 
+  document.getElementById("kids-detail-close").addEventListener("click",()=>document.getElementById("kids-detail-dialog").close());
   window.BeloKidsDesign.syncNav();
   loadAll();
   setInterval(() => {
-    if (!document.hidden) {
+    if (!preview && !document.hidden) {
       loadAll({ silent: true });
     }
   }, 4000);

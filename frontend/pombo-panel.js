@@ -125,7 +125,7 @@
 
   document.getElementById("pombo-open").addEventListener("click", () => {
     if (!wallet) return;
-    panel.showModal(); setState("entrada");
+    window.BeloKidsOverlays.open(panel); setState("entrada");
     clearTimeout(stateTimer);
   });
   document.getElementById("pombo-close").addEventListener("click", () => panel.close());
@@ -135,6 +135,16 @@
     else { active = true; mute.textContent = "Silenciar"; mute.setAttribute("aria-pressed", "true"); void listen(); }
   });
   reduced.addEventListener("change", () => setState(current));
+  const composer = document.getElementById("pombo-msg");
+  composer.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault(); document.getElementById("pombo-ask-form").requestSubmit();
+    }
+  });
+  composer.addEventListener("input", () => {
+    composer.style.height = "auto";
+    composer.style.height = `${Math.min(104, composer.scrollHeight)}px`;
+  });
   document.addEventListener("visibilitychange", () => { if (document.hidden) { muteAudio(); motion.close(); } else if (panel.open) setState(pending ? "pensando" : "reposo"); });
   window.PomboPanel = { update, answer, thinking: () => { pending = true; clearTimeout(stateTimer); stopAudio(); setState("pensando"); },
     listening: () => { clearTimeout(stateTimer); stopAudio(); setState("escucha"); }, rest: () => { pending = false; setState("reposo"); } };
