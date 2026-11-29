@@ -866,3 +866,41 @@ test("conciliar una aprobación registrada pero no enviada no consume intentos n
   assert.equal(d.callers.origen.confirms,0);
  }finally{await d.cleanup();}
 });
+
+test("confirm bloqueado por otra transferencia incierta es no enviado: 409, sin comprometer presupuesto",async()=>{
+ const d=await startQuotedPayment();
+ try{
+  const cols=(d.runtime.db.prepare("PRAGMA table_info(transferencias_titular_belo)").all() as Array<{name:string}>).map(c=>c.name);
+  const list=cols.join(","),values=cols.map(c=>c==="referencia_proveedor"?"'otra_transferencia_incierta'":c==="estado"?"'incierta'":c).join(",");
+  d.runtime.db.prepare(`INSERT INTO transferencias_titular_belo(${list}) SELECT ${values} FROM transferencias_titular_belo LIMIT 1`).run();
+  const reply=await d.runtime.app.inject({method:"POST",url:d.url,headers:d.titular,payload:d.payload});
+  assert.equal(reply.statusCode,409);assert.match(reply.json().error.mensaje,/No se envió/);
+  assert.equal(d.callers.origen.confirms,0);
+  const row=d.runtime.db.prepare("SELECT comprometido FROM demo_p2p_pagos WHERE propuesta=?").get(d.proposal) as {comprometido:number};
+  assert.equal(row.comprometido,0);
+  assert.notEqual(d.final().estado,"incierta");
+ }finally{await d.cleanup();}
+});
+
+test("conciliación que la guardia o el transporte rechazan devuelve consulta_fallida sin lanzar",async()=>{
+ const h=harness();
+ try{
+  const {confirm}=await quoteAndAccept(h);
+  h.s.outcome="incierto";
+  assert.equal((await h.adapter.ejecutar(confirm) as ResultadoEjecucion).resultado,"incierto");
+  h.bridge.conciliarTransferenciaTitular=async()=>{throw new Error("HOLDER_RECONCILE_CONFIRM_IN_PROGRESS");};
+  assert.equal((await h.adapter.consultarOperacion(consulta(confirm))).hallazgo,"consulta_fallida");
+  assert.equal(h.adapter.budget().committed,500);
+ }finally{h.db.close();}
+});
+
+test("el barrido periódico vence cotizaciones reales sin clics ni lecturas",async(t)=>{
+ t.mock.timers.enable({apis:["setInterval"]});
+ const d=await startQuotedPayment();
+ try{
+  d.setNow(new Date(Date.parse(d.view.cotizacion!.expira_en)+1));
+  t.mock.timers.tick(15_000);
+  assert.equal(d.final().estado,"fallida");assert.equal(d.final().saldo.reservado,0);
+  assert.equal(d.callers.origen.confirms,0);
+ }finally{await d.cleanup();}
+});

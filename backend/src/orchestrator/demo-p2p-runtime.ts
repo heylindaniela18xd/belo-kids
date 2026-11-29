@@ -37,6 +37,11 @@ export function createGuardedDemoP2PAdapter(options: {
         // Estos códigos se emiten antes de invocar el proveedor. No incluir
         // QUOTE_ALREADY_USED: también puede emitirse después del envío.
         if(error instanceof ExecutionGuardError && ["HOLDER_CONFIRM_UNKNOWN_QUOTE","HOLDER_CONFIRM_QUOTE_EXPIRED","HOLDER_CONFIRM_QUOTE_TERMS_MISMATCH","HOLDER_CONFIRM_FORBIDDEN_ACTOR","HOLDER_CONFIRM_MISSING_OPERATE_SCOPE","HOLDER_CONFIRM_TITULAR_MISMATCH"].includes(error.code))throw new BeloRequestNotSentError("La pasarela del titular rechazó el pago antes del envío; revisá la cotización o pedí una nueva.");
+        // Otra transferencia incierta bloquea este confirm antes del envío. Solo es "no enviado" si
+        // la propia fila sigue 'cotizada'; si ya está incierta/confirmando pudo haber salido.
+        if(error instanceof ExecutionGuardError && error.code==="HOLDER_TRANSFER_UNCERTAIN_PENDING_RECONCILIATION" &&
+          (options.db.prepare("SELECT estado FROM transferencias_titular_belo WHERE referencia_proveedor=?").get(ref) as {estado:string}|undefined)?.estado==="cotizada")
+          throw new BeloRequestNotSentError("Hay otro pago real sin resolver; conciliálo antes de confirmar uno nuevo.");
         throw error;
       }
     },

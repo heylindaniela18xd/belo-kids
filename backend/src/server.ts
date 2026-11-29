@@ -352,6 +352,13 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const verifyDemoPin=demoPayments?createDemoPinVerifier((options.rawEnv??process.env).BELO_DEMO_OPERATOR_PIN_HASH??""):null;
   const orchestrator = demoPayments ? new ProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock,belo:demoPayments})
     : createSimulatedProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock}).orchestrator;
+  // Barrido periódico de cotizaciones reales vencidas: libera la reserva del niño sin depender
+  // de un clic ni de escrituras en los GET de lectura.
+  const realQuoteSweep = demoPayments ? setInterval(() => {
+    try { orchestrator.vencerCotizacionesReales(families.resolveActorSession("usr_mama_demo"), "kid_santi"); }
+    catch { /* Se reintenta en el próximo barrido. */ }
+  }, 15_000) : null;
+  realQuoteSweep?.unref();
 
   const pomboRead = new LocalPomboReadPort(ledger);
   const pomboProposal = new PomboProposalGateway(contracts);
@@ -1447,6 +1454,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   registerStaticFrontendRoutes(app, repoRoot);
 
   app.addHook("onClose", async () => {
+    if (realQuoteSweep) clearInterval(realQuoteSweep);
     await beloReal?.close().catch(() => undefined);
     await demoBalances.close().catch(() => undefined);
     try {

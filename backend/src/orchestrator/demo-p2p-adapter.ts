@@ -138,7 +138,10 @@ export class DemoP2PAdapter implements BeloAdapter {
     const base:RespuestaConsulta={schema_version:"1.1.0",tipo_mensaje:"respuesta_consulta",referencia_externa:request.referencia_externa,referencia_proveedor:request.referencia_proveedor??null,hallazgo:"consulta_fallida",monto:null,consultado_en:this.now()};
     const row=this.options.db.prepare("SELECT * FROM demo_p2p_pagos WHERE propuesta=? AND billetera=? AND referencia=?").get(request.referencia_externa,request.billetera_id,request.referencia_proveedor??null) as unknown as PaymentRow|undefined;
     if(!row?.comprometido||!row.cotizacion||row.estado==="revision_comision"||row.estado==="rechazado"||row.estado==="encontrada_rechazada")return base;
-    const result=await this.options.bridge.conciliarTransferenciaTitular(row.referencia!);
+    // Una consulta que la guardia o el transporte no pueden responder ahora es consulta_fallida:
+    // reintenta más tarde con la reserva retenida, nunca propaga un 500 ni reenvía.
+    let result:Awaited<ReturnType<BeloMcpBridge["conciliarTransferenciaTitular"]>>;
+    try { result=await this.options.bridge.conciliarTransferenciaTitular(row.referencia!); } catch { return base; }
     // No reenviar un confirm después de un resultado perdido o not_found.
     if(result.hallazgo==="no_encontrada"||result.hallazgo==="consulta_fallida")return base;
     const quote=JSON.parse(row.cotizacion) as CotizacionEjecucion;
