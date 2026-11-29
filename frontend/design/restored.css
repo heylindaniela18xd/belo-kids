@@ -218,3 +218,6 @@ body[data-experience] .device { position: relative; isolation: isolate; }
 #real-pay-dialog .detail-line { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #f1eef6; font-size: 14px; }
 #real-pay-dialog .detail-line strong { text-align: right; overflow-wrap: anywhere; }
 #real-pay-dialog .bk-actions { display: flex; flex-direction: column; gap: 8px; }
+
+/* Hay una sugerencia de Pombo para revisar en el chat oculto. */
+#pombo-chat-toggle[data-attention="true"] { outline: 2px solid var(--accent, #f5a623); outline-offset: 2px; font-weight: 700; }

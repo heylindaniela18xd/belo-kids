@@ -101,3 +101,20 @@ test("Tarjeta de Pombo: 'No, así no' no envía nada y la demo real bloquea impo
 
   assert.equal(win.PomboSuggestion.render(container, { solicitud_sugerida: null }, {}), null);
 });
+
+test("Tarjeta de Pombo: solo la última sugerencia queda enviable y el bloqueo se revalida al enviar", async () => {
+  let posts = 0;
+  const w = harness(async () => { posts++; return { ok: true, status: 200, json: async () => ({ estado: "ejecutada" }) }; });
+  const container = fakeNode("div");
+  let congelada = false;
+  const opts = { actorId: "kid_santi", realDemo: null, formatAmount, wallet: { saldo: { estado_billetera: "activa" } },
+    current: () => ({ wallet: { saldo: { estado_billetera: congelada ? "congelada" : "activa" } } }) };
+  const primera = w.PomboSuggestion.render(container, { solicitud_sugerida: SUGERIDA }, opts)!;
+  const segunda = w.PomboSuggestion.render(container, { solicitud_sugerida: SUGERIDA }, opts)!;
+  assert.ok(!all(primera).some(n => n.tagName === "button" && n.innerHTML === "Enviar este pedido"));
+  assert.match(text(primera), /sugerencia nueva/);
+  congelada = true;
+  await button(segunda, "Enviar este pedido").listeners.click();
+  assert.equal(posts, 0);
+  assert.match(text(segunda), /en pausa/);
+});

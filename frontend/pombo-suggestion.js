@@ -41,10 +41,15 @@ window.PomboSuggestion = (() => {
    * formatAmount(monto) y onSent(respuesta) para refrescar la vista. Devuelve la
    * tarjeta, o null si la respuesta de Pombo no trae una sugerencia usable.
    */
+  // Solo la última sugerencia se puede enviar: una tarjeta vieja del historial no debe
+  // crear un segundo pedido con otra clave.
+  let retirarAnterior = null;
+
   function render(container, data, opts) {
     const S = window.BeloKidsShared;
     const solicitud = data?.solicitud_sugerida;
     if (!solicitud || !container) return null;
+    retirarAnterior?.();
     const card = element("section", "pombo-proposal");
     card.setAttribute("aria-label", "Pedido que entendió Pombo");
     const resumen = `${S.escapeHtml(describir(solicitud))} por ${S.escapeHtml(opts.formatAmount(solicitud.monto))}`;
@@ -68,22 +73,27 @@ window.PomboSuggestion = (() => {
 
     // Una clave por tarjeta: reintentar el mismo pedido no lo duplica.
     const key = S.newIdempotencyKey("pombo");
-    let sending = false;
+    let sending = false, live = true;
     send.addEventListener("click", async () => {
       if (sending || send.disabled) return;
+      // La billetera o la demo pudieron cambiar desde que se mostró la tarjeta.
+      const ahora = bloqueo(data, { ...opts, ...(opts.current?.() ?? {}) });
+      if (ahora) { status.innerHTML = S.escapeHtml(ahora); send.disabled = true; return; }
       sending = true; send.disabled = true; cancel.disabled = true;
       send.innerHTML = "Enviando…"; status.innerHTML = "";
       try {
         const res = await S.apiFetch("/solicitudes", { actorId: opts.actorId, method: "POST", idempotencyKey: key, body: solicitud });
         const result = S.describeProposalState(res.estado, "kids");
-        actions.remove();
+        live = false; actions.remove();
         status.innerHTML = `<strong>${S.escapeHtml(result.label)}</strong> ${S.escapeHtml(result.detail)}`;
         card.dataset.estado = res.estado || "";
         const view = element("button", "secondary", "Ver mi pedido");
         view.type = "button";
         view.addEventListener("click", () => opts.onView?.());
         card.append(view);
-        await opts.onSent?.(res);
+        retirarAnterior = null;
+        // El pedido ya existe: un fallo al refrescar la vista no es un fallo del envío.
+        Promise.resolve().then(() => opts.onSent?.(res)).catch(() => {});
       } catch (error) {
         status.innerHTML = S.escapeHtml(error?.message || "No pude enviar el pedido. Probá de nuevo.");
         send.innerHTML = "Enviar este pedido"; send.disabled = false; cancel.disabled = false;
@@ -91,9 +101,14 @@ window.PomboSuggestion = (() => {
     });
     cancel.addEventListener("click", () => {
       if (sending) return;
-      actions.remove();
+      live = false; actions.remove();
       status.innerHTML = "Listo, no envié nada. Contale de nuevo a Pombo qué querés pedir.";
     });
+    retirarAnterior = () => {
+      if (sending || !live) return;
+      live = false; actions.remove();
+      status.innerHTML = "Pombo armó una sugerencia nueva más abajo.";
+    };
     container.append(card);
     container.scrollTop = container.scrollHeight;
     return card;

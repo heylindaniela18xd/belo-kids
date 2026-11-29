@@ -377,6 +377,11 @@ export class PomboProposalGateway {
     if (SUGERENCIAS_SIN_OPERACION.has(salida.decision_sugerida) || salida.propuesta === null) {
       return null;
     }
+    // Si Pombo lo marcó como sospechoso o sugiere bloquear, no se ofrece un atajo para enviarlo:
+    // POST /solicitudes no conoce esa señal y se perdería el escalamiento a revisión de los padres (D16).
+    if (salida.decision_sugerida === "BLOQUEAR" || salida.alerta_riesgo.es_sospechoso) {
+      return null;
+    }
     // El concepto lo redactó Pombo; es texto no confiable que solo se muestra escapado.
     const concepto = salida.propuesta.concepto.trim();
     const contexto = concepto ? { contexto: { solicitud_nino: concepto } } : {};

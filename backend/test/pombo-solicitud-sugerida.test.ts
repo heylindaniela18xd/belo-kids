@@ -172,3 +172,20 @@ test("interpretar en la demo de pago real COP: sugiere transferencia_p2p a demo_
     assert.equal((await pedir()).solicitud_sugerida, null);
   } finally { await rt.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("interpretar: si Pombo sugiere bloquear o marca sospecha, no ofrece un pedido enviable", async () => {
+  const pombo = pomboFalso();
+  const rt = buildServer({ repoRoot: REPO_ROOT, sqlitePathOverride: ":memory:", pomboProvider: pombo.provider,
+    rawEnv: { APP_ENV: "test", POMBO_PROVIDER: "mock", POMBO_FORCE_MOCK: "true" } });
+  try {
+    seedDemoDatabase(rt.db, rt.contracts);
+    const pedir = async () => (await rt.app.inject({ method: "POST", url: "/api/v1/pombo/interpretar", headers: KID,
+      payload: { billetera_id: "kid_santi", mensaje_nino: "quiero algo" } })).json();
+    pombo.estado.actual = salidaPombo(LIBRO, "BLOQUEAR");
+    assert.equal((await pedir()).solicitud_sugerida, null);
+    pombo.estado.actual = { ...salidaPombo(LIBRO), alerta_riesgo: { es_sospechoso: true, score: 80, motivo: "posible estafa" } };
+    assert.equal((await pedir()).solicitud_sugerida, null);
+    pombo.estado.actual = salidaPombo(LIBRO);
+    assert.ok((await pedir()).solicitud_sugerida);
+  } finally { await rt.close(); }
+});

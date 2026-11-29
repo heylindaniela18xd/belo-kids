@@ -210,7 +210,7 @@
     chatToggle.textContent = hidden ? "Ver chat" : "Ocultar chat";
     chatToggle.setAttribute("aria-expanded", String(!hidden));
     if (hidden && latestAnswer) showCaptions();
-    else { captions.stop(); messages.scrollTop = messages.scrollHeight; }
+    else { delete chatToggle.dataset.attention; captions.stop(); messages.scrollTop = messages.scrollHeight; }
   }
   chatToggle.addEventListener("click", () => setChatHidden(panel.dataset.chatHidden !== "true"));
   reduced.addEventListener("change", () => setState(current));

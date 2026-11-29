@@ -388,17 +388,24 @@
   }
   function renderPomboSuggestion(data) {
     if (!data?.solicitud_sugerida) return;
-    // Con el chat oculto (subtítulos), la tarjeta no se vería: se muestra el chat con su botón.
+    // Con el chat oculto (subtítulos) no se fuerza abrirlo: cortaría los subtítulos de la voz.
+    // El botón "Ver chat" avisa que hay un pedido para revisar.
     const panel = document.getElementById("pombo-panel");
-    if (panel.dataset.chatHidden === "true") document.getElementById("pombo-chat-toggle").click();
+    if (panel.dataset.chatHidden === "true") {
+      const toggle = document.getElementById("pombo-chat-toggle");
+      toggle.dataset.attention = "true"; toggle.textContent = "Ver pedido";
+    }
     window.PomboSuggestion.render(document.getElementById("pombo-messages"), data, {
       wallet: state.walletState, actorId: state.actorId, realDemo: realDemo(), formatAmount: formatMonto,
+      current: () => ({ wallet: state.walletState, realDemo: realDemo() }),
       onSent: async res => {
         const result = S.describeProposalState(res.estado, "kids");
         showBanner(result.pillClass === "danger" ? "error" : "ok", result.detail);
         // El estado del pedido se ve en Inicio; Pombo lo explica al recargar.
         state.pomboCache.clear(); resetReal();
         state.activeTab = "inicio"; updateTabButtons();
+        // Si ya había un refresco en curso, esperarlo y recargar: si no, Inicio no mostraría el pedido.
+        while (state.inFlight) await new Promise(resolve => setTimeout(resolve, 100));
         await loadAll({ silent: true }); renderTab();
       },
       onView: () => { document.getElementById("pombo-panel").close(); els.main.scrollTop = 0; els.main.focus(); },
