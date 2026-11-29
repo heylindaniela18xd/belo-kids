@@ -54,7 +54,7 @@ Pombo en Nunito, en frases de hasta 42 caracteres o seis palabras sin cortar pal
 con escritura progresiva de 28 ms por grafema, Nunito de 26–30 px en peso 900,
 al menos 2,8 segundos de lectura tras terminar la escritura y fundido de 400 ms.
 La preferencia de movimiento reducido elimina la escritura progresiva y el fundido.
-El personaje se desplaza hacia abajo en este modo (16% del recuadro, limitado por el borde inferior); el texto comienza a 40 px del borde superior.
+El personaje se desplaza hacia abajo en este modo (20% del recuadro, limitado por el borde inferior); el texto comienza a 60 px del borde superior.
 Pombo abre siempre en este modo, con historial oculto y barra visible, incluso
 si antes se había abierto el historial. Los lectores de
 pantalla reciben el texto completo una sola vez, sin anunciar letra por letra. Cambiar de respuesta,
