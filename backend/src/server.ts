@@ -7,7 +7,10 @@ import {
 } from "./config/env.ts";
 import { ContractRegistry } from "./contracts/registry.ts";
 import { openSqliteDatabase } from "./db/sqlite.ts";
+import { FamiliesService } from "./families/service.ts";
+import { LedgerService } from "./ledger/service.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
+import { LocalPomboReadPort, type PomboReadPort } from "./orchestrator/pombo-read-port.ts";
 import { PomboRuntime } from "./pombo/runtime.ts";
 
 export interface BuildServerOptions {
@@ -21,7 +24,11 @@ export interface BackendRuntime {
   config: BackendEnvConfig;
   contracts: ContractRegistry;
   db: DatabaseSync;
+  families: FamiliesService;
+  ledger: LedgerService;
   pombo: PomboRuntime;
+  /** Puerto de lectura de Pombo (BK-37); respaldado por el ledger local. */
+  pomboRead: PomboReadPort;
   /** Puente real con Belo; solo existe con `BELO_REAL_ENABLED=true` (config ya validada como local). */
   beloReal: BeloRealRuntime | null;
   close: () => Promise<void>;
@@ -33,6 +40,10 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const contracts = new ContractRegistry(repoRoot);
   const dbPath = options.sqlitePathOverride ?? config.demoDbPath;
   const db = openSqliteDatabase(dbPath);
+
+  const families = new FamiliesService({ db, contracts, repoRoot });
+  const ledger = new LedgerService({ db, contracts, families });
+  const pomboRead = new LocalPomboReadPort(ledger);
 
   // El servidor (que sí puede ver config/ y contracts/) inyecta en el runtime de
   // Pombo la config mínima, la ruta del repo y el validador del esquema, para
@@ -71,7 +82,10 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     config,
     contracts,
     db,
+    families,
+    ledger,
     pombo,
+    pomboRead,
     beloReal,
     close: async () => {
       await app.close();
