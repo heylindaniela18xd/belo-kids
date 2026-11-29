@@ -198,6 +198,21 @@ export class LedgerService {
       );
   }
 
+  /**
+   * Una billetera creada fuera del libro mayor (p. ej. por `demo:reset`) no tiene historial. Antes de su
+   * primer cambio se guarda su estado actual como instantánea, para que los cierres de períodos
+   * anteriores no se pierdan al operar en un período posterior.
+   */
+  private ensureBaselineSnapshotInTx(billeteraId: string): void {
+    const existe = this.db
+      .prepare("SELECT 1 AS hay FROM saldo_historial WHERE billetera_id = ? LIMIT 1")
+      .get(billeteraId) as { hay: number } | undefined;
+    if (existe) {
+      return;
+    }
+    this.insertSnapshotInTx(this.hydrateSaldo(this.getWalletRowOrNotFound(billeteraId)));
+  }
+
   /** Estado contable al cierre (`as_of < hasta`): último registro del historial o el estado actual. */
   private closingBalanceBefore(
     row: ReturnType<LedgerService["getWalletRowOrNotFound"]>,
@@ -615,6 +630,7 @@ export class LedgerService {
   ): Saldo {
     assertBalanceInvariants(updated);
     this.contracts.assertValid("saldo", updated);
+    this.ensureBaselineSnapshotInTx(updated.billetera_id);
 
     const res = this.db
       .prepare(
@@ -958,7 +974,14 @@ export class LedgerService {
 
       const reserva = current.reservas_activas.find((r) => r.propuesta_id === params.propuesta_id);
       if (!reserva) {
-        return current;
+        // Sin reserva no hay nada que liberar: se rechaza sin guardar la clave, para que una liberación
+        // que llega antes que la reserva no quede cacheada como éxito y bloquee la liberación real.
+        throw new DomainError({
+          codigo: "saldo_cambiado",
+          httpStatus: 409,
+          mensaje: `No existe reserva activa para propuesta_id='${params.propuesta_id}'.`,
+          reintentable: true,
+        });
       }
 
       const nuevasReservas = current.reservas_activas.filter(

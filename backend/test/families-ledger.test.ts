@@ -666,6 +666,61 @@ test("Períodos en la zona IANA de la familia: rotan al cruzar día, semana y me
   }
 });
 
+test("Cierre histórico del saldo sembrado tras operar en un mes posterior, y liberación que llega antes que la reserva", () => {
+  const { db, families, ledger } = setup();
+  try {
+    const mamaSession = families.resolveActorSession("usr_mama_demo");
+    assert.equal(ledger.descargarExtractoMensual(mamaSession, "kid_santi", "2026-11").disponible_cierre, 2000000);
+
+    // Primera operación en diciembre: el cierre de noviembre sigue siendo el saldo sembrado
+    const diciembre = ledger.acreditarMesada(mamaSession, {
+      billetera_id: "kid_santi",
+      clave_idempotencia: "mesada-2026-12-01",
+      propuesta_id: "prop_mesada_dic_01",
+      unidades_menores: 10000,
+      movimiento_mesada_id: "mov_mesada_dic_01",
+      evento_auditoria_id: "aud_mesada_dic_01",
+      correlacion_id: "corr_mesada_dic",
+      now_iso: "2026-12-01T12:00:00.000Z",
+    });
+    const noviembre = ledger.descargarExtractoMensual(mamaSession, "kid_santi", "2026-11");
+    assert.equal(noviembre.disponible_cierre, 2000000);
+    assert.equal(noviembre.movimientos.length, 4);
+    assert.equal(
+      ledger.descargarExtractoMensual(mamaSession, "kid_santi", "2026-12").disponible_cierre,
+      diciembre.saldo.disponible
+    );
+
+    // Liberar antes de reservar falla y no queda cacheado: la liberación real posterior sí libera
+    const liberar = () =>
+      ledger.liberarReserva({
+        billetera_id: "kid_santi",
+        propuesta_id: "prop_out_of_order_01",
+        evento_auditoria_id: "aud_liberar_ooo",
+        correlacion_id: "corr_ooo",
+        now_iso: "2026-12-01T12:05:00.000Z",
+      });
+    assert.throws(liberar, esError("saldo_cambiado", 409));
+    const reservado = ledger.reservarFondos({
+      billetera_id: "kid_santi",
+      propuesta_id: "prop_out_of_order_01",
+      unidades_menores: 10000,
+      saldo_version_esperada: diciembre.saldo.version,
+      evento_auditoria_id: "aud_reserva_ooo",
+      correlacion_id: "corr_ooo",
+      now_iso: "2026-12-01T12:06:00.000Z",
+    });
+    assert.equal(reservado.reservado, 10000);
+    const liberado = liberar();
+    assert.equal(liberado.reservado, 0);
+    assert.deepEqual(ledger.obtenerSaldo(mamaSession, "kid_santi").reservas_activas, []);
+    // El reintento de la liberación ya hecha devuelve el mismo resultado
+    assert.deepEqual(liberar(), liberado);
+  } finally {
+    db.close();
+  }
+});
+
 test("Auditoría: alterar una columna SQL duplicada (accion, ts, hash, billetera_id) invalida la cadena", () => {
   for (const [columna, valor] of [
     ["accion", "billetera_congelada"],
