@@ -24,6 +24,10 @@ export function registerDemoBalances(app: FastifyInstance, options: {
   if (!["true","false"].includes(executionFlag) || (executionFlag === "true" && !enabled)) throw new Error("La ejecución de demo requiere el panel local configurado.");
   const executionEnabled = executionFlag === "true";
   let bindingConfirmed = false;
+  // La confirmación de cuentas vence: el refresco de saldos del servidor no puede mantener
+  // abierta la ejecución real sin un titular presente que vuelva a confirmar.
+  let bindingConfirmedAt = 0;
+  const BINDING_TTL_MS = 30 * 60_000;
   let budgetReader: (() => unknown) | null = null;
   const clients = new Map<Account, DemoBalanceCaller>();
   const accounts = new Map<Account, { belotag: string; connected: boolean; balances: unknown[]; updated: string | null; pending?: Promise<void>; error: boolean }>();
@@ -84,7 +88,7 @@ export function registerDemoBalances(app: FastifyInstance, options: {
     if (!enabled) return { enabled: false };
     if (!trusted(request) || !options.isTitular(request)) return reply.code(403).send({ error: "Solo el titular local puede ver este panel." });
     await Promise.all(ACCOUNTS.map(read));
-    return { enabled: true, execution_enabled: executionEnabled, account_binding_confirmed: bindingConfirmed, ready: ready(), budget: budgetReader?.() ?? null, currency: "COP", max_payment: perPayment, total_limit: total,
+    return { enabled: true, execution_enabled: executionEnabled, account_binding_confirmed: bindingConfirmed && Date.now() - bindingConfirmedAt < BINDING_TTL_MS, ready: ready(), budget: budgetReader?.() ?? null, currency: "COP", max_payment: perPayment, total_limit: total,
       accounts: ACCOUNTS.map(id => ({ id, ...accounts.get(id), pending: undefined, identity_verified: false })) };
   });
   app.post<{ Params: { account: string } }>(`${PREFIX}/cuentas/:account/conectar`, async (request, reply) => {
@@ -102,15 +106,18 @@ export function registerDemoBalances(app: FastifyInstance, options: {
     } catch { return reply.code(502).send({ error: "No se pudo iniciar la conexión con Belo." }); }
   });
   function recentBalances() { return ACCOUNTS.every(id=>{const item=accounts.get(id);return item?.connected===true && item.updated!==null && Date.now()-Date.parse(item.updated)<60000 && item.balances.some(balance=>["COLt","COP"].includes((balance as {currency:string}).currency));}); }
-  function ready() { return executionEnabled && bindingConfirmed && recentBalances(); }
+  function ready() { return executionEnabled && bindingConfirmed && Date.now() - bindingConfirmedAt < BINDING_TTL_MS && recentBalances(); }
   // Con pagos reales habilitados, el servidor mantiene frescos los saldos de ambas cuentas
   // conectadas: ready() no depende de que la pestaña del panel esté abierta o visible.
-  const balanceRefresh = executionEnabled ? setInterval(() => { void Promise.all(ACCOUNTS.map(read)).catch(() => {}); }, 20_000) : null;
+  const balanceRefresh = executionEnabled ? setInterval(() => {
+    if (!bindingConfirmed || Date.now() - bindingConfirmedAt >= BINDING_TTL_MS) return;
+    void Promise.all(ACCOUNTS.map(read)).catch(() => {});
+  }, 20_000) : null;
   balanceRefresh?.unref();
   app.post<{ Body: { origin?: string; shop?: string; identity_ack?: boolean } }>(`${PREFIX}/confirmar-cuentas`, async (request,reply)=>{
     if(!executionEnabled||!trusted(request)||request.headers["x-belo-demo"]!=="1"||!options.isTitular(request))return reply.code(403).send({error:"Solo el titular local puede confirmar las cuentas."});
     if(!recentBalances()||request.body?.identity_ack!==true||request.body?.origin!==accounts.get("origen")?.belotag||request.body?.shop!==accounts.get("tienda")?.belotag)return reply.code(409).send({error:"Conectá ambas cuentas y verificá los belotags autorizados."});
-    bindingConfirmed=true;return {confirmed:true};
+    bindingConfirmed=true;bindingConfirmedAt=Date.now();return {confirmed:true};
   });
   if (enabled) for (const id of ACCOUNTS) {
     app.get<{ Querystring: { code?: string; state?: string } }>(`/belo/demo/callback/${id}`, async (request, reply) => {

@@ -915,3 +915,18 @@ test("el servidor refresca los saldos solo: ready sigue vigente sin el panel abi
   assert.equal(await ready(),true);
  }finally{await d.cleanup();}
 });
+
+test("la confirmación de cuentas vence a los 30 minutos aunque el servidor refresque saldos",async(t)=>{
+ t.mock.timers.enable({apis:["setInterval","Date"],now:Date.now()});
+ const d=await startQuotedPayment();
+ try{
+  const ready=async()=>(await d.runtime.app.inject({url:"/api/v1/billeteras/kid_santi/estado",headers:d.titular})).json().demo_real.ready;
+  assert.equal(await ready(),true);
+  for(let i=0;i<91;i++){t.mock.timers.tick(20_000);await new Promise(r=>setImmediate(r));}
+  assert.equal(await ready(),false);
+  const panel=(await d.runtime.app.inject({url:"/api/v1/demo/belo/estado",headers:d.titular})).json();
+  assert.equal(panel.account_binding_confirmed,false);
+  assert.equal((await d.runtime.app.inject({method:"POST",url:"/api/v1/demo/belo/confirmar-cuentas",headers:d.titular,payload:{origin:"demo_origin",shop:"demo_shop_tag",identity_ack:true}})).statusCode,200);
+  assert.equal(await ready(),true);
+ }finally{await d.cleanup();}
+});
