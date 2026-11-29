@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
+import { formatAnnualTaxReportCsv, formatMonthlyStatementCsv } from "./api/csv-reports.ts";
+import { buildExplicacionContexto, buildInterpretacionContexto } from "./api/pombo-context.ts";
+import { registerStaticFrontendRoutes } from "./api/static-assets.ts";
 import { ApprovalsService } from "./approvals/service.ts";
 import { AuditChainService } from "./audit/service.ts";
 import {
@@ -9,13 +12,27 @@ import {
   type BackendEnvConfig,
 } from "./config/env.ts";
 import { ContractRegistry, ContractValidationError } from "./contracts/registry.ts";
+import type {
+  Decision,
+  EstadoPropuesta,
+  PlantillaEdad,
+  Propuesta,
+  ReglaPolitica,
+} from "./contracts/types.ts";
+import { seedDemoDatabase } from "./db/demo-reset.ts";
 import { openSqliteDatabase } from "./db/sqlite.ts";
 import {
   DomainError,
   type ActorSession,
+  assertCanReadWalletAndMovements,
+  assertIsTitular,
   assertSameFamilyOrNotFound,
 } from "./families/authorization.ts";
-import { FamiliesService } from "./families/service.ts";
+import {
+  FamiliesService,
+  buildTycCatalogFromDocs,
+  type PaisTyc,
+} from "./families/service.ts";
 import { LedgerService } from "./ledger/service.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
 import {
@@ -47,6 +64,13 @@ export interface BackendRuntime {
   beloReal: BeloRealRuntime | null;
   close: () => Promise<void>;
 }
+
+const REQUIRED_TYC_BLOCKS: Readonly<Record<PaisTyc, ReadonlyArray<string>>> = {
+  AR: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5"],
+  MX: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5"],
+  BR: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5", "CHK_BR_ECA_6"],
+  CO: ["CHK_LEG_1", "CHK_LEG_2", "CHK_LEG_3", "CHK_LEG_4", "CHK_LEG_5", "CHK_CO_COL_7"],
+};
 
 function resolveActorFromRequest(families: FamiliesService, req: FastifyRequest): ActorSession {
   const headerUserId =
@@ -97,6 +121,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const dbPath = options.sqlitePathOverride ?? config.demoDbPath;
   const db = openSqliteDatabase(dbPath);
   const clock = options.clock ?? (() => new Date());
+  const tycCatalog = buildTycCatalogFromDocs(repoRoot);
 
   const audit = new AuditChainService(db, contracts);
   const families = new FamiliesService({ db, contracts, repoRoot });
@@ -131,6 +156,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     logger: false,
   });
 
+  const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config, { db, contracts }) : null;
+
   app.get("/health", async () => {
     return {
       status: "ok",
@@ -138,398 +165,1002 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     };
   });
 
-  // BK-11: Crear y evaluar solicitud de compra/suscripción/P2P
-  app.post("/v1/solicitudes", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const headerIdem =
-        typeof req.headers["idempotency-key"] === "string"
-          ? req.headers["idempotency-key"].trim()
-          : "";
-      const body = (req.body ?? {}) as {
-        billetera_id?: string;
-        idempotency_key?: string;
-        tipo?: "compra" | "suscripcion" | "transferencia_p2p" | "ahorro_meta" | "mesada";
-        monto?: { unidades_menores: number; exponente: number; moneda: string };
-        categoria?: string;
-        recurrente?: boolean;
-        comercio?: { id?: string; nombre: string };
-        contraparte?: { contacto_id: string; nombre?: string };
-        contexto?: { resumen_para_padre?: string; solicitud_nino?: string };
-        creada_en?: string;
-        ttl_aprobacion_segundos?: number;
-      };
+  const registerVersionedRoutes = async (scoped: FastifyInstance) => {
+    // BK-13: Sesión actual, miembros de la familia, hijos/billeteras y banderas seguras
+    scoped.get("/session", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const familia = db
+          .prepare(
+            `SELECT familia_id, nombre, pais, zona_horaria, moneda, exponente
+             FROM familias WHERE familia_id = ?`
+          )
+          .get(actor.familia_id) as {
+          familia_id: string;
+          nombre: string;
+          pais: string;
+          zona_horaria: string;
+          moneda: string;
+          exponente: number;
+        };
 
-      const idempotencyKey = body.idempotency_key?.trim() || headerIdem;
-      if (!idempotencyKey) {
-        throw new DomainError({
-          codigo: "idempotency_key_requerida",
-          httpStatus: 400,
-          mensaje: "La solicitud exige 'idempotency_key' o cabecera 'Idempotency-Key'.",
+        const usuarios = db
+          .prepare(
+            `SELECT u.usuario_id, u.rol, u.nombre, u.edad, u.plantilla_edad, u.permisos_json,
+                    p.apodo, p.avatar_id,
+                    b.billetera_id, b.estado_billetera, b.disponible, b.reservado, b.ahorrado_en_metas, b.moneda, b.exponente
+             FROM usuarios u
+             LEFT JOIN perfiles_kids_detalle p ON p.usuario_id = u.usuario_id
+             LEFT JOIN billeteras b ON b.hijo_usuario_id = u.usuario_id
+             WHERE u.familia_id = ?
+             ORDER BY u.creado_en ASC`
+          )
+          .all(actor.familia_id) as Array<{
+          usuario_id: string;
+          rol: string;
+          nombre: string;
+          edad: number | null;
+          plantilla_edad: PlantillaEdad | null;
+          permisos_json: string;
+          apodo: string | null;
+          avatar_id: string | null;
+          billetera_id: string | null;
+          estado_billetera: string | null;
+          disponible: number | null;
+          reservado: number | null;
+          ahorrado_en_metas: number | null;
+          moneda: string | null;
+          exponente: number | null;
+        }>;
+
+        const hijos = usuarios
+          .filter((u) => u.rol === "hijo" && (actor.rol !== "hijo" || u.usuario_id === actor.usuario_id))
+          .map((u) => ({
+            usuario_id: u.usuario_id,
+            nombre: u.nombre,
+            apodo: u.apodo ?? u.nombre,
+            edad: u.edad ?? 11,
+            plantilla_edad: u.plantilla_edad ?? "10_13",
+            avatar_id: u.avatar_id ?? "leo",
+            billetera_id: u.billetera_id,
+            estado_billetera: u.estado_billetera,
+            disponible: u.disponible,
+            reservado: u.reservado,
+            ahorrado_en_metas: u.ahorrado_en_metas,
+            moneda: u.moneda ?? familia.moneda,
+            exponente: u.exponente ?? familia.exponente,
+          }));
+
+        const adultos =
+          actor.rol === "hijo"
+            ? []
+            : usuarios
+                .filter((u) => u.rol === "padre" || u.rol === "cotutor")
+                .map((u) => ({
+                  usuario_id: u.usuario_id,
+                  rol: u.rol,
+                  nombre: u.nombre,
+                  permisos: JSON.parse(u.permisos_json) as string[],
+                }));
+
+        const actorUsuario = usuarios.find((u) => u.usuario_id === actor.usuario_id);
+
+        return reply.status(200).send({
+          actor: {
+            usuario_id: actor.usuario_id,
+            familia_id: actor.familia_id,
+            rol: actor.rol,
+            nombre: actorUsuario?.nombre ?? actor.usuario_id,
+            permisos: actor.permisos,
+          },
+          familia,
+          hijos,
+          adultos,
+          // Enlace público: false. Nunca expone tokens, secretos ni rutas reales de Belo.
+          belo_real_enabled: beloReal !== null,
+          pombo_usa_gemini: pombo.usaraGemini,
         });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
       }
+    });
 
-      if (!body.billetera_id || !body.tipo || !body.monto || !body.categoria) {
-        throw new DomainError({
-          codigo: "validacion_esquema",
-          httpStatus: 422,
-          mensaje: "Faltan campos obligatorios ('billetera_id', 'tipo', 'monto', 'categoria').",
+    // BK-13: Estado consolidado de una billetera para sincronizar Padre y Kids
+    scoped.get("/billeteras/:billeteraId/estado", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const nowIso = clock().toISOString();
+
+        const saldo = ledger.obtenerSaldo(actor, billeteraId, nowIso);
+        const politica = families.obtenerPoliticaVigente(actor, billeteraId);
+        const metas = ledger.obtenerProgresoMetas(actor, billeteraId);
+        const movimientos = ledger.listarMovimientos(actor, billeteraId);
+
+        const childRow = db
+          .prepare(
+            `SELECT u.usuario_id, u.nombre, u.edad, u.plantilla_edad, p.apodo, p.avatar_id
+             FROM billeteras b
+             JOIN usuarios u ON u.usuario_id = b.hijo_usuario_id
+             LEFT JOIN perfiles_kids_detalle p ON p.usuario_id = u.usuario_id
+             WHERE b.billetera_id = ?`
+          )
+          .get(billeteraId) as {
+          usuario_id: string;
+          nombre: string;
+          edad: number | null;
+          plantilla_edad: PlantillaEdad | null;
+          apodo: string | null;
+          avatar_id: string | null;
+        };
+
+        let bandejaPadre: ReturnType<ProposalOrchestrator["listarBandejaPadre"]> | null = null;
+        let propuestasKids: Array<ReturnType<ProposalOrchestrator["obtenerVistaPropuesta"]>> = [];
+
+        if (actor.rol === "hijo") {
+          const rows = db
+            .prepare(
+              `SELECT propuesta_id FROM propuestas
+               WHERE billetera_id = ?
+               ORDER BY actualizada_en DESC
+               LIMIT 10`
+            )
+            .all(billeteraId) as Array<{ propuesta_id: string }>;
+          propuestasKids = rows.map((r) => orchestrator.obtenerVistaPropuesta(actor, r.propuesta_id));
+        } else {
+          bandejaPadre = orchestrator.listarBandejaPadre(actor, billeteraId);
+        }
+
+        return reply.status(200).send({
+          billetera_id: billeteraId,
+          hijo: {
+            usuario_id: childRow.usuario_id,
+            nombre: childRow.nombre,
+            apodo: childRow.apodo ?? childRow.nombre,
+            edad: childRow.edad ?? 11,
+            plantilla_edad: childRow.plantilla_edad ?? politica.plantilla_edad,
+            avatar_id: childRow.avatar_id ?? "leo",
+          },
+          saldo,
+          politica,
+          metas,
+          movimientos,
+          bandeja_padre: bandejaPadre,
+          propuestas_kids: propuestasKids,
         });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
       }
+    });
 
-      const view = await orchestrator.procesarSolicitud(actor, {
-        billetera_id: body.billetera_id,
-        idempotency_key: idempotencyKey,
-        tipo: body.tipo,
-        monto: body.monto,
-        categoria: body.categoria as Parameters<ProposalOrchestrator["procesarSolicitud"]>[1]["categoria"],
-        recurrente: body.recurrente,
-        comercio: body.comercio,
-        contraparte: body.contraparte,
-        contexto: body.contexto,
-        creada_en: clock().toISOString(),
-        ttl_aprobacion_segundos: body.ttl_aprobacion_segundos,
-      });
-
-      return reply.status(200).send(actor.rol === "hijo" ? orchestrator.toKidsView(view) : view);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
-
-  // BK-11: Consultar estado de propuesta (vista Padre completa o vista Kids redactada)
-  app.get("/v1/propuestas/:propuestaId", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { propuestaId } = req.params as { propuestaId: string };
-      const view = orchestrator.obtenerVistaPropuesta(actor, propuestaId);
-      return reply.status(200).send(view);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
-
-  // BK-11: Bandeja de aprobaciones y propuestas para Padre/Cotutor
-  app.get("/v1/billeteras/:billeteraId/bandeja-padre", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { billeteraId } = req.params as { billeteraId: string };
-      const bandeja = orchestrator.listarBandejaPadre(actor, billeteraId);
-      return reply.status(200).send(bandeja);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
-
-  // BK-11: Aprobar o rechazar una solicitud pendiente desde Padre
-  app.post("/v1/aprobaciones/:aprobacionId/decision", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { aprobacionId } = req.params as { aprobacionId: string };
-      const headerIdem =
-        typeof req.headers["idempotency-key"] === "string"
-          ? req.headers["idempotency-key"].trim()
-          : "";
-      const body = (req.body ?? {}) as {
-        resultado?: "aprobar" | "rechazar";
-        hash_propuesta?: string;
-        canal?: "app_padre" | "notificacion_push";
-        comentario?: string;
-        idempotency_key?: string;
-        decidido_en?: string;
-      };
-
-      const idempotencyKey = body.idempotency_key?.trim() || headerIdem;
-      if (!idempotencyKey) {
-        throw new DomainError({
-          codigo: "idempotency_key_requerida",
-          httpStatus: 400,
-          mensaje: "Decidir una aprobación exige 'idempotency_key' o cabecera 'Idempotency-Key'.",
+    // BK-13: Actualizar política de una billetera (solo Titular)
+    scoped.put("/billeteras/:billeteraId/politica", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const body = (req.body ?? {}) as {
+          plantilla_edad?: PlantillaEdad;
+          reglas?: ReglaPolitica[];
+        };
+        const nowIso = clock().toISOString();
+        const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
+        const updated = families.actualizarPolitica(actor, {
+          billetera_id: billeteraId,
+          plantilla_edad: body.plantilla_edad,
+          reglas: body.reglas,
+          evento_auditoria_id: `aud_pol_${randTag}`,
+          correlacion_id: `corr_pol_${randTag}`,
+          actualizada_en: nowIso,
         });
+        return reply.status(200).send(updated);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
       }
+    });
 
-      if (
-        (body.resultado !== "aprobar" && body.resultado !== "rechazar") ||
-        !body.hash_propuesta
-      ) {
-        throw new DomainError({
-          codigo: "validacion_esquema",
-          httpStatus: 422,
-          mensaje: "Se requiere 'resultado' ('aprobar' | 'rechazar') y 'hash_propuesta'.",
+    // BK-13: Descongelar billetera (solo Titular; Co-tutor y Kids reciben 403)
+    scoped.post("/billeteras/:billeteraId/descongelar", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const nowIso = clock().toISOString();
+        const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
+        const saldo = ledger.descongelarBilletera(actor, {
+          billetera_id: billeteraId,
+          evento_auditoria_id: `aud_unfreeze_${randTag}`,
+          correlacion_id: `corr_unfreeze_${randTag}`,
+          now_iso: nowIso,
         });
+        return reply.status(200).send({ saldo });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
       }
+    });
 
-      const view = await orchestrator.decidirAprobacion(actor, {
-        aprobacion_id: aprobacionId,
-        resultado: body.resultado,
-        hash_propuesta: body.hash_propuesta,
-        canal: body.canal,
-        comentario: body.comentario,
-        idempotency_key: idempotencyKey,
-        decidido_en: clock().toISOString(),
-      });
+    // BK-13: Alta de nuevo hijo con aceptación TyC verificada en servidor + creación de billetera
+    scoped.post("/hijos", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        assertIsTitular(actor, "crear un hijo y su billetera");
 
-      return reply.status(200).send(view);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
+        const body = (req.body ?? {}) as {
+          nombre?: string;
+          apodo?: string;
+          edad?: number;
+          avatar_id?: string;
+          pais?: PaisTyc;
+          tyc_aceptado?: boolean;
+          saldo_inicial_unidades_menores?: number;
+          meta_nombre?: string;
+          meta_objetivo_unidades_menores?: number;
+        };
 
-  // BK-11: Conciliar operación incierto o pendiente_proveedor por referencia_proveedor
-  app.post("/v1/propuestas/:propuestaId/conciliar", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { propuestaId } = req.params as { propuestaId: string };
-      const body = (req.body ?? {}) as { now_iso?: string };
-      const view = await orchestrator.conciliarPropuesta(actor, {
-        propuesta_id: propuestaId,
-        now_iso: clock().toISOString(),
-      });
-      return reply.status(200).send(view);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
+        const nombre = typeof body.nombre === "string" ? body.nombre.trim() : "";
+        if (!nombre || nombre.length > 30 || typeof body.edad !== "number" || !Number.isInteger(body.edad)) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "Se requiere 'nombre' (1-30 caracteres) y 'edad' entera entre 6 y 17.",
+          });
+        }
+        if (body.tyc_aceptado !== true) {
+          throw new DomainError({
+            codigo: "tyc_no_aceptados",
+            httpStatus: 422,
+            mensaje: "Debe confirmar la lectura y aceptación explícita de Términos y Condiciones.",
+          });
+        }
 
-  // BK-11: Resolución manual tras agotamiento de conciliación
-  app.post("/v1/propuestas/:propuestaId/revision-manual", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { propuestaId } = req.params as { propuestaId: string };
-      const body = (req.body ?? {}) as { resolucion?: "confirmar" | "liberar"; now_iso?: string };
-      if (body.resolucion !== "confirmar" && body.resolucion !== "liberar") {
-        throw new DomainError({
-          codigo: "validacion_esquema",
-          httpStatus: 422,
-          mensaje: "Se requiere 'resolucion' ('confirmar' | 'liberar').",
+        const pais: PaisTyc = body.pais && body.pais in REQUIRED_TYC_BLOCKS ? body.pais : "AR";
+        const docTyc = tycCatalog.find((d) => d.pais === pais);
+        if (!docTyc) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: `País de TyC no soportado: ${pais}.`,
+          });
+        }
+
+        const nowIso = clock().toISOString();
+        const randTag = randomUUID().replace(/-/g, "").slice(0, 8);
+        const slug = nombre
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_|_$/g, "")
+          .slice(0, 14) || "hijo";
+        const hijoId = `kid_${slug}_${randTag}`;
+
+        const perfil = families.crearPerfilKids(actor, {
+          usuario_id: hijoId,
+          nombre,
+          apodo: body.apodo?.trim() || nombre,
+          edad: body.edad,
+          avatar_id: body.avatar_id?.trim() || "leo",
+          creado_en: nowIso,
         });
-      }
-      const view = orchestrator.resolverRevisionManual(actor, {
-        propuesta_id: propuestaId,
-        resolucion: body.resolucion,
-        now_iso: clock().toISOString(),
-      });
-      return reply.status(200).send(view);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
 
-  // BK-11: Congelar billetera y cancelar aprobaciones pendientes en la misma familia
-  app.post("/v1/billeteras/:billeteraId/congelar", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { billeteraId } = req.params as { billeteraId: string };
-      const body = (req.body ?? {}) as { now_iso?: string; correlacion_id?: string };
-      const result = await orchestrator.congelarBilleteraYCancelarPendientes(actor, {
-        billetera_id: billeteraId,
-        now_iso: clock().toISOString(),
-        correlacion_id: body.correlacion_id,
-      });
-      return reply.status(200).send(result);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
-
-  // BK-11: Consultar auditoría verificable de una billetera (solo Padre / Cotutor)
-  app.get("/v1/billeteras/:billeteraId/auditoria", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { billeteraId } = req.params as { billeteraId: string };
-      const walletRow = db
-        .prepare("SELECT familia_id FROM billeteras WHERE billetera_id = ?")
-        .get(billeteraId) as { familia_id: string } | undefined;
-      if (!walletRow) {
-        throw new DomainError({
-          codigo: "billetera_no_encontrada",
-          httpStatus: 404,
-          mensaje: `Billetera '${billeteraId}' no encontrada.`,
+        const bloques = [...REQUIRED_TYC_BLOCKS[pais]];
+        families.registrarAceptacionTyc(actor, {
+          id: randomUUID(),
+          titular_user_id: actor.usuario_id,
+          hijo_id: hijoId,
+          pais,
+          version_documento: docTyc.version_documento,
+          hash_documento_sha256: docTyc.hash_documento_sha256,
+          bloques_requeridos: bloques,
+          bloques_aceptados: bloques.map((bloque_id) => ({
+            bloque_id,
+            aceptado: true as const,
+            timestamp_utc: nowIso,
+          })),
+          fecha_hora_utc: nowIso,
+          dispositivo: {
+            ip_address: req.ip || "127.0.0.1",
+            user_agent: String(req.headers["user-agent"] || "belo-kids-web"),
+            app_version: "0.1.0",
+            platform: "web",
+          },
+          metodo_aceptacion: "clickwrap_explicit_checkboxes",
+          estado: "activo",
         });
-      }
-      assertSameFamilyOrNotFound(actor, walletRow.familia_id, billeteraId);
-      if (actor.rol === "hijo") {
-        throw new DomainError({
-          codigo: "sin_permiso",
-          httpStatus: 403,
-          mensaje: "El perfil Kids no tiene acceso al registro interno de auditoría.",
+
+        const saldoInicial =
+          typeof body.saldo_inicial_unidades_menores === "number" &&
+          Number.isInteger(body.saldo_inicial_unidades_menores) &&
+          body.saldo_inicial_unidades_menores >= 0
+            ? body.saldo_inicial_unidades_menores
+            : 0;
+
+        const createdWallet = ledger.crearBilleteraParaHijo(actor, {
+          billetera_id: hijoId,
+          hijo_usuario_id: hijoId,
+          plantilla_edad: perfil.plantilla_edad,
+          saldo_inicial_unidades_menores: saldoInicial,
+          meta_inicial: {
+            meta_id: "meta_principal",
+            nombre: body.meta_nombre?.trim() || "Mi meta de ahorro",
+            objetivo_unidades_menores:
+              typeof body.meta_objetivo_unidades_menores === "number" &&
+              body.meta_objetivo_unidades_menores > 0
+                ? body.meta_objetivo_unidades_menores
+                : 12000000,
+            acumulado_inicial_unidades_menores: 0,
+          },
+          creada_en: nowIso,
+          evento_auditoria_id: `aud_wallet_${randTag}`,
+          correlacion_id: `corr_wallet_${randTag}`,
         });
-      }
-      const eventos = audit
-        .listFamilyEvents(walletRow.familia_id)
-        .filter((e) => e.billetera_id === billeteraId);
-      const cadena = audit.verifyFamilyAuditChain(walletRow.familia_id);
-      return reply.status(200).send({
-        billetera_id: billeteraId,
-        cadena_valida: cadena.valid,
-        eventos,
-      });
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
 
-  // BK-12: Recibir evento sintético de mesada y separar ahorro para la meta
-  app.post("/v1/billeteras/:billeteraId/mesadas", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { billeteraId } = req.params as { billeteraId: string };
-      const headerIdem =
-        typeof req.headers["idempotency-key"] === "string"
-          ? req.headers["idempotency-key"].trim()
-          : "";
-      const body = (req.body ?? {}) as {
-        clave_idempotencia?: string;
-        propuesta_id?: string;
-        unidades_menores?: number;
-        movimiento_mesada_id?: string;
-        movimiento_ahorro_id?: string;
-        evento_auditoria_id?: string;
-        correlacion_id?: string;
-        now_iso?: string;
-      };
-
-      const claveIdempotencia = body.clave_idempotencia?.trim() || headerIdem;
-      if (!claveIdempotencia) {
-        throw new DomainError({
-          codigo: "idempotency_key_requerida",
-          httpStatus: 400,
-          mensaje: "El evento de mesada exige 'clave_idempotencia' o cabecera 'Idempotency-Key'.",
+        return reply.status(201).send({
+          perfil,
+          saldo: createdWallet.saldo,
+          politica: createdWallet.politica,
         });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
       }
+    });
 
-      if (typeof body.unidades_menores !== "number") {
-        throw new DomainError({
-          codigo: "validacion_esquema",
-          httpStatus: 422,
-          mensaje: "El cuerpo debe incluir 'unidades_menores' como entero positivo.",
+    // BK-13 / BK-20: Movimientos reales desde SQLite
+    scoped.get("/billeteras/:billeteraId/movimientos", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const movimientos = ledger.listarMovimientos(actor, billeteraId);
+        return reply.status(200).send({ billetera_id: billeteraId, movimientos });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-13 / BK-20: Extracto mensual en JSON o CSV desde movimientos reales
+    scoped.get("/billeteras/:billeteraId/extractos/:periodoMes", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId, periodoMes } = req.params as {
+          billeteraId: string;
+          periodoMes: string;
+        };
+        const { format } = (req.query ?? {}) as { format?: string };
+        const view = ledger.descargarExtractoMensual(actor, billeteraId, periodoMes);
+        if (format === "csv") {
+          const csv = formatMonthlyStatementCsv(view);
+          return reply
+            .status(200)
+            .header("Content-Type", "text/csv; charset=utf-8")
+            .header(
+              "Content-Disposition",
+              `attachment; filename="extracto-${billeteraId}-${periodoMes}.csv"`
+            )
+            .send(csv);
+        }
+        return reply.status(200).send(view);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-13 / BK-20 / BK-9: Reporte anual fiscal (solo Titular; Co-tutor recibe 403)
+    scoped.get("/billeteras/:billeteraId/reporte-anual/:anio", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId, anio } = req.params as { billeteraId: string; anio: string };
+        const { format } = (req.query ?? {}) as { format?: string };
+        const parsedYear = Number(anio);
+        if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "El año fiscal debe ser un entero válido (AAAA).",
+          });
+        }
+        const view = ledger.descargarReporteAnualFiscal(actor, billeteraId, parsedYear);
+        if (format === "csv") {
+          const csv = formatAnnualTaxReportCsv(view);
+          return reply
+            .status(200)
+            .header("Content-Type", "text/csv; charset=utf-8")
+            .header(
+              "Content-Disposition",
+              `attachment; filename="reporte-anual-${billeteraId}-${parsedYear}.csv"`
+            )
+            .send(csv);
+        }
+        return reply.status(200).send(view);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-13 / BK-36: Explicación de Pombo (par espejo niño + padre, con respaldo automático sin bloqueo)
+    scoped.post("/pombo/explicar", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const body = (req.body ?? {}) as {
+          billetera_id?: string;
+          propuesta_id?: string;
+        };
+        if (!body.billetera_id || !body.propuesta_id) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "Se requiere 'billetera_id' y 'propuesta_id'.",
+          });
+        }
+
+        const walletRow = db
+          .prepare(
+            `SELECT b.familia_id, b.hijo_usuario_id, u.nombre, u.edad, u.plantilla_edad
+             FROM billeteras b
+             JOIN usuarios u ON u.usuario_id = b.hijo_usuario_id
+             WHERE b.billetera_id = ?`
+          )
+          .get(body.billetera_id) as
+          | {
+              familia_id: string;
+              hijo_usuario_id: string;
+              nombre: string;
+              edad: number | null;
+              plantilla_edad: PlantillaEdad | null;
+            }
+          | undefined;
+
+        if (!walletRow) {
+          throw new DomainError({
+            codigo: "billetera_no_encontrada",
+            httpStatus: 404,
+            mensaje: `Billetera '${body.billetera_id}' no encontrada.`,
+          });
+        }
+        assertCanReadWalletAndMovements(
+          actor,
+          walletRow.familia_id,
+          walletRow.hijo_usuario_id,
+          body.billetera_id
+        );
+
+        const propRow = db
+          .prepare(
+            `SELECT p.estado, p.propuesta_json,
+                    COALESCE(dr.decision_json, di.decision_json) AS decision_json
+             FROM propuestas p
+             LEFT JOIN decisiones di ON di.decision_id = p.decision_inicial_id
+             LEFT JOIN decisiones dr ON dr.decision_id = p.decision_reevaluacion_id
+             WHERE p.propuesta_id = ? AND p.billetera_id = ?`
+          )
+          .get(body.propuesta_id, body.billetera_id) as
+          | {
+              estado: EstadoPropuesta;
+              propuesta_json: string;
+              decision_json: string | null;
+            }
+          | undefined;
+
+        if (!propRow || !propRow.decision_json) {
+          throw new DomainError({
+            codigo: "billetera_no_encontrada",
+            httpStatus: 404,
+            mensaje: `Propuesta '${body.propuesta_id}' no encontrada en la billetera.`,
+          });
+        }
+
+        const propuesta = JSON.parse(propRow.propuesta_json) as Propuesta;
+        const decision = JSON.parse(propRow.decision_json) as Decision;
+        const saldo = ledger.obtenerSaldo(actor, body.billetera_id, clock().toISOString());
+
+        const contexto = buildExplicacionContexto({
+          plantillaEdad: walletRow.plantilla_edad ?? "10_13",
+          ninoNombre: walletRow.nombre,
+          ninoEdad: walletRow.edad ?? 11,
+          propuesta,
+          estadoPropuesta: propRow.estado,
+          decision,
+          saldo,
         });
-      }
 
-      const nowIso = clock().toISOString();
-      const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
-      const result = ledger.procesarEventoMesada(actor, {
-        billetera_id: billeteraId,
-        clave_idempotencia: claveIdempotencia,
-        propuesta_id: body.propuesta_id ?? `prop_mesada_${randTag}`,
-        unidades_menores: body.unidades_menores,
-        movimiento_mesada_id: body.movimiento_mesada_id ?? `mov_mesada_${randTag}`,
-        movimiento_ahorro_id: body.movimiento_ahorro_id ?? `mov_ahorro_${randTag}`,
-        evento_auditoria_id: body.evento_auditoria_id ?? `aud_mesada_${randTag}`,
-        correlacion_id: body.correlacion_id ?? `corr_mesada_${randTag}`,
-        now_iso: nowIso,
-      });
-
-      return reply.status(200).send(result);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
-
-  // BK-12: Configurar porcentaje de ahorro automático de una meta (0..100%)
-  app.put("/v1/billeteras/:billeteraId/metas/:metaId/ahorro", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { billeteraId, metaId } = req.params as { billeteraId: string; metaId: string };
-      const body = (req.body ?? {}) as {
-        porcentaje_mesada?: number;
-        evento_auditoria_id?: string;
-        correlacion_id?: string;
-        actualizada_en?: string;
-      };
-
-      if (typeof body.porcentaje_mesada !== "number") {
-        throw new DomainError({
-          codigo: "validacion_esquema",
-          httpStatus: 422,
-          mensaje: "El cuerpo debe incluir 'porcentaje_mesada' como entero entre 0 y 100.",
+        const turno = await pombo.procesarTurno(contexto);
+        return reply.status(200).send({
+          propuesta_id: body.propuesta_id,
+          etapa_pombo: contexto.etapa_pombo,
+          origen: turno.origen,
+          motivo_respaldo: turno.motivoRespaldo ?? null,
+          mensaje_nino: turno.salida.mensaje_nino,
+          mensaje_padre: turno.salida.mensaje_padre,
+          salida: turno.salida,
         });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
       }
+    });
 
-      const nowIso = clock().toISOString();
-      const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
-      const result = ledger.configurarAhorroMeta(actor, {
-        billetera_id: billeteraId,
-        meta_id: metaId,
-        porcentaje_mesada: body.porcentaje_mesada,
-        evento_auditoria_id: body.evento_auditoria_id ?? `aud_cfg_meta_${randTag}`,
-        correlacion_id: body.correlacion_id ?? `corr_cfg_meta_${metaId}`,
-        actualizada_en: nowIso,
-      });
+    // BK-13 / BK-36: Interpretación de pedido del niño por Pombo (Gemini o respaldo)
+    scoped.post("/pombo/interpretar", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const body = (req.body ?? {}) as {
+          billetera_id?: string;
+          mensaje_nino?: string;
+        };
+        const mensaje = typeof body.mensaje_nino === "string" ? body.mensaje_nino.trim() : "";
+        if (!body.billetera_id || !mensaje) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "Se requiere 'billetera_id' y 'mensaje_nino'.",
+          });
+        }
 
-      return reply.status(200).send(result);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
+        const walletRow = db
+          .prepare(
+            `SELECT b.familia_id, b.hijo_usuario_id, b.moneda, u.nombre, u.edad, u.plantilla_edad
+             FROM billeteras b
+             JOIN usuarios u ON u.usuario_id = b.hijo_usuario_id
+             WHERE b.billetera_id = ?`
+          )
+          .get(body.billetera_id) as
+          | {
+              familia_id: string;
+              hijo_usuario_id: string;
+              moneda: string;
+              nombre: string;
+              edad: number | null;
+              plantilla_edad: PlantillaEdad | null;
+            }
+          | undefined;
 
-  // BK-12: Separar saldo disponible hacia una meta de ahorro
-  app.post("/v1/billeteras/:billeteraId/metas/:metaId/aportes", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { billeteraId, metaId } = req.params as { billeteraId: string; metaId: string };
-      const headerIdem =
-        typeof req.headers["idempotency-key"] === "string"
-          ? req.headers["idempotency-key"].trim()
-          : "";
-      const body = (req.body ?? {}) as {
-        clave_idempotencia?: string;
-        unidades_menores?: number;
-        movimiento_ahorro_id?: string;
-        evento_auditoria_id?: string;
-        correlacion_id?: string;
-        now_iso?: string;
-      };
+        if (!walletRow) {
+          throw new DomainError({
+            codigo: "billetera_no_encontrada",
+            httpStatus: 404,
+            mensaje: `Billetera '${body.billetera_id}' no encontrada.`,
+          });
+        }
+        assertCanReadWalletAndMovements(
+          actor,
+          walletRow.familia_id,
+          walletRow.hijo_usuario_id,
+          body.billetera_id
+        );
 
-      const claveIdempotencia = body.clave_idempotencia?.trim() || headerIdem;
-      if (!claveIdempotencia) {
-        throw new DomainError({
-          codigo: "idempotency_key_requerida",
-          httpStatus: 400,
-          mensaje: "El aporte a meta exige 'clave_idempotencia' o cabecera 'Idempotency-Key'.",
+        const contexto = buildInterpretacionContexto({
+          turnoId: `turno_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+          plantillaEdad: walletRow.plantilla_edad ?? "10_13",
+          ninoNombre: walletRow.nombre,
+          ninoEdad: walletRow.edad ?? 11,
+          moneda: walletRow.moneda,
+          mensajeNino: mensaje,
         });
-      }
 
-      if (typeof body.unidades_menores !== "number") {
-        throw new DomainError({
-          codigo: "validacion_esquema",
-          httpStatus: 422,
-          mensaje: "El cuerpo debe incluir 'unidades_menores' como entero positivo.",
+        const turno = await pombo.procesarTurno(contexto);
+        return reply.status(200).send({
+          etapa_pombo: contexto.etapa_pombo,
+          origen: turno.origen,
+          motivo_respaldo: turno.motivoRespaldo ?? null,
+          mensaje_nino: turno.salida.mensaje_nino,
+          mensaje_padre: turno.salida.mensaje_padre,
+          salida: turno.salida,
         });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
       }
+    });
 
-      const nowIso = clock().toISOString();
-      const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
-      const result = ledger.separarAhorroDisponibleAMeta(actor, {
-        billetera_id: billeteraId,
-        meta_id: metaId,
-        clave_idempotencia: claveIdempotencia,
-        unidades_menores: body.unidades_menores,
-        movimiento_ahorro_id: body.movimiento_ahorro_id ?? `mov_aporte_${randTag}`,
-        evento_auditoria_id: body.evento_auditoria_id ?? `aud_aporte_${randTag}`,
-        correlacion_id: body.correlacion_id ?? `corr_aporte_${randTag}`,
-        now_iso: nowIso,
-      });
+    // BK-13 / BK-31: Reiniciar base de demo (solo en modo simulado)
+    scoped.post("/demo/reset", async (_req, reply) => {
+      try {
+        if (beloReal !== null) {
+          throw new DomainError({
+            codigo: "sin_permiso",
+            httpStatus: 403,
+            mensaje: "El reinicio de demo está deshabilitado cuando el puente real de Belo está activo.",
+          });
+        }
+        const summary = seedDemoDatabase(db, contracts);
+        return reply.status(200).send({ ok: true, summary });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
 
-      return reply.status(200).send(result);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
+    // BK-11: Crear y evaluar solicitud de compra/suscripción/P2P
+    scoped.post("/solicitudes", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const headerIdem =
+          typeof req.headers["idempotency-key"] === "string"
+            ? req.headers["idempotency-key"].trim()
+            : "";
+        const body = (req.body ?? {}) as {
+          billetera_id?: string;
+          idempotency_key?: string;
+          tipo?: "compra" | "suscripcion" | "transferencia_p2p" | "ahorro_meta" | "mesada";
+          monto?: { unidades_menores: number; exponente: number; moneda: string };
+          categoria?: string;
+          recurrente?: boolean;
+          comercio?: { id?: string; nombre: string };
+          contraparte?: { contacto_id: string; nombre?: string };
+          contexto?: { resumen_para_padre?: string; solicitud_nino?: string };
+          creada_en?: string;
+          ttl_aprobacion_segundos?: number;
+        };
 
-  // BK-12: Consultar progreso de metas y saldos para Kids y Padre
-  app.get("/v1/billeteras/:billeteraId/metas", async (req, reply) => {
-    try {
-      const actor = resolveActorFromRequest(families, req);
-      const { billeteraId } = req.params as { billeteraId: string };
-      const progress = ledger.obtenerProgresoMetas(actor, billeteraId);
-      return reply.status(200).send(progress);
-    } catch (err) {
-      return sendErrorEnvelope(reply, err);
-    }
-  });
+        const idempotencyKey = body.idempotency_key?.trim() || headerIdem;
+        if (!idempotencyKey) {
+          throw new DomainError({
+            codigo: "idempotency_key_requerida",
+            httpStatus: 400,
+            mensaje: "La solicitud exige 'idempotency_key' o cabecera 'Idempotency-Key'.",
+          });
+        }
 
-  const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config, { db, contracts }) : null;
+        if (!body.billetera_id || !body.tipo || !body.monto || !body.categoria) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "Faltan campos obligatorios ('billetera_id', 'tipo', 'monto', 'categoria').",
+          });
+        }
+
+        const view = await orchestrator.procesarSolicitud(actor, {
+          billetera_id: body.billetera_id,
+          idempotency_key: idempotencyKey,
+          tipo: body.tipo,
+          monto: body.monto,
+          categoria: body.categoria as Parameters<ProposalOrchestrator["procesarSolicitud"]>[1]["categoria"],
+          recurrente: body.recurrente,
+          comercio: body.comercio,
+          contraparte: body.contraparte,
+          contexto: body.contexto,
+          creada_en: clock().toISOString(),
+          ttl_aprobacion_segundos: body.ttl_aprobacion_segundos,
+        });
+
+        return reply.status(200).send(actor.rol === "hijo" ? orchestrator.toKidsView(view) : view);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-11: Consultar estado de propuesta (vista Padre completa o vista Kids redactada)
+    scoped.get("/propuestas/:propuestaId", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { propuestaId } = req.params as { propuestaId: string };
+        const view = orchestrator.obtenerVistaPropuesta(actor, propuestaId);
+        return reply.status(200).send(view);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-11: Bandeja de aprobaciones y propuestas para Padre/Cotutor
+    scoped.get("/billeteras/:billeteraId/bandeja-padre", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const bandeja = orchestrator.listarBandejaPadre(actor, billeteraId);
+        return reply.status(200).send(bandeja);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-11: Aprobar o rechazar una solicitud pendiente desde Padre
+    scoped.post("/aprobaciones/:aprobacionId/decision", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { aprobacionId } = req.params as { aprobacionId: string };
+        const headerIdem =
+          typeof req.headers["idempotency-key"] === "string"
+            ? req.headers["idempotency-key"].trim()
+            : "";
+        const body = (req.body ?? {}) as {
+          resultado?: "aprobar" | "rechazar";
+          hash_propuesta?: string;
+          canal?: "app_padre" | "notificacion_push";
+          comentario?: string;
+          idempotency_key?: string;
+          decidido_en?: string;
+        };
+
+        const idempotencyKey = body.idempotency_key?.trim() || headerIdem;
+        if (!idempotencyKey) {
+          throw new DomainError({
+            codigo: "idempotency_key_requerida",
+            httpStatus: 400,
+            mensaje: "Decidir una aprobación exige 'idempotency_key' o cabecera 'Idempotency-Key'.",
+          });
+        }
+
+        if (
+          (body.resultado !== "aprobar" && body.resultado !== "rechazar") ||
+          !body.hash_propuesta
+        ) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "Se requiere 'resultado' ('aprobar' | 'rechazar') y 'hash_propuesta'.",
+          });
+        }
+
+        const view = await orchestrator.decidirAprobacion(actor, {
+          aprobacion_id: aprobacionId,
+          resultado: body.resultado,
+          hash_propuesta: body.hash_propuesta,
+          canal: body.canal,
+          comentario: body.comentario,
+          idempotency_key: idempotencyKey,
+          decidido_en: clock().toISOString(),
+        });
+
+        return reply.status(200).send(view);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-11: Conciliar operación incierto o pendiente_proveedor por referencia_proveedor
+    scoped.post("/propuestas/:propuestaId/conciliar", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { propuestaId } = req.params as { propuestaId: string };
+        const view = await orchestrator.conciliarPropuesta(actor, {
+          propuesta_id: propuestaId,
+          now_iso: clock().toISOString(),
+        });
+        return reply.status(200).send(view);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-11: Resolución manual tras agotamiento de conciliación
+    scoped.post("/propuestas/:propuestaId/revision-manual", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { propuestaId } = req.params as { propuestaId: string };
+        const body = (req.body ?? {}) as { resolucion?: "confirmar" | "liberar"; now_iso?: string };
+        if (body.resolucion !== "confirmar" && body.resolucion !== "liberar") {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "Se requiere 'resolucion' ('confirmar' | 'liberar').",
+          });
+        }
+        const view = orchestrator.resolverRevisionManual(actor, {
+          propuesta_id: propuestaId,
+          resolucion: body.resolucion,
+          now_iso: clock().toISOString(),
+        });
+        return reply.status(200).send(view);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-11: Congelar billetera y cancelar aprobaciones pendientes en la misma familia
+    scoped.post("/billeteras/:billeteraId/congelar", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const body = (req.body ?? {}) as { now_iso?: string; correlacion_id?: string };
+        const result = await orchestrator.congelarBilleteraYCancelarPendientes(actor, {
+          billetera_id: billeteraId,
+          now_iso: clock().toISOString(),
+          correlacion_id: body.correlacion_id,
+        });
+        return reply.status(200).send(result);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-11: Consultar auditoría verificable de una billetera (solo Padre / Cotutor)
+    scoped.get("/billeteras/:billeteraId/auditoria", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const walletRow = db
+          .prepare("SELECT familia_id FROM billeteras WHERE billetera_id = ?")
+          .get(billeteraId) as { familia_id: string } | undefined;
+        if (!walletRow) {
+          throw new DomainError({
+            codigo: "billetera_no_encontrada",
+            httpStatus: 404,
+            mensaje: `Billetera '${billeteraId}' no encontrada.`,
+          });
+        }
+        assertSameFamilyOrNotFound(actor, walletRow.familia_id, billeteraId);
+        if (actor.rol === "hijo") {
+          throw new DomainError({
+            codigo: "sin_permiso",
+            httpStatus: 403,
+            mensaje: "El perfil Kids no tiene acceso al registro interno de auditoría.",
+          });
+        }
+        const eventos = audit
+          .listFamilyEvents(walletRow.familia_id)
+          .filter((e) => e.billetera_id === billeteraId);
+        const cadena = audit.verifyFamilyAuditChain(walletRow.familia_id);
+        return reply.status(200).send({
+          billetera_id: billeteraId,
+          cadena_valida: cadena.valid,
+          eventos,
+        });
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-12: Recibir evento sintético de mesada y separar ahorro para la meta
+    scoped.post("/billeteras/:billeteraId/mesadas", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const headerIdem =
+          typeof req.headers["idempotency-key"] === "string"
+            ? req.headers["idempotency-key"].trim()
+            : "";
+        const body = (req.body ?? {}) as {
+          clave_idempotencia?: string;
+          propuesta_id?: string;
+          unidades_menores?: number;
+          movimiento_mesada_id?: string;
+          movimiento_ahorro_id?: string;
+          evento_auditoria_id?: string;
+          correlacion_id?: string;
+          now_iso?: string;
+        };
+
+        const claveIdempotencia = body.clave_idempotencia?.trim() || headerIdem;
+        if (!claveIdempotencia) {
+          throw new DomainError({
+            codigo: "idempotency_key_requerida",
+            httpStatus: 400,
+            mensaje: "El evento de mesada exige 'clave_idempotencia' o cabecera 'Idempotency-Key'.",
+          });
+        }
+
+        if (typeof body.unidades_menores !== "number") {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "El cuerpo debe incluir 'unidades_menores' como entero positivo.",
+          });
+        }
+
+        const nowIso = clock().toISOString();
+        const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
+        const result = ledger.procesarEventoMesada(actor, {
+          billetera_id: billeteraId,
+          clave_idempotencia: claveIdempotencia,
+          propuesta_id: body.propuesta_id ?? `prop_mesada_${randTag}`,
+          unidades_menores: body.unidades_menores,
+          movimiento_mesada_id: body.movimiento_mesada_id ?? `mov_mesada_${randTag}`,
+          movimiento_ahorro_id: body.movimiento_ahorro_id ?? `mov_ahorro_${randTag}`,
+          evento_auditoria_id: body.evento_auditoria_id ?? `aud_mesada_${randTag}`,
+          correlacion_id: body.correlacion_id ?? `corr_mesada_${randTag}`,
+          now_iso: nowIso,
+        });
+
+        return reply.status(200).send(result);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-12: Configurar porcentaje de ahorro automático de una meta (0..100%)
+    scoped.put("/billeteras/:billeteraId/metas/:metaId/ahorro", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId, metaId } = req.params as { billeteraId: string; metaId: string };
+        const body = (req.body ?? {}) as {
+          porcentaje_mesada?: number;
+          evento_auditoria_id?: string;
+          correlacion_id?: string;
+          actualizada_en?: string;
+        };
+
+        if (typeof body.porcentaje_mesada !== "number") {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "El cuerpo debe incluir 'porcentaje_mesada' como entero entre 0 y 100.",
+          });
+        }
+
+        const nowIso = clock().toISOString();
+        const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
+        const result = ledger.configurarAhorroMeta(actor, {
+          billetera_id: billeteraId,
+          meta_id: metaId,
+          porcentaje_mesada: body.porcentaje_mesada,
+          evento_auditoria_id: body.evento_auditoria_id ?? `aud_cfg_meta_${randTag}`,
+          correlacion_id: body.correlacion_id ?? `corr_cfg_meta_${metaId}`,
+          actualizada_en: nowIso,
+        });
+
+        return reply.status(200).send(result);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-12: Separar saldo disponible hacia una meta de ahorro
+    scoped.post("/billeteras/:billeteraId/metas/:metaId/aportes", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId, metaId } = req.params as { billeteraId: string; metaId: string };
+        const headerIdem =
+          typeof req.headers["idempotency-key"] === "string"
+            ? req.headers["idempotency-key"].trim()
+            : "";
+        const body = (req.body ?? {}) as {
+          clave_idempotencia?: string;
+          unidades_menores?: number;
+          movimiento_ahorro_id?: string;
+          evento_auditoria_id?: string;
+          correlacion_id?: string;
+          now_iso?: string;
+        };
+
+        const claveIdempotencia = body.clave_idempotencia?.trim() || headerIdem;
+        if (!claveIdempotencia) {
+          throw new DomainError({
+            codigo: "idempotency_key_requerida",
+            httpStatus: 400,
+            mensaje: "El aporte a meta exige 'clave_idempotencia' o cabecera 'Idempotency-Key'.",
+          });
+        }
+
+        if (typeof body.unidades_menores !== "number") {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "El cuerpo debe incluir 'unidades_menores' como entero positivo.",
+          });
+        }
+
+        const nowIso = clock().toISOString();
+        const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
+        const result = ledger.separarAhorroDisponibleAMeta(actor, {
+          billetera_id: billeteraId,
+          meta_id: metaId,
+          clave_idempotencia: claveIdempotencia,
+          unidades_menores: body.unidades_menores,
+          movimiento_ahorro_id: body.movimiento_ahorro_id ?? `mov_aporte_${randTag}`,
+          evento_auditoria_id: body.evento_auditoria_id ?? `aud_aporte_${randTag}`,
+          correlacion_id: body.correlacion_id ?? `corr_aporte_${randTag}`,
+          now_iso: nowIso,
+        });
+
+        return reply.status(200).send(result);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+
+    // BK-12: Consultar progreso de metas y saldos para Kids y Padre
+    scoped.get("/billeteras/:billeteraId/metas", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const { billeteraId } = req.params as { billeteraId: string };
+        const progress = ledger.obtenerProgresoMetas(actor, billeteraId);
+        return reply.status(200).send(progress);
+      } catch (err) {
+        return sendErrorEnvelope(reply, err);
+      }
+    });
+  };
+
+  // Retrocompatibilidad `/v1/...` + prefijo mismo-origen `/api/v1/...` (BK-32 / BK-13)
+  void app.register(registerVersionedRoutes, { prefix: "/v1" });
+  void app.register(registerVersionedRoutes, { prefix: "/api/v1" });
+
+  // Vistas integradas y recursos visuales en el mismo origen
+  registerStaticFrontendRoutes(app, repoRoot);
 
   app.addHook("onClose", async () => {
     await beloReal?.close().catch(() => undefined);

@@ -1,0 +1,748 @@
+(() => {
+  const S = window.BeloKidsShared;
+
+  const state = {
+    actorId: localStorage.getItem("bk_padre_actor") || "usr_mama_demo",
+    activeTab: "familia",
+    selectedWalletId: localStorage.getItem("bk_padre_wallet") || "kid_santi",
+    session: null,
+    walletState: null,
+    auditData: null,
+    pomboCache: new Map(), // propuesta_id -> pombo explanation response
+    busy: false,
+  };
+
+  const els = {
+    actorSelect: document.getElementById("actor-select"),
+    alertBanner: document.getElementById("alert-banner"),
+    loadingBanner: document.getElementById("loading-banner"),
+    childSelector: document.getElementById("child-selector"),
+    badgePending: document.getElementById("badge-pending"),
+    main: document.getElementById("padre-main"),
+    btnRefresh: document.getElementById("btn-refresh"),
+    dialog: document.getElementById("confirm-dialog"),
+    dialogTitle: document.getElementById("confirm-title"),
+    dialogCopy: document.getElementById("confirm-copy"),
+    dialogAccept: document.getElementById("confirm-accept"),
+    dialogCancel: document.getElementById("confirm-cancel"),
+  };
+
+  els.actorSelect.value = state.actorId;
+
+  function showBanner(type, message) {
+    els.alertBanner.hidden = false;
+    els.alertBanner.className = `bk-banner ${type}`;
+    els.alertBanner.textContent = message;
+  }
+
+  function clearBanner() {
+    els.alertBanner.hidden = true;
+    els.alertBanner.textContent = "";
+  }
+
+  function askConfirm(title, copy) {
+    return new Promise((resolve) => {
+      els.dialogTitle.textContent = title;
+      els.dialogCopy.textContent = copy;
+      const cleanup = (result) => {
+        els.dialogAccept.onclick = null;
+        els.dialogCancel.onclick = null;
+        els.dialog.oncancel = null;
+        if (els.dialog.open) els.dialog.close();
+        resolve(result);
+      };
+      els.dialogAccept.onclick = () => cleanup(true);
+      els.dialogCancel.onclick = () => cleanup(false);
+      els.dialog.oncancel = (e) => {
+        e.preventDefault();
+        cleanup(false);
+      };
+      els.dialog.showModal();
+    });
+  }
+
+  async function fetchPomboForProposal(billeteraId, propuestaId) {
+    if (state.pomboCache.has(propuestaId)) return state.pomboCache.get(propuestaId);
+    try {
+      const data = await S.apiFetch("/pombo/explicar", {
+        actorId: state.actorId,
+        method: "POST",
+        body: { billetera_id: billeteraId, propuesta_id: propuestaId },
+      });
+      state.pomboCache.set(propuestaId, data);
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  async function loadAll({ silent = false } = {}) {
+    if (!silent) els.loadingBanner.hidden = false;
+    try {
+      const session = await S.apiFetch("/session", { actorId: state.actorId });
+      state.session = session;
+
+      const wallets = session.hijos.filter((h) => h.billetera_id);
+      if (wallets.length > 0 && !wallets.some((h) => h.billetera_id === state.selectedWalletId)) {
+        state.selectedWalletId = wallets[0].billetera_id;
+      }
+
+      if (state.selectedWalletId) {
+        state.walletState = await S.apiFetch(`/billeteras/${encodeURIComponent(state.selectedWalletId)}/estado`, {
+          actorId: state.actorId,
+        });
+
+        const bandeja = state.walletState.bandeja_padre;
+        const pendientes = (bandeja?.aprobaciones || []).filter((a) => a.estado === "pendiente");
+        const propuestas = bandeja?.propuestas || [];
+        const proposalsToExplain = [
+          ...pendientes.map((a) => a.propuesta_id),
+          ...propuestas.slice(0, 3).map((p) => p.propuesta.propuesta_id),
+        ];
+        const uniqueIds = [...new Set(proposalsToExplain)].slice(0, 5);
+        await Promise.all(uniqueIds.map((pid) => fetchPomboForProposal(state.selectedWalletId, pid)));
+
+        if (state.activeTab === "auditoria") {
+          state.auditData = await S.apiFetch(
+            `/billeteras/${encodeURIComponent(state.selectedWalletId)}/auditoria`,
+            { actorId: state.actorId }
+          );
+        }
+      }
+
+      renderChildSelector();
+      renderPendingBadge();
+      renderTab();
+    } catch (err) {
+      showBanner("error", `No se pudo sincronizar con el backend: ${err.message}`);
+    } finally {
+      els.loadingBanner.hidden = true;
+    }
+  }
+
+  function renderChildSelector() {
+    if (!state.session) return;
+    const hijos = state.session.hijos.filter((h) => h.billetera_id);
+    els.childSelector.innerHTML = hijos
+      .map((h) => {
+        const active = h.billetera_id === state.selectedWalletId ? "active" : "";
+        const avatar = `/avatars/${encodeURIComponent(h.avatar_id || "leo")}.svg`;
+        return `<button class="bk-chip ${active}" data-wallet="${S.escapeHtml(h.billetera_id)}">
+          <img src="${avatar}" alt="" onerror="this.style.display='none'" />
+          <span>${S.escapeHtml(h.apodo || h.nombre)} (${S.escapeHtml(h.edad)} años)</span>
+          ${h.estado_billetera === "congelada" ? '<span class="bk-pill danger">Congelada</span>' : ""}
+        </button>`;
+      })
+      .join("");
+
+    els.childSelector.querySelectorAll("[data-wallet]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.selectedWalletId = btn.dataset.wallet;
+        localStorage.setItem("bk_padre_wallet", state.selectedWalletId);
+        state.pomboCache.clear();
+        loadAll();
+      });
+    });
+  }
+
+  function renderPendingBadge() {
+    const count = (state.walletState?.bandeja_padre?.aprobaciones || []).filter(
+      (a) => a.estado === "pendiente"
+    ).length;
+    els.badgePending.textContent = count > 0 ? `(${count})` : "";
+  }
+
+  function renderTab() {
+    if (!state.walletState) {
+      els.main.innerHTML = `<section class="bk-card"><p class="bk-muted">Sin billeteras cargadas.</p></section>`;
+      return;
+    }
+    if (state.activeTab === "familia") return renderFamiliaTab();
+    if (state.activeTab === "decisiones") return renderDecisionesTab();
+    if (state.activeTab === "reglas") return renderReglasTab();
+    if (state.activeTab === "auditoria") return renderAuditoriaTab();
+    if (state.activeTab === "alta") return renderAltaTab();
+  }
+
+  function renderFamiliaTab() {
+    const ws = state.walletState;
+    const saldo = ws.saldo;
+    const isFrozen = saldo.estado_billetera === "congelada";
+    const isTitular = state.session?.actor?.rol === "padre";
+    const meta = ws.metas?.metas?.[0];
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const currentYear = new Date().getUTCFullYear();
+
+    const movimientosHtml =
+      ws.movimientos.length === 0
+        ? `<p class="bk-muted">Todavía no hay movimientos registrados en SQLite.</p>`
+        : `<ul class="bk-list">${[...ws.movimientos]
+            .reverse()
+            .map((m) => {
+              const isCredit = m.tipo === "mesada";
+              const sign = isCredit ? "+" : m.tipo === "ahorro_meta" ? "→" : "−";
+              const comisionHtml = m.comision_unidades_menores
+                ? `<div class="bk-muted">Comisión: ${S.formatArs(m.comision_unidades_menores, m.exponente)}</div>`
+                : "";
+              return `<li class="bk-list-item">
+                <div>
+                  <strong>${S.escapeHtml(m.etiqueta)}</strong>
+                  <div class="bk-muted">${S.escapeHtml(m.tipo)} · ${S.formatDateTime(m.ts)}</div>
+                  ${comisionHtml}
+                </div>
+                <strong>${sign} ${S.formatArs(m.unidades_menores, m.exponente)} ${S.escapeHtml(m.moneda)}</strong>
+              </li>`;
+            })
+            .join("")}</ul>`;
+
+    const beloRealCard = state.session?.belo_real_enabled
+      ? `<section class="bk-card" style="border: 2px solid var(--bk-violet)">
+          <span class="bk-pill mint">Instancia local · Cuenta real del titular en Belo</span>
+          <h3 style="margin-top: 8px">Saldo y transferencia del titular (separado de ${S.escapeHtml(ws.hijo.nombre)})</h3>
+          <p class="bk-muted">
+            Esta sección solo existe en la instancia local con OAuth del titular (BK-42). Nunca aparece en el enlace público.
+            Una transferencia real requiere dos aprobaciones en orden: primero tu aprobación <strong>en Belo Kids</strong> sobre la cotización exacta antes de confirmar; después, si Belo lo indica, la aprobación <strong>en Belo</strong> mediante el enlace y código por correo (vence a los 15 minutos). Solo el estado final <code>success</code> prueba que se movió dinero.
+          </p>
+        </section>`
+      : "";
+
+    els.main.innerHTML = `
+      ${
+        isFrozen
+          ? `<div class="bk-banner error">Billetera de ${S.escapeHtml(ws.hijo.nombre)} CONGELADA. Las compras y aprobaciones están bloqueadas en Belo Kids hasta que el Titular la descongele.</div>`
+          : ""
+      }
+      <div class="bk-grid bk-grid-2">
+        <section class="bk-card hero">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+            <span class="bk-pill ${isFrozen ? "danger" : "mint"}">${isFrozen ? "Billetera congelada" : "Billetera activa"}</span>
+            <span class="bk-muted">Etapa ${S.escapeHtml(ws.politica.plantilla_edad.replace("_", "–"))} años · v${ws.politica.version}</span>
+          </div>
+          <p class="bk-muted" style="margin: 10px 0 0">Disponible de ${S.escapeHtml(ws.hijo.nombre)} (ARS)</p>
+          <div class="bk-amount">${S.formatArs(saldo.disponible, saldo.exponente)} <small style="font-size:0.9rem">ARS</small></div>
+          <div class="bk-metrics">
+            <div class="bk-metric"><small>Reservado</small><strong>${S.formatArs(saldo.reservado, saldo.exponente)}</strong></div>
+            <div class="bk-metric"><small>Ahorrado en meta</small><strong>${S.formatArs(saldo.ahorrado_en_metas, saldo.exponente)}</strong></div>
+            <div class="bk-metric"><small>Total billetera</small><strong>${S.formatArs(saldo.total, saldo.exponente)}</strong></div>
+          </div>
+          <div class="bk-actions">
+            <button id="btn-mesada" class="bk-btn mint">Acreditar mesada ($50.000)</button>
+            ${
+              isFrozen
+                ? `<button id="btn-unfreeze" class="bk-btn">Descongelar billetera</button>`
+                : `<button id="btn-freeze" class="bk-btn danger">Congelar billetera</button>`
+            }
+          </div>
+        </section>
+
+        <section class="bk-card">
+          <h3>Meta y Extractos (SQLite real)</h3>
+          ${
+            meta
+              ? `<p style="margin: 0 0 6px"><strong>${S.escapeHtml(meta.nombre)}</strong>: ${S.formatArs(meta.acumulado_unidades_menores)} de ${S.formatArs(meta.objetivo_unidades_menores)} (${meta.progreso_porcentaje}%)</p>
+                 <div class="bk-progress-track"><div class="bk-progress-fill" style="width:${Math.min(100, meta.progreso_porcentaje)}%"></div></div>
+                 <p class="bk-muted">Ahorro automático configurado: <strong>${meta.porcentaje_mesada}%</strong> de cada mesada.</p>`
+              : `<p class="bk-muted">Sin meta configurada.</p>`
+          }
+          <hr style="border:none; border-top:1px solid var(--bk-border); margin:12px 0" />
+          <div class="bk-field">
+            <label for="extract-month">Extracto mensual (CSV desde movimientos)</label>
+            <div style="display:flex; gap:8px">
+              <input id="extract-month" type="month" value="${S.escapeHtml(currentMonth)}" />
+              <button id="btn-csv-month" class="bk-btn small primary">Descargar CSV</button>
+            </div>
+          </div>
+          <div class="bk-field" style="margin-bottom:0">
+            <label>Reporte anual fiscal (${currentYear}) ${!isTitular ? '<span class="bk-pill warn">Solo Titular</span>' : ""}</label>
+            <div class="bk-actions" style="margin-top:4px">
+              <button id="btn-annual-csv" class="bk-btn small">Descargar reporte anual CSV</button>
+              <button id="btn-annual-json" class="bk-btn small">Ver resumen fiscal JSON</button>
+            </div>
+            <pre id="annual-preview" hidden style="margin-top:8px; background:var(--bk-violet-soft); padding:10px; border-radius:12px; font-size:0.78rem; overflow:auto"></pre>
+          </div>
+        </section>
+      </div>
+
+      ${beloRealCard}
+
+      <section class="bk-card" style="margin-top: 14px">
+        <h3>Movimientos guardados (${ws.movimientos.length})</h3>
+        ${movimientosHtml}
+      </section>
+    `;
+
+    document.getElementById("btn-mesada")?.addEventListener("click", async () => {
+      clearBanner();
+      try {
+        const res = await S.apiFetch(`/billeteras/${encodeURIComponent(ws.billetera_id)}/mesadas`, {
+          actorId: state.actorId,
+          method: "POST",
+          idempotencyKey: S.newIdempotencyKey("mesada"),
+          body: { unidades_menores: 5000000 },
+        });
+        showBanner(
+          "ok",
+          `Mesada acreditada: +${S.formatArs(res.monto_disponible_unidades_menores)} disponibles y +${S.formatArs(res.monto_ahorro_unidades_menores)} a la meta.`
+        );
+        await loadAll({ silent: true });
+      } catch (err) {
+        showBanner("error", err.message);
+      }
+    });
+
+    document.getElementById("btn-freeze")?.addEventListener("click", async () => {
+      const ok = await askConfirm(
+        "¿Congelar billetera en Belo Kids?",
+        "Esto bloquea nuevas compras y cancela aprobaciones pendientes. La tarjeta es simulada; el congelamiento de billetera es real en Belo Kids."
+      );
+      if (!ok) return;
+      clearBanner();
+      try {
+        await S.apiFetch(`/billeteras/${encodeURIComponent(ws.billetera_id)}/congelar`, {
+          actorId: state.actorId,
+          method: "POST",
+          body: {},
+        });
+        showBanner("warn", "Billetera congelada y aprobaciones pendientes canceladas.");
+        await loadAll({ silent: true });
+      } catch (err) {
+        showBanner("error", err.message);
+      }
+    });
+
+    document.getElementById("btn-unfreeze")?.addEventListener("click", async () => {
+      const ok = await askConfirm(
+        "¿Descongelar billetera?",
+        "Solo el Titular puede descongelar. Descongelar no aprueba solicitudes anteriores."
+      );
+      if (!ok) return;
+      clearBanner();
+      try {
+        await S.apiFetch(`/billeteras/${encodeURIComponent(ws.billetera_id)}/descongelar`, {
+          actorId: state.actorId,
+          method: "POST",
+          body: {},
+        });
+        showBanner("ok", "Billetera descongelada.");
+        await loadAll({ silent: true });
+      } catch (err) {
+        showBanner("error", err.message);
+      }
+    });
+
+    document.getElementById("btn-csv-month")?.addEventListener("click", async () => {
+      const month = document.getElementById("extract-month").value || currentMonth;
+      clearBanner();
+      try {
+        await S.downloadWithActor(
+          `/billeteras/${encodeURIComponent(ws.billetera_id)}/extractos/${encodeURIComponent(month)}?format=csv`,
+          state.actorId,
+          `extracto-${ws.billetera_id}-${month}.csv`
+        );
+        showBanner("ok", `Extracto mensual ${month} descargado en CSV.`);
+      } catch (err) {
+        showBanner("error", err.message);
+      }
+    });
+
+    document.getElementById("btn-annual-csv")?.addEventListener("click", async () => {
+      clearBanner();
+      try {
+        await S.downloadWithActor(
+          `/billeteras/${encodeURIComponent(ws.billetera_id)}/reporte-anual/${currentYear}?format=csv`,
+          state.actorId,
+          `reporte-anual-${ws.billetera_id}-${currentYear}.csv`
+        );
+        showBanner("ok", `Reporte anual fiscal ${currentYear} descargado en CSV.`);
+      } catch (err) {
+        showBanner("error", err.message);
+      }
+    });
+
+    document.getElementById("btn-annual-json")?.addEventListener("click", async () => {
+      clearBanner();
+      const pre = document.getElementById("annual-preview");
+      try {
+        const report = await S.apiFetch(
+          `/billeteras/${encodeURIComponent(ws.billetera_id)}/reporte-anual/${currentYear}`,
+          { actorId: state.actorId }
+        );
+        pre.hidden = false;
+        pre.textContent = JSON.stringify(report, null, 2);
+      } catch (err) {
+        showBanner("error", err.message);
+      }
+    });
+  }
+
+  function renderDecisionesTab() {
+    const ws = state.walletState;
+    const bandeja = ws.bandeja_padre || { aprobaciones: [], propuestas: [] };
+    const aprobacionesPendientes = (bandeja.aprobaciones || []).filter((a) => a.estado === "pendiente");
+    const propuestasRecientes = bandeja.propuestas || [];
+    const isFrozen = ws.saldo.estado_billetera === "congelada";
+
+    const pendingCards =
+      aprobacionesPendientes.length === 0
+        ? `<div class="bk-banner info">No hay solicitudes pendientes de decisión en este momento.</div>`
+        : aprobacionesPendientes
+            .map((ap) => {
+              const propItem = propuestasRecientes.find((p) => p.propuesta.propuesta_id === ap.propuesta_id);
+              const prop = propItem?.propuesta;
+              const decision = propItem?.decision_inicial;
+              const pombo = state.pomboCache.get(ap.propuesta_id);
+              const comercio = prop?.comercio?.nombre || prop?.categoria || "Compra";
+              const monto = prop ? S.formatArs(prop.monto.unidades_menores, prop.monto.exponente) : "—";
+              const motivos = S.formatMotivos(decision?.motivos || []);
+
+              return `<article class="bk-card" style="margin-bottom:12px; border: 2px solid var(--bk-violet)">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px">
+                  <span class="bk-pill warn">Pendiente en Belo Kids</span>
+                  <span class="bk-muted">Vence: ${S.formatDateTime(ap.expira_en)}</span>
+                </div>
+                <h3 style="margin-top:8px">${S.escapeHtml(comercio)} — ${monto} ARS</h3>
+                <p class="bk-muted" style="margin:4px 0"><strong>Hijo:</strong> ${S.escapeHtml(ws.hijo.nombre)} · <strong>Regla / motivo:</strong> ${S.escapeHtml(motivos)}</p>
+                ${
+                  pombo
+                    ? `<div class="bk-pombo-box">
+                        <img src="${S.getPomboAsset(ws.hijo.plantilla_edad, "husmeando")}" alt="Pombo" />
+                        <div>
+                          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:4px">
+                            <strong>Explicación de Pombo (Par espejo · Padre)</strong>
+                            <span class="bk-pill ${pombo.origen === "gemini" ? "mint" : ""}">${pombo.origen === "gemini" ? "Gemini" : "Respaldo local"}</span>
+                          </div>
+                          <p style="margin:0">${S.escapeHtml(pombo.mensaje_padre)}</p>
+                        </div>
+                      </div>`
+                    : ""
+                }
+                <div class="bk-actions">
+                  <button class="bk-btn primary" data-decide="aprobar" data-ap="${S.escapeHtml(ap.aprobacion_id)}" data-hash="${S.escapeHtml(ap.hash_propuesta)}" ${isFrozen ? "disabled" : ""}>Aprobar en Belo Kids</button>
+                  <button class="bk-btn danger" data-decide="rechazar" data-ap="${S.escapeHtml(ap.aprobacion_id)}" data-hash="${S.escapeHtml(ap.hash_propuesta)}">Rechazar</button>
+                </div>
+              </article>`;
+            })
+            .join("");
+
+    const historyHtml =
+      propuestasRecientes.length === 0
+        ? `<p class="bk-muted">Sin solicitudes registradas todavía.</p>`
+        : `<ul class="bk-list">${propuestasRecientes
+            .map((item) => {
+              const p = item.propuesta;
+              const st = S.describeProposalState(item.estado, "padre", {
+                expiraEn: item.aprobacion?.expira_en || item.ejecucion_ultima?.expira_en,
+              });
+              const pombo = state.pomboCache.get(p.propuesta_id);
+              const needsConciliate = item.estado === "incierto" || item.estado === "pendiente_proveedor";
+              const needsManual = item.estado === "requiere_revision";
+              const comision = item.ejecucion_ultima?.comision;
+              return `<li class="bk-list-item" style="flex-direction:column; align-items:stretch">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+                  <div>
+                    <strong>${S.escapeHtml(p.comercio?.nombre || p.categoria)}</strong> — ${S.formatArs(p.monto.unidades_menores, p.monto.exponente)} ARS
+                    <div class="bk-muted">${S.formatMotivos((item.decision_reevaluacion || item.decision_inicial)?.motivos || [])}</div>
+                    ${comision ? `<div class="bk-muted">Comisión: ${S.formatArs(comision.unidades_menores, comision.exponente)} ${S.escapeHtml(comision.moneda)}</div>` : ""}
+                  </div>
+                  <span class="bk-pill ${st.pillClass}">${S.escapeHtml(st.label)}</span>
+                </div>
+                <p class="bk-muted" style="margin:4px 0 0">${S.escapeHtml(st.detail)}</p>
+                ${
+                  pombo
+                    ? `<p style="margin:6px 0 0; font-size:0.88rem"><strong>Pombo (${pombo.origen === "gemini" ? "Gemini" : "Respaldo"}):</strong> ${S.escapeHtml(pombo.mensaje_padre)}</p>`
+                    : ""
+                }
+                ${
+                  needsConciliate
+                    ? `<div class="bk-actions"><button class="bk-btn small primary" data-conciliar="${S.escapeHtml(p.propuesta_id)}">Conciliar estado con proveedor</button></div>`
+                    : ""
+                }
+                ${
+                  needsManual
+                    ? `<div class="bk-actions">
+                        <button class="bk-btn small primary" data-manual="confirmar" data-prop="${S.escapeHtml(p.propuesta_id)}">Confirmar manualmente</button>
+                        <button class="bk-btn small danger" data-manual="liberar" data-prop="${S.escapeHtml(p.propuesta_id)}">Liberar reserva</button>
+                      </div>`
+                    : ""
+                }
+              </li>`;
+            })
+            .join("")}</ul>`;
+
+    els.main.innerHTML = `
+      <section class="bk-card" style="margin-bottom:14px">
+        <h2>Bandeja de aprobaciones y alertas</h2>
+        ${pendingCards}
+      </section>
+      <section class="bk-card">
+        <h3>Historial de solicitudes</h3>
+        ${historyHtml}
+      </section>
+    `;
+
+    els.main.querySelectorAll("[data-decide]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const resultado = btn.dataset.decide;
+        const ok = await askConfirm(
+          resultado === "aprobar" ? "¿Aprobar esta solicitud en Belo Kids?" : "¿Rechazar esta solicitud?",
+          resultado === "aprobar"
+            ? "El backend reevaluará saldo, reglas y bloqueo antes de ejecutar el débito."
+            : "No se realizará ningún cobro y el niño verá el motivo en su vista."
+        );
+        if (!ok) return;
+        clearBanner();
+        try {
+          await S.apiFetch(`/aprobaciones/${encodeURIComponent(btn.dataset.ap)}/decision`, {
+            actorId: state.actorId,
+            method: "POST",
+            idempotencyKey: S.newIdempotencyKey(`dec_${resultado}`),
+            body: {
+              resultado,
+              hash_propuesta: btn.dataset.hash,
+              canal: "app_padre",
+            },
+          });
+          showBanner("ok", resultado === "aprobar" ? "Solicitud aprobada y procesada." : "Solicitud rechazada sin débito.");
+          state.pomboCache.clear();
+          await loadAll({ silent: true });
+        } catch (err) {
+          showBanner("error", err.message);
+        }
+      });
+    });
+
+    els.main.querySelectorAll("[data-conciliar]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        clearBanner();
+        try {
+          await S.apiFetch(`/propuestas/${encodeURIComponent(btn.dataset.conciliar)}/conciliar`, {
+            actorId: state.actorId,
+            method: "POST",
+            body: {},
+          });
+          showBanner("info", "Conciliación ejecutada.");
+          await loadAll({ silent: true });
+        } catch (err) {
+          showBanner("error", err.message);
+        }
+      });
+    });
+
+    els.main.querySelectorAll("[data-manual]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        clearBanner();
+        try {
+          await S.apiFetch(`/propuestas/${encodeURIComponent(btn.dataset.prop)}/revision-manual`, {
+            actorId: state.actorId,
+            method: "POST",
+            body: { resolucion: btn.dataset.manual },
+          });
+          showBanner("ok", "Revisión manual registrada.");
+          await loadAll({ silent: true });
+        } catch (err) {
+          showBanner("error", err.message);
+        }
+      });
+    });
+  }
+
+  function renderReglasTab() {
+    const ws = state.walletState;
+    const pol = ws.politica;
+    const umbral = pol.reglas.find((r) => r.tipo === "limite_transaccion")?.max?.unidades_menores ?? 3000000;
+    const semanal = pol.reglas.find((r) => r.tipo === "limite_semanal")?.max?.unidades_menores ?? 10000000;
+    const ahorro = pol.reglas.find((r) => r.tipo === "ahorro_automatico")?.porcentaje ?? 20;
+    const bloqueadas = pol.reglas.find((r) => r.tipo === "categorias_bloqueadas")?.valores || [];
+    const isTitular = state.session?.actor?.rol === "padre";
+
+    els.main.innerHTML = `
+      <section class="bk-card">
+        <h2>Reglas vigentes de ${S.escapeHtml(ws.hijo.nombre)} (v${pol.version})</h2>
+        ${!isTitular ? `<div class="bk-banner warn">Estás en sesión Co-tutor. Guardar cambios será rechazado por el backend (403) porque solo el Titular edita reglas.</div>` : ""}
+        <form id="rules-form">
+          <div class="bk-field">
+            <label for="rule-umbral">Umbral de aprobación por compra (ARS)</label>
+            <input id="rule-umbral" type="number" min="1000" step="1000" value="${Math.round(umbral / 100)}" required />
+          </div>
+          <div class="bk-field">
+            <label for="rule-semanal">Límite semanal máximo (ARS)</label>
+            <input id="rule-semanal" type="number" min="5000" step="1000" value="${Math.round(semanal / 100)}" required />
+          </div>
+          <div class="bk-field">
+            <label for="rule-ahorro">Ahorro automático de mesada (%)</label>
+            <input id="rule-ahorro" type="number" min="0" max="100" step="5" value="${ahorro}" required />
+          </div>
+          <p class="bk-muted"><strong>Categorías prohibidas (inalterables):</strong> ${S.escapeHtml(bloqueadas.join(", ") || "apuestas, cripto, adultos")}</p>
+          <div class="bk-actions">
+            <button type="submit" class="bk-btn primary">Guardar reglas</button>
+          </div>
+        </form>
+      </section>
+    `;
+
+    document.getElementById("rules-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearBanner();
+      const newUmbral = Math.round(Number(document.getElementById("rule-umbral").value) * 100);
+      const newSemanal = Math.round(Number(document.getElementById("rule-semanal").value) * 100);
+      const newAhorro = Math.round(Number(document.getElementById("rule-ahorro").value));
+
+      const updatedReglas = pol.reglas.map((r) => {
+        if (r.tipo === "limite_transaccion") {
+          return { ...r, max: { ...r.max, unidades_menores: newUmbral } };
+        }
+        if (r.tipo === "limite_semanal") {
+          return { ...r, max: { ...r.max, unidades_menores: newSemanal } };
+        }
+        if (r.tipo === "ahorro_automatico") {
+          return { ...r, porcentaje: newAhorro };
+        }
+        return r;
+      });
+
+      try {
+        await S.apiFetch(`/billeteras/${encodeURIComponent(ws.billetera_id)}/politica`, {
+          actorId: state.actorId,
+          method: "PUT",
+          body: { reglas: updatedReglas },
+        });
+        showBanner("ok", "Reglas actualizadas en SQLite (nueva versión de política registrada en auditoría).");
+        await loadAll({ silent: true });
+      } catch (err) {
+        showBanner("error", err.message);
+      }
+    });
+  }
+
+  function renderAuditoriaTab() {
+    const audit = state.auditData;
+    if (!audit) {
+      els.main.innerHTML = `<section class="bk-card"><p class="bk-muted">Cargando cadena de auditoría...</p></section>`;
+      return;
+    }
+    els.main.innerHTML = `
+      <section class="bk-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px">
+          <h2 style="margin:0">Registro de auditoría (${audit.eventos.length} eventos)</h2>
+          <span class="bk-pill ${audit.cadena_valida ? "ok" : "danger"}">${audit.cadena_valida ? "Cadena hash válida" : "Cadena alterada"}</span>
+        </div>
+        <ul class="bk-list">
+          ${[...audit.eventos]
+            .reverse()
+            .slice(0, 25)
+            .map(
+              (ev) => `<li class="bk-list-item">
+                <div>
+                  <strong>${S.escapeHtml(ev.accion)}</strong>
+                  <div class="bk-muted">Actor: ${S.escapeHtml(ev.actor?.tipo)} (${S.escapeHtml(ev.actor?.id)}) · ${S.formatDateTime(ev.ts)}</div>
+                </div>
+                <span class="bk-pill">${S.escapeHtml(S.formatMotivos(ev.motivos || []))}</span>
+              </li>`
+            )
+            .join("")}
+        </ul>
+      </section>
+    `;
+  }
+
+  function renderAltaTab() {
+    els.main.innerHTML = `
+      <section class="bk-card">
+        <h2>Crear nueva billetera Kids (con TyC verificado)</h2>
+        <p class="bk-muted">Registra perfil, aceptación de Términos y Condiciones (hash SHA-256 validado en servidor) y billetera con plantilla por edad.</p>
+        <form id="alta-form">
+          <div class="bk-field">
+            <label for="alta-nombre">Nombre o apodo del menor (1–30 caracteres)</label>
+            <input id="alta-nombre" type="text" maxlength="30" placeholder="Ej. Valen" required />
+          </div>
+          <div class="bk-field">
+            <label for="alta-edad">Edad (6 a 17 años)</label>
+            <input id="alta-edad" type="number" min="6" max="17" value="9" required />
+          </div>
+          <div class="bk-field">
+            <label for="alta-pais">País de residencia fiscal (TyC)</label>
+            <select id="alta-pais">
+              <option value="AR">Argentina (AR)</option>
+              <option value="BR">Brasil (BR)</option>
+              <option value="MX">México (MX)</option>
+              <option value="CO">Colombia (CO)</option>
+            </select>
+          </div>
+          <div class="bk-field">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer">
+              <input id="alta-tyc" type="checkbox" style="width:20px; min-height:20px" required />
+              <span>Leí y acepto todos los bloques obligatorios de Términos y Condiciones de Belo Kids.</span>
+            </label>
+          </div>
+          <div class="bk-actions">
+            <button type="submit" class="bk-btn primary">Crear billetera</button>
+          </div>
+        </form>
+      </section>
+    `;
+
+    document.getElementById("alta-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearBanner();
+      try {
+        const res = await S.apiFetch("/hijos", {
+          actorId: state.actorId,
+          method: "POST",
+          body: {
+            nombre: document.getElementById("alta-nombre").value.trim(),
+            edad: Number(document.getElementById("alta-edad").value),
+            pais: document.getElementById("alta-pais").value,
+            tyc_aceptado: document.getElementById("alta-tyc").checked,
+            saldo_inicial_unidades_menores: 1000000,
+          },
+        });
+        state.selectedWalletId = res.saldo.billetera_id;
+        localStorage.setItem("bk_padre_wallet", state.selectedWalletId);
+        state.activeTab = "familia";
+        updateTabButtons();
+        showBanner("ok", `Billetera creada para ${res.perfil.nombre} (${res.perfil.plantilla_edad.replace("_", "–")} años).`);
+        await loadAll({ silent: true });
+      } catch (err) {
+        showBanner("error", err.message);
+      }
+    });
+  }
+
+  function updateTabButtons() {
+    document.querySelectorAll(".bk-tab").forEach((btn) => {
+      btn.setAttribute("aria-selected", btn.dataset.tab === state.activeTab ? "true" : "false");
+    });
+  }
+
+  document.querySelectorAll(".bk-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.activeTab = btn.dataset.tab;
+      updateTabButtons();
+      if (state.activeTab === "auditoria") {
+        loadAll();
+      } else {
+        renderTab();
+      }
+    });
+  });
+
+  els.actorSelect.addEventListener("change", () => {
+    state.actorId = els.actorSelect.value;
+    localStorage.setItem("bk_padre_actor", state.actorId);
+    state.pomboCache.clear();
+    clearBanner();
+    loadAll();
+  });
+
+  els.btnRefresh.addEventListener("click", () => {
+    state.pomboCache.clear();
+    loadAll();
+  });
+
+  loadAll();
+  setInterval(() => {
+    if (!document.hidden && !els.dialog.open) {
+      loadAll({ silent: true });
+    }
+  }, 4000);
+})();
