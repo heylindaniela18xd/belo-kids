@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.belo-kids.invalid/v1/politica-1.2.schema.json",
+  "title": "Política v1.2: permiso de audio de Pombo",
+  "type": "object",
+  "allOf": [
+    { "$ref": "politica.schema.json" },
+    { "properties": { "schema_version": { "const": "1.2.0" } } }
+  ]
+}

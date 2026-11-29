@@ -21,6 +21,8 @@ export const BELO_BRIDGE_SCOPES = [
   "offline_access",
 ].join(" ");
 
+export const BELO_BALANCE_SCOPES = "account:read offline_access";
+
 interface StoredOAuthState {
   client_information?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
@@ -33,6 +35,8 @@ export interface FileOAuthProviderOptions {
   readonly redirectUri: string;
   /** `BELO_OAUTH_CLIENT_ID` opcional: cliente público registrado a mano si el registro dinámico falla. */
   readonly clientId: string | null;
+  /** Conexiones del panel: nunca solicitan permiso para enviar dinero. */
+  readonly readOnly?: boolean;
 }
 
 /**
@@ -62,7 +66,7 @@ export class FileOAuthProvider implements OAuthClientProvider {
       response_types: ["code"],
       token_endpoint_auth_method: "none",
       // El registro dinámico declara solo estos permisos; la URL de autorización se acota a la misma lista.
-      scope: BELO_BRIDGE_SCOPES,
+      scope: this.options.readOnly ? BELO_BALANCE_SCOPES : BELO_BRIDGE_SCOPES,
     };
   }
 
@@ -99,7 +103,7 @@ export class FileOAuthProvider implements OAuthClientProvider {
 
   redirectToAuthorization(authorizationUrl: URL): void {
     const narrowed = new URL(authorizationUrl);
-    narrowed.searchParams.set("scope", BELO_BRIDGE_SCOPES);
+    narrowed.searchParams.set("scope", this.options.readOnly ? BELO_BALANCE_SCOPES : BELO_BRIDGE_SCOPES);
     this.pendingAuthorizationUrl = narrowed;
   }
 

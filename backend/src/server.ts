@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { DatabaseSync } from "node:sqlite";
 import { formatAnnualTaxReportCsv, formatMonthlyStatementCsv } from "./api/csv-reports.ts";
@@ -9,6 +10,7 @@ import { AuditChainService } from "./audit/service.ts";
 import {
   loadEnvConfig,
   resolveRepoRootFromModuleDir,
+  isPathInsideRepo,
   type BackendEnvConfig,
 } from "./config/env.ts";
 import { ContractRegistry, ContractValidationError } from "./contracts/registry.ts";
@@ -36,6 +38,9 @@ import {
   type DocumentoTyc,
 } from "./families/service.ts";
 import { LedgerService } from "./ledger/service.ts";
+import { createDemoPinVerifier } from "./demo/operator-pin.ts";
+import { createGuardedDemoP2PAdapter } from "./orchestrator/demo-p2p-runtime.ts";
+import { registerDemoBalances, type DemoBalanceCaller } from "./orchestrator/demo-balances.ts";
 import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
 import { PomboExplanationGateway } from "./orchestrator/pombo-explanation-gateway.ts";
 import { PomboProposalGateway } from "./orchestrator/pombo-proposal-gateway.ts";
@@ -45,6 +50,7 @@ import {
   createSimulatedProposalOrchestrator,
 } from "./orchestrator/proposal-orchestrator.ts";
 import { PomboRuntime } from "./pombo/runtime.ts";
+import { SpeechService } from "./pombo/speech-service.ts";
 
 export interface BuildServerOptions {
   rawEnv?: Record<string, string | undefined>;
@@ -52,6 +58,9 @@ export interface BuildServerOptions {
   sqlitePathOverride?: string;
   clock?: () => Date;
   approvalTtlSeconds?: number;
+  speechFetch?: typeof fetch;
+  demoBalanceCallers?: Record<"origen" | "tienda", DemoBalanceCaller>;
+  demoExecutionLockHeld?: boolean;
 }
 
 export interface BackendRuntime {
@@ -320,6 +329,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   const config = loadEnvConfig(options.rawEnv ?? process.env, repoRoot);
   const contracts = new ContractRegistry(repoRoot);
   const dbPath = options.sqlitePathOverride ?? config.demoDbPath;
+  if((options.rawEnv ?? process.env).BELO_DEMO_EXECUTION_ENABLED === "true" && !options.demoBalanceCallers && (dbPath===":memory:" || isPathInsideRepo(dbPath,repoRoot))) throw new Error("El pago real exige base persistente privada fuera del repositorio.");
+  if((options.rawEnv ?? process.env).BELO_DEMO_EXECUTION_ENABLED === "true" && !options.demoBalanceCallers && !options.demoExecutionLockHeld)throw new Error("Usá el arranque dedicado de demo real con bloqueo de proceso.");
   const db = openSqliteDatabase(dbPath);
   const clock = options.clock ?? (() => new Date());
 
@@ -332,15 +343,22 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     audit,
     approvalTtlSeconds: options.approvalTtlSeconds,
   });
-  const { orchestrator } = createSimulatedProposalOrchestrator({
-    db,
-    contracts,
-    audit,
-    families,
-    ledger,
-    approvals,
-    clock,
-  });
+  const app = Fastify({ logger: false });
+  const demoBalances = registerDemoBalances(app, { raw: options.rawEnv ?? process.env, config, repoRoot,
+    isTitular: request => { try { return resolveActorFromRequest(families, request).rol === "padre"; } catch { return false; } }, callers: options.demoBalanceCallers });
+  if(demoBalances.executionEnabled && dbPath === ":memory:" && !options.demoBalanceCallers) throw new Error("El pago real requiere una base persistente; no se reinicia su presupuesto en memoria.");
+  const demoPayments = demoBalances.paymentContext ? createGuardedDemoP2PAdapter({ db, contracts, ...demoBalances.paymentContext, clock }) : null;
+  if(demoPayments)demoBalances.attachBudget(()=>demoPayments.budget());
+  const verifyDemoPin=demoPayments?createDemoPinVerifier((options.rawEnv??process.env).BELO_DEMO_OPERATOR_PIN_HASH??""):null;
+  const orchestrator = demoPayments ? new ProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock,belo:demoPayments})
+    : createSimulatedProposalOrchestrator({db,contracts,audit,families,ledger,approvals,clock}).orchestrator;
+  // Barrido periódico de cotizaciones reales vencidas: libera la reserva del niño sin depender
+  // de un clic ni de escrituras en los GET de lectura.
+  const realQuoteSweep = demoPayments ? setInterval(() => {
+    try { orchestrator.vencerCotizacionesReales(families.resolveActorSession("usr_mama_demo"), "kid_santi"); }
+    catch { /* Se reintenta en el próximo barrido. */ }
+  }, 15_000) : null;
+  realQuoteSweep?.unref();
 
   const pomboRead = new LocalPomboReadPort(ledger);
   const pomboProposal = new PomboProposalGateway(contracts);
@@ -354,14 +372,31 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     validarSalida: (payload) => contracts.validate("pombo-output", payload),
     validarEntrada: (tarea, entrada) => contracts.validateEntry(tarea, entrada),
   });
-
+  const speech = new SpeechService(options.rawEnv ?? process.env,
+    dbPath === ":memory:" ? null : `${dbPath}.pombo-voice-usage.json`, clock, options.speechFetch);
+  function registerSpeech(wallet: string, stage: PlantillaEdad, text: string, extraPrivate: string[] = []): string | null {
+    if (!speech.available(stage)) return null;
+    const family = db.prepare("SELECT familia_id FROM billeteras WHERE billetera_id=?").get(wallet) as {familia_id:string} | undefined;
+    if (!family) return null;
+    const names = db.prepare("SELECT nombre FROM usuarios WHERE familia_id=?").all(family.familia_id) as Array<{ nombre: string }>;
+    const nicknames = db.prepare("SELECT apodo FROM perfiles_kids_detalle WHERE familia_id=?").all(family.familia_id) as Array<{ apodo: string }>;
+    return speech.register(wallet, stage, text, [...names.map(n => n.nombre), ...nicknames.map(n => n.apodo), ...extraPrivate].filter(Boolean));
+  }
   const pomboExplanation = new PomboExplanationGateway(pombo);
 
-  const app = Fastify({
-    logger: false,
-  });
-
   const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config, { db, contracts }) : null;
+
+  app.post<{Params:{proposal:string};Body:{reference?:string;hash?:string;pin?:string}}>("/api/v1/demo/belo/propuestas/:proposal/confirmar",async(request,reply)=>{
+    if(!demoPayments||!demoBalances.trusted(request)||request.headers["x-belo-demo"]!=="1")return reply.code(403).send({error:{mensaje:"El pago real no está habilitado."}});
+    try{
+      const actor=resolveActorFromRequest(families,request);
+      if(actor.rol!=="padre")return reply.code(403).send({error:{mensaje:"Solo el titular puede confirmar este pago."}});
+      const pinStatus=verifyDemoPin!(request.body?.pin);
+      if(pinStatus!=="ok")return reply.code(pinStatus==="locked"?429:403).send({error:{mensaje:pinStatus==="locked"?"Demasiados intentos de PIN. Esperá 5 minutos.":"PIN del titular incorrecto."}});
+      const result=await orchestrator.confirmarCotizacionReal(actor,{propuesta_id:request.params.proposal,referencia_proveedor:request.body?.reference??"",hash_cotizacion:request.body?.hash??""});
+      return reply.send(result);
+    }catch(error){return sendErrorEnvelope(reply,error);}
+  });
 
   app.get("/health", async () => {
     return {
@@ -475,7 +510,8 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
           // Enlace público: false. Nunca expone tokens, secretos ni rutas reales de Belo.
           belo_real_enabled: beloReal !== null,
           pombo_usa_gemini: pombo.usaraGemini,
-          demo_reset_enabled: config.demoResetEnabled && beloReal === null,
+          demo_reset_enabled: config.demoResetEnabled && beloReal === null && demoPayments === null,
+          demo_real_enabled: demoPayments !== null,
         });
       } catch (err) {
         return sendErrorEnvelope(reply, err);
@@ -572,12 +608,16 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
             ? {
                 version: politica.version,
                 plantilla_edad: politica.plantilla_edad,
+                voz_pombo_habilitada: politica.voz_pombo_habilitada === true,
+                voz_pombo_disponible: speech.available(politica.plantilla_edad),
                 umbral_unidades_menores: umbralRule?.max.unidades_menores ?? null,
                 limite_semanal_unidades_menores: semanalRule?.max.unidades_menores ?? null,
               }
             : politica;
 
+        if(bandejaPadre && demoPayments) bandejaPadre={...bandejaPadre,propuestas:bandejaPadre.propuestas.map(item=>({...item,demo_real_detalle:demoPayments.detail(item.propuesta.propuesta_id)}))};
         return reply.status(200).send({
+          ...(demoPayments ? {demo_real:{enabled:true,ready:demoBalances.paymentContext!.ready(),currency:"COP",contact_id:"demo_shop",belotag:demoBalances.paymentContext!.shop,max_payment:demoBalances.paymentContext!.maxPayment,budget:demoPayments.budget()}}:{}),
           billetera_id: billeteraId,
           hijo: {
             usuario_id: childRow.usuario_id,
@@ -607,13 +647,18 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         const body = (req.body ?? {}) as {
           plantilla_edad?: PlantillaEdad;
           reglas?: ReglaPolitica[];
+          voz_pombo_habilitada?: boolean;
         };
+        if (body.voz_pombo_habilitada !== undefined && typeof body.voz_pombo_habilitada !== "boolean") {
+          throw unprocessable("El permiso de audio debe ser booleano.");
+        }
         const nowIso = clock().toISOString();
         const randTag = randomUUID().replace(/-/g, "").slice(0, 12);
         const updated = families.actualizarPolitica(actor, {
           billetera_id: billeteraId,
           plantilla_edad: body.plantilla_edad,
           reglas: body.reglas,
+          voz_pombo_habilitada: body.voz_pombo_habilitada,
           evento_auditoria_id: `aud_pol_${randTag}`,
           correlacion_id: `corr_pol_${randTag}`,
           actualizada_en: nowIso,
@@ -807,6 +852,35 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     });
 
     // BK-13 / BK-36: Explicación de Pombo (par espejo niño + padre, con respaldo automático sin bloqueo)
+    // Solo referencias opacas del servidor. Nunca se admite texto libre para facturar TTS.
+    scoped.post("/pombo/voz", async (req, reply) => {
+      try {
+        const actor = resolveActorFromRequest(families, req);
+        const body = req.body as Record<string, unknown> | null;
+        if (!body || typeof body !== "object" || Array.isArray(body) ||
+            Object.keys(body).some(k => !["billetera_id", "respuesta_id"].includes(k)) ||
+            typeof body.billetera_id !== "string" || typeof body.respuesta_id !== "string") {
+          throw unprocessable("Se requieren billetera_id y respuesta_id, sin texto adicional.");
+        }
+        const policy = families.obtenerPoliticaVigente(actor, body.billetera_id);
+        if (!speech.owns(body.respuesta_id, body.billetera_id)) return reply.status(204).send();
+        if (!policy.voz_pombo_habilitada) return reply.status(204).send();
+        const audio = speech.audio(body.respuesta_id, body.billetera_id);
+        // Si el cliente corta (incluso antes de leer el cuerpo), cerrar el generador libera
+        // la síntesis en curso; si no, `busy` quedaría activo y silenciaría la voz para todos.
+        reply.raw.once("close", () => { void audio.return(undefined).catch(() => {}); });
+        const first = await audio.next();
+        if (first.done) return reply.status(204).send();
+        async function* bodyStream() {
+          try { yield first.value; yield* audio; }
+          finally { await audio.return(undefined); }
+        }
+        return reply.header("Content-Type", "audio/mpeg")
+          .header("Cache-Control", "no-store").header("X-Content-Type-Options", "nosniff")
+          .send(Readable.from(bodyStream()));
+      } catch (err) { return sendErrorEnvelope(reply, err); }
+    });
+
     scoped.post("/pombo/explicar", async (req, reply) => {
       try {
         const actor = resolveActorFromRequest(families, req);
@@ -894,13 +968,14 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
         const turno = await pombo.procesarTurno(contexto);
         return reply.status(200).send(
-          buildPomboHttpPayload(actor, {
+          { ...buildPomboHttpPayload(actor, {
             propuesta_id: body.propuesta_id,
             etapa_pombo: contexto.etapa_pombo,
             origen: turno.origen,
             motivo_respaldo: turno.motivoRespaldo ?? null,
             salida: turno.salida,
-          })
+          }), respuesta_voz_id: registerSpeech(body.billetera_id, walletRow.plantilla_edad ?? "10_13",
+            turno.salida.mensaje_nino ?? "", [propuesta.comercio?.nombre ?? "", propuesta.contraparte?.nombre ?? ""]) }
         );
       } catch (err) {
         return sendErrorEnvelope(reply, err);
@@ -966,14 +1041,17 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         });
 
         const turno = await pombo.procesarTurno(contexto);
-        return reply.status(200).send(
-          buildPomboHttpPayload(actor, {
+        // El chat también ofrece voz: solo se registra la respuesta validada de Pombo,
+        // nunca el mensaje libre del niño.
+        return reply.status(200).send({
+          ...buildPomboHttpPayload(actor, {
             etapa_pombo: contexto.etapa_pombo,
             origen: turno.origen,
             motivo_respaldo: turno.motivoRespaldo ?? null,
             salida: turno.salida,
-          })
-        );
+          }),
+          respuesta_voz_id: registerSpeech(body.billetera_id!, walletRow.plantilla_edad ?? "10_13", turno.salida.mensaje_nino ?? ""),
+        });
       } catch (err) {
         return sendErrorEnvelope(reply, err);
       }
@@ -984,7 +1062,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
       try {
         if (
           !config.demoResetEnabled ||
-          beloReal !== null ||
+          beloReal !== null || demoPayments !== null ||
           (config.appEnv !== "local" && config.appEnv !== "test")
         ) {
           throw new DomainError({
@@ -1175,6 +1253,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
     // BK-11: Resolución manual tras agotamiento de conciliación
     scoped.post("/propuestas/:propuestaId/revision-manual", async (req, reply) => {
+      if(demoPayments)return reply.code(403).send({error:{mensaje:"Los pagos reales se concilian con Belo; no se pueden confirmar ni liberar manualmente."}});
       try {
         const actor = resolveActorFromRequest(families, req);
         const { propuestaId } = req.params as { propuestaId: string };
@@ -1253,6 +1332,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
 
     // BK-12: Recibir evento sintético de mesada y separar ahorro para la meta
     scoped.post("/billeteras/:billeteraId/mesadas", async (req, reply) => {
+      if(demoPayments)return reply.code(403).send({error:{mensaje:"El presupuesto global de esta demo es fijo y no se recarga como mesada."}});
       try {
         const actor = resolveActorFromRequest(families, req);
         const { billeteraId } = req.params as { billeteraId: string };
@@ -1377,7 +1457,9 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
   registerStaticFrontendRoutes(app, repoRoot);
 
   app.addHook("onClose", async () => {
+    if (realQuoteSweep) clearInterval(realQuoteSweep);
     await beloReal?.close().catch(() => undefined);
+    await demoBalances.close().catch(() => undefined);
     try {
       db.close();
     } catch {

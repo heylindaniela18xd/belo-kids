@@ -2,7 +2,7 @@
   "name": "belo-kids",
   "version": "0.1.0",
   "private": true,
-  "description": "Belo Kids MVP — Backend modular local, contratos v1, prompts Pombo y prototipos",
+  "description": "Belo Kids MVP \u2014 Backend modular local, contratos v1, prompts Pombo y prototipos",
   "type": "module",
   "engines": {
     "node": ">=24.15.0"
@@ -14,12 +14,14 @@
     "verify:contracts": "node contracts/scripts/validar-contratos.mjs contracts/v1",
     "verify:prompts": "node prompts/pombo/v1/verificar.mjs --contratos contracts/v1",
     "verify:kids": "node prototypes/kids/check.cjs",
+    "verify:pombo-assets": "node video/scripts/check-web-poses.cjs",
     "verify:padre": "node prototypes/padre/check.cjs",
     "verify:padre:tyc": "node prototypes/padre/check-tyc.cjs",
-    "verify": "npm run build && npm test && npm run verify:contracts && npm run verify:prompts && npm run verify:kids && npm run verify:padre && npm run verify:padre:tyc",
+    "verify": "npm run build && npm test && npm run verify:contracts && npm run verify:prompts && npm run verify:kids && npm run verify:pombo-assets && npm run verify:padre && npm run verify:padre:tyc",
     "demo:reset": "npm run build && node backend/dist/src/db/demo-reset-cli.js",
     "start": "npm run build && node --env-file-if-exists=backend/.env backend/dist/src/main.js",
-    "eval:pombo": "npm run build && node backend/dist/src/pombo-eval/cli.js"
+    "eval:pombo": "npm run build && node backend/dist/src/pombo-eval/cli.js",
+    "demo:belo:balances": "npm run build && node --env-file=backend/.env.demo-real backend/dist/src/demo/belo-balances-cli.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

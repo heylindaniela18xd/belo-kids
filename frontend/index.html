@@ -3,77 +3,25 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Belo Kids · Demo MVP Integrada</title>
+    <title>Belo Kids · Pequeños grandes planes</title>
     <link rel="stylesheet" href="/shared/base.css" />
     <link rel="stylesheet" href="/shared/refinements.css" />
-    <link rel="stylesheet" href="/app/styles.css" />
-  </head>
-  <body>
-    <div class="bk-shell">
-      <header class="bk-topbar">
-        <a class="bk-brand" href="/">belo<span>kids</span><i>●</i></a>
-        <div class="bk-role-bar">
-          <span class="bk-pill mint">MVP Integrado · SQLite + Fastify</span>
-          <button id="btn-reset-demo" class="bk-btn small">Reiniciar demo</button>
-        </div>
-      </header>
-
-      <div id="status-banner" class="bk-banner info" hidden></div>
-
-      <section class="bk-card hero" style="margin-bottom: 14px">
-        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; justify-content: space-between">
-          <div style="max-width: 620px">
-            <span class="bk-pill mint" style="margin-bottom: 8px">Recorrido único de punta a punta</span>
-            <h1 style="margin: 6px 0 8px; font-size: clamp(1.5rem, 4vw, 2.1rem)">
-              Vistas Padre y Kids conectadas en tiempo real
-            </h1>
-            <p class="bk-muted" style="margin: 0">
-              Abrí <strong>Vista Padre</strong> y <strong>Vista Kids</strong> en dos pestañas distintas.
-              Cada solicitud del niño aparece al instante en la bandeja de Padre y cada decisión,
-              mesada o congelamiento se refleja en Kids y sobrevive al recargar.
-            </p>
-            <div class="bk-actions" style="margin-top: 16px">
-              <a class="bk-btn mint" href="/padre" target="_blank" rel="noopener">Abrir Vista Padre (Laura / Carlos)</a>
-              <a class="bk-btn" href="/kids" target="_blank" rel="noopener">Abrir Vista Kids (Santi)</a>
-            </div>
-          </div>
-          <img
-            src="/pombo/nino/pombo-nino-saludando.png"
-            alt="Pombo saludando"
-            style="width: 120px; height: 120px; object-fit: contain; background: rgba(255,255,255,0.14); border-radius: 24px; padding: 8px"
-          />
-        </div>
-      </section>
-
-      <div class="bk-grid bk-grid-equal">
-        <section class="bk-card">
-          <h2>Guion rápido de los 5 escenarios</h2>
-          <ol style="padding-left: 20px; line-height: 1.65; margin: 0">
-            <li><strong>Mesada y ahorro:</strong> en Padre, acreditá la mesada de $50.000 → $10.000 (20%) van a la meta Bicicleta y $40.000 al disponible.</li>
-            <li><strong>Compra permitida:</strong> en Kids, pedí <em>Libro escolar</em> ($12.000) → se ejecuta directo y descuenta saldo.</li>
-            <li><strong>Aprobación por umbral:</strong> en Kids, pedí <em>Pase de juego</em> ($45.000) → queda pendiente; Padre ve la explicación espejo de Pombo y aprueba o rechaza.</li>
-            <li><strong>Gastos hormiga repetidos:</strong> en Kids, enviá compras pequeñas seguidas → el motor detecta patrón y alerta/bloquea.</li>
-            <li><strong>Señal de fraude y congelamiento:</strong> en Kids, probá un cobro bloqueado o congelá desde Padre → la billetera se congela (la tarjeta es simulada; el congelamiento de billetera es real en Belo Kids).</li>
-          </ol>
-        </section>
-
-        <section class="bk-card">
-          <h2>Permisos, reportes y alcance</h2>
-          <ul style="padding-left: 20px; line-height: 1.65; margin: 0">
-            <li><strong>Titular (Laura):</strong> configura reglas, aprueba/rechaza, congela/descongela, descarga extracto CSV y reporte anual fiscal.</li>
-            <li><strong>Co-tutor (Carlos):</strong> puede aprobar/rechazar y congelar, pero el backend rechaza (403) editar reglas, descongelar y descargar el reporte anual.</li>
-            <li><strong>Pombo (BK-36):</strong> devuelve par espejo (<code>mensaje_nino</code> + <code>mensaje_padre</code>) con respaldo determinista si Gemini no está activo, sin bloquear nunca una operación.</li>
-            <li><strong>Enlace público 100% simulado:</strong> sin tokens ni rutas reales de Belo.</li>
-          </ul>
-        </section>
+    <link rel="stylesheet" href="/app/styles.css?v=08f3ecfda6" />
+  <link rel="stylesheet" href="/app/design/restored.css?v=b516859fae"></head>
+  <body data-experience="welcome">
+    <div class="welcome">
+      <a class="brand" href="/">belo<span>kids</span><i>●</i></a>
+      <div id="status-banner" class="bk-banner info" hidden role="status"></div>
+      <div class="welcome-heading"><div><p class="eyebrow">UN MISMO EQUIPO. MUCHOS PLANES POR DELANTE.</p><h1>Pequeños pasos.<br>Grandes planes.</h1><p>Aprender a usar su dinero, con Pombo<br>y con vos a su lado.</p></div><img src="/app/assets/pombo/nino/pombo-nino-saludando.png" alt="Pombo saludando"></div>
+      <div class="welcome-roles">
+        <section class="card"><span class="pill">PARA ACOMPAÑAR</span><h2>Tu familia</h2><p>Sus metas, tus reglas y las decisiones que toman juntos.</p><a class="primary" href="/padre">Entrar como adulto →</a></section>
+        <section class="card"><span class="pill">PARA DESCUBRIR</span><h2>Su mundo</h2><p>Un poquito de ahorro, una nueva idea y Pombo para acompañar.</p><a class="primary" href="/kids">Entrar a Kids →</a></section>
       </div>
-
-      <p class="bk-footer-note">
-        Belo Kids MVP · Los prototipos autónomos en <code>prototypes/</code> siguen funcionando sin servidor.
-      </p>
+      <p class="sub welcome-note">Demostración con perfiles y dinero ficticios. No opera una cuenta bancaria real.</p>
+      <details class="presentation-tools"><summary>Herramientas de demostración</summary><p>La familia de ejemplo incluye a Laura, Carlos y Santi. Podés abrir las vistas en dos pestañas para recorrerlas juntas.</p><button id="btn-reset-demo" class="secondary">Restablecer datos de demostración</button></details>
     </div>
 
-    <script src="/app/app-shared.js"></script>
+    <script src="/app/app-shared.js?v=a0b81141d6"></script>
     <script>
       document.getElementById("btn-reset-demo").addEventListener("click", async () => {
         const banner = document.getElementById("status-banner");

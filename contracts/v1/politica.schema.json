@@ -7,7 +7,11 @@
   "additionalProperties": false,
   "required": ["schema_version", "billetera_id", "familia_id", "version", "plantilla_edad", "zona_horaria", "moneda", "exponente", "reglas", "vigente_desde", "editada_por"],
   "properties": {
-    "schema_version": { "const": "1.1.0" },
+    "schema_version": { "enum": ["1.1.0", "1.2.0"] },
+    "voz_pombo_habilitada": {
+      "type": "boolean",
+      "description": "Permiso del titular para escuchar respuestas de Pombo con una voz de Sol. Ausente equivale a false. No es una regla de gasto ni autoriza pagos."
+    },
     "billetera_id": { "$ref": "comun.schema.json#/$defs/id" },
     "familia_id": { "$ref": "comun.schema.json#/$defs/id" },
     "version": {
@@ -42,6 +46,12 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": { "required": ["voz_pombo_habilitada"] },
+      "then": { "properties": { "schema_version": { "const": "1.2.0" } } }
+    }
+  ],
   "$defs": {
     "hora": {
       "type": "string",

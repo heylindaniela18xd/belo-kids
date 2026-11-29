@@ -8,6 +8,7 @@ import {
   ContractRegistry,
   ContractValidationError,
   computeProposalHash,
+  canonicalJson, sha256Hex,
 } from "../contracts/registry.ts";
 import type {
   Actor,
@@ -46,7 +47,7 @@ import { FamiliesService } from "../families/service.ts";
 import { LedgerService } from "../ledger/service.ts";
 import { evaluateProposalDecision } from "../rules/engine.ts";
 import type { HistorialIntentoBilletera, RiskDetectionContext } from "../rules/risk-detector.ts";
-import { ExecutionGuardError, executeThroughOrchestratorGuard } from "./ports.ts";
+import { ExecutionGuardError, assertCanExecuteInBelo, executeThroughOrchestratorGuard } from "./ports.ts";
 
 /**
  * Las explicaciones de este módulo salen de plantillas del backend, no de Pombo: se auditan con el
@@ -757,6 +758,7 @@ export class ProposalOrchestrator {
       existingApprovalRow.familia_id,
       existingApprovalRow.billetera_id
     );
+    this.vencerCotizacionesReales(actor, existingApprovalRow.billetera_id);
 
     const nowIso = input.decidido_en ?? this.nowIso();
 
@@ -1011,6 +1013,67 @@ export class ProposalOrchestrator {
     }
   }
 
+  public vencerCotizacionesReales(actor:ActorSession,billeteraId:string):void {
+    if(this.belo.requiresQuoteApproval!==true)return;
+    this.ledger.obtenerSaldo(actor,billeteraId);
+    const nowIso=this.nowIso(),now=Date.parse(nowIso);
+    const rows=this.db.prepare("SELECT * FROM propuestas WHERE billetera_id=? AND estado='ejecutando'").all(billeteraId) as unknown as PropuestaRow[];
+    for(const row of rows)withImmediateTransaction(this.db,()=>{
+      const current=this.getPropuestaRowOrNotFound(row.propuesta_id);
+      if(current.estado!=="ejecutando"||this.belo.confirmacionRealEnviada?.(row.propuesta_id)!==false||this.belo.cotizacionRealEnCurso?.(row.propuesta_id)||this.belo.confirmacionRealEnCurso?.(row.propuesta_id))return;
+      const quote=current.cotizacion_json?JSON.parse(current.cotizacion_json) as CotizacionEjecucion:null;
+      const approval=this.approvals.obtenerPorPropuestaId(row.propuesta_id);
+      const approvalExpired=approval && Date.parse(approval.expira_en)<=now;
+      if(!approvalExpired && (quote?Date.parse(quote.expira_en)>now:Date.parse(current.actualizada_en)+120000>now))return;
+      this.belo.cancelarCotizacionNoEnviada?.(row.propuesta_id);
+      this.belo.limpiarAprobacionCotizacion?.(row.propuesta_id);
+      this.handlePreConfirmFailure({propuesta:JSON.parse(current.propuesta_json) as Propuesta,correlacionId:current.correlacion_id,nowIso,isNotSent:true,reason:approvalExpired?"aprobacion_vencida_sin_confirmar":quote?"cotizacion_vencida_sin_confirmar":"cotizacion_interrumpida_sin_confirmar"});
+    });
+  }
+
+  public async confirmarCotizacionReal(actor: ActorSession, input: { propuesta_id: string; referencia_proveedor: string; hash_cotizacion: string }): Promise<PropuestaViewPadre> {
+    if (actor.rol !== "padre" || this.belo.requiresQuoteApproval !== true || !this.belo.registrarAprobacionCotizacion) throw new DomainError({codigo:"sin_permiso",httpStatus:403,mensaje:"Solo el titular puede aprobar la cotización real."});
+    let row=this.getPropuestaRowOrNotFound(input.propuesta_id);
+    assertSameFamilyOrNotFound(actor,row.familia_id,row.billetera_id);
+    this.vencerCotizacionesReales(actor,row.billetera_id);
+    row=this.getPropuestaRowOrNotFound(input.propuesta_id);
+    if (!row.cotizacion_json || row.referencia_proveedor !== input.referencia_proveedor || sha256Hex(canonicalJson(JSON.parse(row.cotizacion_json))) !== input.hash_cotizacion) throw new DomainError({codigo:"validacion_esquema",httpStatus:409,mensaje:"La cotización cambió o no coincide; revisá el pago antes de confirmar."});
+    const nowIso=this.nowIso();
+    const lastDecision=this.getDecisionOrNull(row.decision_reevaluacion_id ?? row.decision_inicial_id);
+    const policy=this.families.obtenerPoliticaVigente(actor,row.billetera_id);
+    if(row.estado === "ejecutando" && (!lastDecision || (policy.version !== lastDecision.version_reglas && !this.families.reglasSinCambiosDesde(actor,row.billetera_id,lastDecision.version_reglas)))) throw new DomainError({codigo:"sin_permiso",httpStatus:409,mensaje:"Las reglas cambiaron después de la aprobación; no se confirma este pago."});
+    if (row.estado !== "ejecutando") return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,nowIso);
+    // Revalidar antes de guardar el consentimiento: la aprobación original puede vencer
+    // mientras el titular revisa el precio. Si nunca se envió, no hay dinero incierto.
+    try {
+      const initial=this.getDecisionOrNull(row.decision_inicial_id)!;
+      assertCanExecuteInBelo({decisionInicial:initial,aprobacion:this.approvals.obtenerPorPropuestaId(row.propuesta_id),decisionReevaluacion:this.getDecisionOrNull(row.decision_reevaluacion_id),nowIso});
+    } catch(error) {
+      if(!(error instanceof ExecutionGuardError) || this.belo.confirmacionRealEnviada?.(row.propuesta_id)!==false)throw error;
+      this.belo.cancelarCotizacionNoEnviada?.(row.propuesta_id);
+      this.handlePreConfirmFailure({propuesta:JSON.parse(row.propuesta_json) as Propuesta,correlacionId:row.correlacion_id,nowIso,isNotSent:true,reason:error.code});
+      return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,nowIso);
+    }
+    try {
+      const accepted=withImmediateTransaction(this.db,()=>{
+        if(this.belo.aprobacionCotizacionPendiente?.(row.propuesta_id))return false;
+        if(!this.belo.registrarAprobacionCotizacion!(row.propuesta_id,input.referencia_proveedor,input.hash_cotizacion,actor.usuario_id))return false;
+        this.audit.appendInTx({evento_id:this.nextId("aud"),ts:nowIso,familia_id:row.familia_id,billetera_id:row.billetera_id,propuesta_id:row.propuesta_id,correlacion_id:row.correlacion_id,actor:{tipo:"padre",id:actor.usuario_id},accion:"aprobacion_decidida",de_estado:"ejecutando",a_estado:"ejecutando",motivos:[],payload:{aprobacion_cotizacion_real:true,referencia_proveedor:input.referencia_proveedor,hash_cotizacion:input.hash_cotizacion},explicacion:null});
+        return true;
+      });
+      if(accepted){
+        try { await this.reintentarConfirmTrasNoEncontrada(actor,row,JSON.parse(row.propuesta_json) as Propuesta,nowIso,true); }
+        finally { if(this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false)this.belo.limpiarAprobacionCotizacion?.(row.propuesta_id); }
+      }
+    } catch(error) {
+      if(error instanceof BeloRequestNotSentError && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false){
+        throw new DomainError({codigo:"proveedor_no_disponible",httpStatus:409,mensaje:`No se envió el pago a Belo. ${error.message}`,reintentable:true,detalle:{confirmacion_enviada:false}});
+      }
+      throw error;
+    }
+    return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,this.nowIso());
+  }
+
   public async conciliarPropuesta(
     actor: ActorSession,
     input: ConciliarPropuestaInput
@@ -1020,7 +1083,12 @@ export class ProposalOrchestrator {
     const row = this.getPropuestaRowOrNotFound(input.propuesta_id);
     assertSameFamilyOrNotFound(actor, row.familia_id, row.billetera_id);
 
-    if (row.estado !== "incierta" && row.estado !== "pendiente_proveedor") {
+    if(this.belo.confirmacionRealEnCurso?.(row.propuesta_id))return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,nowIso);
+    // Solo se concilia una confirmación aprobada que ya salió hacia Belo. Si aún no se envió,
+    // no hay nada que buscar y consultar consumiría intentos hasta requiere_revision.
+    const realConfirmPending = this.belo.requiresQuoteApproval === true && row.estado === "ejecutando" && this.belo.aprobacionCotizacionPendiente?.(row.propuesta_id)===true && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===true;
+    const realNeedsReview=this.belo.requiresQuoteApproval===true && row.estado==="requiere_revision" && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===true;
+    if (row.estado !== "incierta" && row.estado !== "pendiente_proveedor" && !realConfirmPending && !realNeedsReview) {
       return this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso);
     }
 
@@ -1038,6 +1106,11 @@ export class ProposalOrchestrator {
 
     const respuesta: RespuestaConsulta = await this.belo.consultarOperacion(consulta);
     const estadoActual = row.estado;
+    // Desde requiere_revision solo una evidencia concluyente cambia el estado: sin hallazgo no se
+    // reenvía el confirm ni se repite la auditoría de conciliación agotada en cada clic.
+    if (realNeedsReview && (respuesta.hallazgo === "no_encontrada" || respuesta.hallazgo === "consulta_fallida")) {
+      return this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso);
+    }
 
     if (respuesta.hallazgo === "encontrada_confirmada") {
       const refProv = respuesta.referencia_proveedor ?? row.referencia_proveedor ?? propuesta.propuesta_id;
@@ -1794,6 +1867,10 @@ export class ProposalOrchestrator {
       return;
     }
 
+    // Si el adapter requiere aprobación de cotización, se conserva la reserva; el titular debe aprobar esa
+    // cotización exacta en una acción posterior antes de enviar el confirm.
+    if (this.belo.requiresQuoteApproval === true) return;
+
     // Guardia previa al confirm (03-estados §6): entre cotizar y confirmar pudo congelarse la billetera,
     // cambiar la propuesta o la reserva, o vencer la cotización.
     if (!this.verificarGuardiaPreConfirm({ actor, propuesta, cotizacion, correlacionId, nowIso, desde: "ejecutando" })) {
@@ -2226,10 +2303,11 @@ export class ProposalOrchestrator {
     actor: ActorSession,
     row: PropuestaRow,
     propuesta: Propuesta,
-    nowIso: string
+    nowIso: string,
+    primeraConfirmacionReal = false
   ): Promise<void> {
     const desde = row.estado;
-    const intentosConciliacion = row.intentos_conciliacion + 1;
+    const intentosConciliacion = row.intentos_conciliacion + (primeraConfirmacionReal ? 0 : 1);
 
     if (!row.cotizacion_json || !row.referencia_proveedor) {
       this.marcarConciliacionAgotada(row, intentosConciliacion, "no_encontrada", nowIso);
@@ -2245,10 +2323,11 @@ export class ProposalOrchestrator {
         correlacionId: row.correlacion_id,
         nowIso,
         desde,
-        alFallar: "requiere_revision",
+        alFallar: primeraConfirmacionReal && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false ? "fallida" : "requiere_revision",
         intentosConciliacion,
       })
     ) {
+      if(primeraConfirmacionReal && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false)this.belo.cancelarCotizacionNoEnviada?.(row.propuesta_id);
       return;
     }
 
@@ -2279,7 +2358,7 @@ export class ProposalOrchestrator {
           intento,
           fase: "confirmar",
           referencia_proveedor: cotizacion.referencia_proveedor,
-          hallazgo_previo: "no_encontrada",
+          ...(primeraConfirmacionReal ? { aprobacion_cotizacion_real: true } : { hallazgo_previo: "no_encontrada" }),
         },
         explicacion: null,
       });
@@ -2321,7 +2400,16 @@ export class ProposalOrchestrator {
         resultado = raw;
       }
     } catch (error) {
+      if(primeraConfirmacionReal && error instanceof BeloRequestNotSentError && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false){
+        withImmediateTransaction(this.db,()=>this.audit.appendInTx({evento_id:this.nextId("aud"),ts:this.nowIso(),familia_id:row.familia_id,billetera_id:row.billetera_id,propuesta_id:row.propuesta_id,correlacion_id:row.correlacion_id,actor:{tipo:"sistema",id:"orquestador"},accion:"ejecucion_rechazada",de_estado:desde,a_estado:desde,motivos:[],payload:{motivo:"belo_no_enviado",fase:"confirmar",confirmacion_enviada:false,referencia_proveedor:cotizacion.referencia_proveedor},explicacion:null}));
+        throw error;
+      }
       if (error instanceof ExecutionGuardError) {
+        if(primeraConfirmacionReal && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===false){
+          this.belo.cancelarCotizacionNoEnviada?.(row.propuesta_id);
+          this.handlePreConfirmFailure({propuesta,correlacionId:row.correlacion_id,nowIso,isNotSent:true,reason:error.code,desde});
+          return;
+        }
         // La autorización ya no está vigente: este confirm no sale, pero el original pudo haber llegado
         // al proveedor. No se libera nada: requiere_revision con la reserva retenida.
         this.marcarConciliacionAgotada(
@@ -2394,14 +2482,14 @@ export class ProposalOrchestrator {
     });
   }
 
-  private async handlePreConfirmFailure(params: {
+  private handlePreConfirmFailure(params: {
     propuesta: Propuesta;
     correlacionId: string;
     nowIso: string;
     isNotSent: boolean;
     reason: string;
     desde?: EstadoPropuesta;
-  }): Promise<void> {
+  }): void {
     withImmediateTransaction(this.db, () => {
       const freed = this.ledger.liberarReserva({
         billetera_id: params.propuesta.billetera_id,

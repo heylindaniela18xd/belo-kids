@@ -19,6 +19,29 @@ npm run render -- Pombo-Movil-Bucle out/pombo-movil-bucle.webm --codec=vp8 --pix
 npm run render -- Pombo-Movil-Pensando out/pombo-movil-pensando.webm --codec=vp8 --pixel-format=yuva420p --image-format=png
 ```
 
+## BK-43: entrada y bucle de bebé y niño
+
+`Pombo-bebe-Entrada`, `Pombo-bebe-Bucle`, `Pombo-nino-Entrada` y
+`Pombo-nino-Bucle` articulan las piezas de los rigs existentes, sin redibujar a
+Pombo. Reusan el recorrido y los tiempos de `PomboMovil`: entrada de 440 frames
+(14,667 s), saludo desde el frame 200, bucle de 120 frames (4 s), siempre 30 fps.
+Niño conserva la cara original sin parpadeo por autorización del usuario; faltan
+ojos independientes y variantes de párpados. El encargo de deconstrucción quedó anotado localmente; el usuario canceló
+publicar el comentario de Jira.
+
+```sh
+npm run render -- Pombo-bebe-Entrada out/pombo-bebe-entrada.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
+npm run render -- Pombo-bebe-Bucle out/pombo-bebe-bucle.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
+npm run render -- Pombo-nino-Entrada out/pombo-nino-entrada.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
+npm run render -- Pombo-nino-Bucle out/pombo-nino-bucle.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
+```
+
+Las composiciones fuente son 1080×1920; los renders de revisión a escala 0,5 son
+540×960. Las evidencias locales están en `.ai/tasks/BK-43/evidencia/` del checkout
+principal. **Aprobadas por el usuario y conectadas a Kids el 2026-11-29.** No se
+han portado el maestro SVG ni el pensando vectorial a bebé/niño. El formato web,
+estados y presupuestos de poses se describen en [frontend/README.md](../frontend/README.md).
+
 ## Maestro SVG de Pombo adolescente
 
 En Remotion Studio, abre la carpeta `Pombo-vectorial`. `Pombo-Maestro-Secuencia` reúne el saludo, la escucha, la respuesta y el reposo en ocho segundos. Cada estado también tiene una composición propia. Las cinco composiciones usan el [mismo SVG maestro](public/maestros/pombo-adolescente-maestro.svg).
@@ -83,3 +106,12 @@ npm run render -- Pombo-Interaccion-IA out/pombo-interaccion-ia.webm --codec=vp8
 ```
 
 El WebM conserva la transparencia, útil para colocar a Pombo sobre otra escena.
+
+## BK-43: encuadre del recuadro blanco
+
+El saludo usa y=760 en lugar de 1110 para que el personaje completo quepa dentro
+del lienzo de 1920 px. Los tiempos y el recorrido del vistazo/salto se conservan.
+Los seis clips web de `frontend/assets/pombo/` se reexportan a escala 0,5, VP8 con
+alfa, PNG y CRF 40; adolescente también usa ahora 540×960. `video/out/` conserva
+los renders anteriores de revisión. El visor web alinea el vistazo al borde
+derecho y centra el salto/saludo; el cambio lateral ocurre fuera de campo.

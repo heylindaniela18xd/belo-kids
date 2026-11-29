@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import test from "node:test";
 import { formatMonthlyStatementCsv } from "../src/api/csv-reports.ts";
 import { buildExplicacionContexto, buildInterpretacionContexto } from "../src/api/pombo-context.ts";
@@ -501,7 +502,10 @@ test("BK-13 review regressions: redaccion Kids en Pombo, RBAC en demo/reset, val
       "divisas",
       "otros",
     ]);
-    const optionValues = [...kidsJs.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]);
+    // El selector original ahora son tarjetas radio en el pedido guiado de BK-15.
+    const categoryContext = { window: {} as { BeloKidsPurchaseOptions?: string[][] } };
+    vm.runInNewContext(readFileSync(path.join(repoRoot, "frontend/design/purchase-options.js"), "utf8"), categoryContext);
+    const optionValues = categoryContext.window.BeloKidsPurchaseOptions?.map(option => option[0]) ?? [];
     assert.ok(optionValues.length > 0);
     for (const val of optionValues) {
       assert.ok(validCategories.has(val), `Categoría inválida en frontend/kids.js: ${val}`);

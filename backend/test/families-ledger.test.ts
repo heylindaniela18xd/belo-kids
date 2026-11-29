@@ -800,3 +800,28 @@ test("Borrador de Pombo (OQ-15): se confirma una sola vez, el reintento devuelve
     db.close();
   }
 });
+
+for(const financialChange of [false,true])test(`borrador de reglas tras cambio de voz${financialChange?" y cambio financiero":" solamente"}`,()=>{
+ const {db,families}=setup();
+ try{
+  const actor=families.resolveActorSession("usr_mama_demo"),current=families.obtenerPoliticaVigente(actor,"kid_santi");
+  families.prepararBorradorPoliticaPombo({borrador_id:"borr_audio",familia_id:actor.familia_id,billetera_id:"kid_santi",instruccion_natural:"Mantener",reglas_propuestas:current.reglas,creado_en:"2026-11-29T17:00:00Z"});
+  families.actualizarPolitica(actor,{billetera_id:"kid_santi",voz_pombo_habilitada:true,...(financialChange?{plantilla_edad:"14_17" as const}:{}),evento_auditoria_id:"aud_audio_01",correlacion_id:"corr_audio_01",actualizada_en:"2026-11-29T17:00:10Z"});
+  const confirm=()=>families.confirmarBorradorPoliticaPombo(actor,{borrador_id:"borr_audio",evento_auditoria_id:"aud_audio_02",correlacion_id:"corr_audio_02",confirmado_en:"2026-11-29T17:00:20Z"});
+  if(financialChange)assert.throws(confirm,esError("hash_no_coincide",409));
+  else{const result=confirm();assert.equal(result.voz_pombo_habilitada,true);assert.deepEqual(result.reglas,current.reglas);}
+ }finally{db.close();}
+});
+
+test("PUT parcial conserva reglas solo para voz; PUT vacío restaura plantilla",()=>{
+ const {db,families}=setup();
+ try{
+  const actor=families.resolveActorSession("usr_mama_demo"),current=families.obtenerPoliticaVigente(actor,"kid_santi");
+  const change=(params:Parameters<typeof families.actualizarPolitica>[1])=>families.actualizarPolitica(actor,params);
+  const common={billetera_id:"kid_santi",correlacion_id:"corr_partial",actualizada_en:"2026-11-29T17:00:00Z"};
+  change({...common,reglas:[],evento_auditoria_id:"aud_partial_1"});
+  assert.deepEqual(change({...common,voz_pombo_habilitada:true,evento_auditoria_id:"aud_partial_2"}).reglas,[]);
+  assert.ok(change({...common,evento_auditoria_id:"aud_partial_3"}).reglas.length>0);
+  assert.equal(families.obtenerPoliticaVigente(actor,"kid_santi").plantilla_edad,current.plantilla_edad);
+ }finally{db.close();}
+});

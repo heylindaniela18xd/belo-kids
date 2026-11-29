@@ -6,37 +6,24 @@
     <title>Belo Kids · Vista Kids</title>
     <link rel="stylesheet" href="/shared/base.css" />
     <link rel="stylesheet" href="/shared/refinements.css" />
-    <link rel="stylesheet" href="/app/styles.css" />
-  </head>
-  <body>
-    <div class="bk-shell" style="max-width: 760px">
-      <header class="bk-topbar">
-        <a class="bk-brand" href="/">belo<span>kids</span><i>●</i></a>
-        <div class="bk-role-bar">
-          <span id="kid-badge" class="bk-pill mint">Santi · 11 años</span>
-          <a class="bk-btn small" href="/padre" target="_blank" rel="noopener">Abrir Padre</a>
-          <button id="btn-refresh" class="bk-btn small">Actualizar</button>
-        </div>
-      </header>
+    <link rel="stylesheet" href="/app/styles.css?v=08f3ecfda6" />
+  <link rel="stylesheet" href="/app/design/kids-stages.css?v=8969b080ea"><link rel="stylesheet" href="/app/design/kids-flow.css?v=5fb66500f1"><link rel="stylesheet" href="/app/design/kids-vectors.css?v=66fe7e7a7c"><link rel="stylesheet" href="/app/design/restored.css?v=b516859fae"></head>
+  <body data-experience="kids" data-stage="junior">
+<section class="stage-picker" aria-label="Elegir vista y edad"><h2>1. Elegí una vista</h2><nav class="experience-switch" aria-label="Elegir vista"><a href="/padre" data-view="padre"><strong>Padre o tutor</strong><span>Reglas y permisos</span></a><a href="/kids" data-view="kids" aria-current="page"><strong>Niño</strong><span>Metas, pedidos y Pombo</span></a></nav><h3 class="age-picker-title">2. Ver un ejemplo por edad</h3><div class="stage-options" aria-label="Rango de edad"><a href="/kids?vista=puppy" data-stage="puppy" role="button" aria-pressed="false"><strong>6–9 años</strong><span>Cachorro</span></a><a href="/kids?vista=junior" data-stage="junior" role="button" aria-pressed="false"><strong>10–13 años</strong><span>Júnior</span></a><a href="/kids?vista=urban" data-stage="urban" role="button" aria-pressed="false"><strong>14–17 años</strong><span>Urbano</span></a></div><p id="stage-context" role="status"></p><a class="text-btn" href="/kids" id="connected-wallet" hidden>Salir del ejemplo →</a></section><div class="layout"><aside class="intro"><a class="brand" href="/">belo<span>kids</span><i>●</i></a><p class="eyebrow">TU DINERO. TUS PEQUEÑOS GRANDES PLANES.</p><h1 id="intro-title">Hoy un poquito.<br>Mañana, tu bici.</h1><p id="intro-copy">Un lugar para aprender a usar tu dinero,<br>con Pombo a tu lado.</p><div class="intro-pombo"><img src="/Pombo.png" alt="Pombo, tu compañero de ahorro"><span>Vamos a tu ritmo.</span></div><div class="presentation-tools"><span id="kid-badge">Tu espacio</span></div></aside><section class="device"><header><a class="brand" href="/">belo<span>kids</span><i>●</i></a><div class="header-controls"><button class="avatar bk-tab" data-tab="perfil" aria-label="Ver mi perfil"><img id="kid-avatar" src="/avatars/leo.svg" alt="" /></button><button id="btn-refresh" class="refresh-icon" aria-label="Actualizar mi billetera">↻</button></div></header><div id="alert-banner" class="bk-banner" hidden role="alert"></div><div id="loading-banner" class="bk-banner info" hidden>Un momento…</div><main id="kids-main" tabindex="-1"></main><footer class="app-footer"><button id="pombo-open" class="pombo-fab" aria-label="Abrir Pombo" aria-haspopup="dialog" aria-controls="pombo-panel"><img src="/app/design/pombo-face.svg" alt="" /></button><nav class="design-nav " role="tablist" aria-label="Navegación principal"><span class="nav-indicator" aria-hidden="true" hidden></span><button class="bk-tab active" data-tab="inicio" role="tab" aria-selected="true"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg></span>Inicio</button><button class="bk-tab " data-tab="meta" role="tab" aria-selected="false"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4c5-4 9 4 14 0v10c-5 4-9-4-14 0"/></svg></span>Mi meta</button><button class="bk-tab " data-tab="pedir" role="tab" aria-selected="false"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>Pedir</button><button class="bk-tab " data-tab="tarjeta" role="tab" aria-selected="false"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M3 10h18M7 15h4"/></svg></span>Tarjeta</button></nav></footer>
+<dialog id="pombo-panel" data-chat-hidden="true" aria-labelledby="pombo-title">
+      <div class="pombo-toolbar"><h2 id="pombo-title" class="sr-only">Conversación con Pombo</h2><button id="pombo-chat-toggle" aria-expanded="false" aria-controls="pombo-messages">Ver chat</button><div><button id="pombo-mute" class="pombo-voice" aria-label="Activar sonido de Pombo" title="Activar sonido de Pombo" aria-pressed="true" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path class="voice-off" d="m16 9 5 6m0-6-5 6"/><path class="voice-on" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" hidden/></svg></button><button id="pombo-close" class="pombo-dismiss" aria-label="Cerrar Pombo">×</button></div></div>
+      <div class="pombo-conversation"><div class="pombo-character-card"><div id="pombo-stage" role="img" aria-label="Pombo"><img id="pombo-actor" width="256" height="256" alt="Pombo" loading="lazy"><video id="pombo-entry" muted playsinline preload="none" aria-hidden="true" hidden></video><video id="pombo-loop" muted playsinline preload="none" aria-hidden="true" hidden></video></div><p id="pombo-caption" aria-hidden="true" hidden></p><p id="pombo-caption-announcement" class="sr-only" role="status"></p><p id="pombo-status" class="sr-only" role="status">Pombo está con vos</p></div><div id="pombo-messages" role="log" aria-label="Conversación con Pombo" aria-live="polite" tabindex="0"><p id="pombo-answer" class="pombo-message assistant">Cuando hagas un pedido, te voy a contar qué pasó.</p></div><p class="pombo-disclaimer">Las compras siguen las reglas y los permisos de tu familia.</p></div>
+      <form id="pombo-ask-form" class="pombo-composer"><label for="pombo-msg" class="sr-only">Tu mensaje para Pombo</label><textarea id="pombo-msg" rows="1" maxlength="500" placeholder="Escribile a Pombo…" required data-dialog-focus></textarea><button type="submit" class="pombo-send" aria-label="Enviar mensaje"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button><button type="button" class="pombo-microphone" disabled aria-label="Micrófono no disponible" title="Micrófono no disponible"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg></button></form>
+    </dialog>
+<dialog id="kids-detail-dialog" aria-labelledby="kids-detail-title"><div id="kids-detail-content"></div><button id="kids-detail-close" class="secondary">Cerrar</button></dialog>
+</section></div>
 
-      <div id="alert-banner" class="bk-banner" hidden role="alert"></div>
-      <div id="loading-banner" class="bk-banner info" hidden>Actualizando tu billetera...</div>
 
-      <nav class="bk-tabs" role="tablist" aria-label="Navegación Kids">
-        <button class="bk-tab" role="tab" data-tab="inicio" aria-selected="true">Inicio</button>
-        <button class="bk-tab" role="tab" data-tab="meta" aria-selected="false">Mi meta</button>
-        <button class="bk-tab" role="tab" data-tab="pedir" aria-selected="false">+ Pedir</button>
-        <button class="bk-tab" role="tab" data-tab="tarjeta" aria-selected="false">Tarjeta y Reglas</button>
-      </nav>
-
-      <main id="kids-main"></main>
-
-      <p class="bk-footer-note">
-        Tu billetera funciona en pesos argentinos (ARS). Las hormiguitas son una forma visual de ver tu mismo dinero ($10.000 = 10 hormiguitas).
-      </p>
-    </div>
-
-    <script src="/app/app-shared.js"></script>
-    <script src="/app/kids.js"></script>
+    <script src="/app/design/icons.js?v=2e85416439"></script><script src="/app/design/restored.js?v=be7d063b16"></script><script src="/app/design/phone-overlays.js?v=32111b6a36"></script><script src="/app/app-shared.js?v=a0b81141d6"></script>
+    <script src="/app/pombo-motion.js?v=01a8439127"></script>
+    <script src="/app/pombo-captions.js?v=51ecc661c9"></script>
+    <script src="/app/pombo-panel.js?v=cb95ffaaac"></script>
+    <script src="/app/design/stage-previews.js?v=d051024678"></script><script src="/app/design/purchase-options.js?v=cd8c9ec977"></script><script src="/app/kids.js?v=0222cd3f36"></script>
+    <script src="/app/demo-balances.js?v=03ce08f2b7"></script>
   </body>
 </html>
