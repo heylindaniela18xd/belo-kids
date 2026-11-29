@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SolClient, SolError, splitSpeech } from "../src/pombo/sol-client.ts";
@@ -291,4 +291,12 @@ test("HTTP: el chat de Pombo (/pombo/interpretar) también ofrece voz de su resp
     assert.equal(sent.length, 1);
     assert.ok(!JSON.stringify(sent[0]).includes("mensaje secreto"));
   } finally { await r.close(); }
+});
+
+test("Sol: un archivo de uso con una entrada nula bloquea el gasto sin tumbar el servidor", () => {
+  const usagePath = path.join(mkdtempSync(path.join(tmpdir(), "bk43-null-")), "usage.json");
+  writeFileSync(usagePath, JSON.stringify({ day: "2026-11-29", characters: 0, kids: { kid_santi: null } }));
+  const service = new SpeechService(env, usagePath, fixedNow, (async () => Response.json(free)) as typeof fetch);
+  assert.equal(service.available("10_13"), false);
+  assert.equal(service.register("kid_santi", "10_13", "Hola.", []), null);
 });

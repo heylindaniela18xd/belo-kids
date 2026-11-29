@@ -36,7 +36,7 @@ export class SpeechService {
 
   private validUsage(v: Usage): boolean {
     return typeof v?.day === "string" && Number.isSafeInteger(v.characters) && v.characters >= 0 &&
-      !!v.kids && typeof v.kids === "object" && Object.values(v.kids).every(k =>
+      !!v.kids && typeof v.kids === "object" && Object.values(v.kids).every(k => !!k && typeof k === "object" &&
         Number.isSafeInteger(k.characters) && k.characters >= 0 && Number.isSafeInteger(k.requests) && k.requests >= 0);
   }
 
