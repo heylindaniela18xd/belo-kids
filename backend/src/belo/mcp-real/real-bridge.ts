@@ -149,7 +149,13 @@ export class RealBeloMcpBridge implements BeloMcpBridge {
     }
 
     if (!outcome.ok) {
-      if (outcome.code === "approval_required" && outcome.approvalUrl) {
+      // El id del enlace de consentimiento no es el transactionId (observado el 2026-11-28), pero el texto
+      // del error repite el transactionId del confirm: sin él, el enlace no se ata a esta operación.
+      if (
+        outcome.code === "approval_required" &&
+        outcome.approvalUrl &&
+        outcome.rawText.includes(referenciaProveedor)
+      ) {
         return {
           ...base,
           estado: "pendiente_proveedor",

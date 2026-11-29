@@ -262,6 +262,14 @@ test("confirm: approval_required sin un enlace válido queda incierto y no expon
   assert.equal(result.enlace_aprobacion, null);
 });
 
+test("confirm: un enlace de aprobación de otra operación no se presenta como de esta", async () => {
+  const otraOperacion = APPROVAL_REQUIRED_TEXT.replace(TX, "11111111-2222-4333-8444-555555555555");
+  const { bridge } = bridgeWith({ belo_confirm_transfer: fail(otraOperacion) });
+  const result = await bridge.confirmarTransferenciaTitular(TX);
+  assert.equal(result.estado, "incierto");
+  assert.equal(result.enlace_aprobacion, null);
+});
+
 test("confirm: una respuesta de otra transacción no confirma esta", async () => {
   const { bridge } = bridgeWith({
     belo_confirm_transfer: ok({ id: "11111111-2222-4333-8444-555555555555", status: "success" }),

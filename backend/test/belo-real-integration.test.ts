@@ -140,7 +140,7 @@ test("modo real: la pasarela usa la lista y el tope de la config, revierte un co
     // Segundo intento: Belo pide aprobación por enlace.
     caller.confirmResponses.push({
       isError: true,
-      text: `The transfer needs the person's confirmation in belo before it runs. Nothing has been executed.\n${APPROVAL_URL}\nThe link expires at 2026-11-29T00:07:32.756Z.\ncode: approval_required`,
+      text: `The transfer needs the person's confirmation in belo before it runs. Nothing has been executed.\n${APPROVAL_URL}\nThe link expires at 2026-11-29T00:07:32.756Z.\nRight after showing it, call belo_confirm_transfer again with the same transactionId (${TX}) and waitForApproval: true.\ncode: approval_required`,
     });
     const confirm = await runtime.gateway.confirmarTransferenciaTitular(SESSION, aprobacion, "2026-11-28T23:52:45.000Z");
     assert.equal(confirm.estado, "pendiente_proveedor");

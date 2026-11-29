@@ -30,6 +30,8 @@ export type BeloToolOutcome =
       readonly message: string;
       readonly approvalUrl: string | null;
       readonly approvalExpiresAt: string | null;
+      /** Texto completo del error, para atar el enlace a la operación pedida. */
+      readonly rawText: string;
     };
 
 const CODE_RE = /^code:\s*([a-z0-9_]+)/im;
@@ -60,6 +62,7 @@ export function parseBeloToolResult(result: BeloToolCallResult): BeloToolOutcome
     message,
     approvalUrl: code === "approval_required" ? extractApprovalUrl(result.text) : null,
     approvalExpiresAt: code === "approval_required" ? (EXPIRES_RE.exec(result.text)?.[1] ?? null) : null,
+    rawText: result.text,
   };
 }
 
