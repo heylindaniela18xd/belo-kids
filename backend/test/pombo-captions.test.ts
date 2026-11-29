@@ -26,7 +26,7 @@ test("Subtítulos Pombo: fragmentos conservan todas las palabras y signos de una
   const text = "Podés guardar una parte de tu mesada. Tu familia puede ayudarte a elegir una cantidad. ".repeat(8);
   const parts = f.api.split(text) as string[];
   assert.ok(parts.length > 2);
-  assert.ok(parts.every(part => part.length <= 42 && part.split(" ").length <= 6));
+  assert.ok(parts.every(part => part.length <= 42 && part.split(" ").length <= 3));
   assert.equal(parts.join(" "), text.trim());
   const longWord = "a".repeat(120);
   assert.equal(f.api.split(longWord)[0], longWord);

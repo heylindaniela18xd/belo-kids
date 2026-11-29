@@ -50,11 +50,11 @@ con Pombo sobre un recuadro blanco fijo, historial de mensajes con desplazamient
 agrega una línea. «Ocultar chat» amplía el recuadro de Pombo y «Ver chat»
 recupera la conversación sin perder mensajes. La barra para escribir permanece
 visible en ambos modos. Con el historial oculto, las respuestas aparecen sobre
-Pombo en Nunito, en frases de hasta 42 caracteres o seis palabras sin cortar palabras,
+Pombo en Nunito, en frases de hasta 42 caracteres o tres palabras sin cortar palabras,
 con escritura progresiva de 28 ms por grafema, Nunito de 26–30 px en peso 900,
 al menos 2,8 segundos de lectura tras terminar la escritura y fundido de 400 ms.
 La preferencia de movimiento reducido elimina la escritura progresiva y el fundido.
-El personaje se desplaza hacia abajo en este modo (20% del recuadro, limitado por el borde inferior); el texto comienza a 60 px del borde superior.
+El personaje se desplaza hacia abajo en este modo (24% del recuadro, con ajuste de hasta 24 px hacia el borde inferior); el texto comienza a 60 px del borde superior.
 Pombo abre siempre en este modo, con historial oculto y barra visible, incluso
 si antes se había abierto el historial. Los lectores de
 pantalla reciben el texto completo una sola vez, sin anunciar letra por letra. Cambiar de respuesta,
@@ -230,3 +230,6 @@ los términos y privacidad de Sol. La entrega local conserva voz apagada por def
 El selector Padre/Hijo pertenece al panel exterior de demostración junto a las
 edades, fuera de `.device`, tanto en Kids como en Padre. Los enlaces grandes
 cambian entre páginas separadas; no cambian roles, permisos ni la edad de sesión.
+
+La sincronización de voz con estos fragmentos queda para un ajuste posterior
+por indicación del usuario; esta entrega conserva los tiempos de lectura actuales.

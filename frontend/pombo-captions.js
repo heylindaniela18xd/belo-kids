@@ -5,7 +5,7 @@ window.PomboCaptions = {
     const parts = [];
     let part = "", count = 0;
     for (const word of words) {
-      if (part && (part.length + word.length + 1 > limit || count >= 6)) { parts.push(part); part = ""; count = 0; }
+      if (part && (part.length + word.length + 1 > limit || count >= 3)) { parts.push(part); part = ""; count = 0; }
       part += `${part ? " " : ""}${word}`;
       count++;
       if (/[,.!?;:…]$/.test(word) && part.length >= 12) { parts.push(part); part = ""; count = 0; }

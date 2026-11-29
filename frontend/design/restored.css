@@ -156,8 +156,8 @@ body[data-experience] .device { position: relative; isolation: isolate; }
 #pombo-caption[data-fading="true"] { opacity: 0; }
 @media(prefers-reduced-motion:reduce) { #pombo-caption { transition: none; } }
 
-#pombo-panel[data-chat-hidden="true"] #pombo-stage:not([data-framing="peek"]) video { bottom: max(0px,calc((100cqh - 117.65cqw) / 2 - 20cqh)); }
-#pombo-panel[data-chat-hidden="true"] #pombo-actor { position: relative; top: max(0px,min(20cqh,calc((100cqh - 100cqw) / 2 - 8px))); }
+#pombo-panel[data-chat-hidden="true"] #pombo-stage:not([data-framing="peek"]) video { bottom: max(-24px,calc((100cqh - 117.65cqw) / 2 - 24cqh)); }
+#pombo-panel[data-chat-hidden="true"] #pombo-actor { position: relative; top: max(0px,min(24cqh,calc((100cqh - 100cqw) / 2 - 8px))); }
 
 .experience-switch { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-bottom: 22px; }
 .experience-switch a { display: flex; flex-direction: column; justify-content: center; min-height: 64px; padding: 12px 18px; border: 1px solid #e7e0f2; border-radius: 18px; background: white; color: var(--ink); text-decoration: none; }
