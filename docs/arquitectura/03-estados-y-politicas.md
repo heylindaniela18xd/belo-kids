@@ -38,7 +38,7 @@ stateDiagram-v2
   incierta --> ejecutando : reintento del mismo confirm (misma referencia_proveedor)
   incierta --> ejecutada : conciliación encuentra la operación
   incierta --> fallida : conciliación encuentra rechazo
-  incierta --> pendiente_proveedor : conciliación la encuentra pendiente
+  incierta --> pendiente_proveedor : el reenvío del mismo confirm o la conciliación la confirman pendiente
   incierta --> requiere_revision : ventana de conciliación agotada
 
   requiere_revision --> ejecutada : resolución manual auditada
