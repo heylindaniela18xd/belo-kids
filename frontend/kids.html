@@ -43,12 +43,17 @@
         <button id="pombo-close" class="bk-btn small">Cerrar</button>
       </div>
       <button id="pombo-mute" class="bk-btn small" aria-pressed="false" disabled>Escuchar a Pombo</button>
-      <img id="pombo-actor" width="240" height="240" alt="Pombo" loading="lazy" />
+      <div id="pombo-stage" role="img" aria-label="Pombo">
+        <img id="pombo-actor" width="256" height="256" alt="Pombo" loading="lazy" />
+        <video id="pombo-entry" muted playsinline preload="none" aria-hidden="true" hidden></video>
+        <video id="pombo-loop" muted playsinline preload="none" aria-hidden="true" hidden></video>
+      </div>
       <p id="pombo-status" class="bk-muted" role="status">Pombo está con vos</p>
       <p id="pombo-answer" aria-live="polite">Cuando hagas un pedido, te voy a contar qué pasó.</p>
       <p class="bk-muted">Las compras siguen las reglas de tu familia y los permisos de tus adultos.</p>
     </dialog>
     <script src="/app/app-shared.js"></script>
+    <script src="/app/pombo-motion.js"></script>
     <script src="/app/pombo-panel.js"></script>
     <script src="/app/kids.js"></script>
   </body>

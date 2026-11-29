@@ -12,12 +12,14 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".ttf": "font/ttf",
   ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
+  ".webm": "video/webm",
 };
 
 function sendSafeStaticFile(
   reply: FastifyReply,
   baseDir: string,
-  relativePath: string
+  relativePath: string,
+  range?: string
 ): FastifyReply {
   if (!relativePath || relativePath.includes("\0")) {
     return reply.status(400).send({ error: { codigo: "ruta_invalida", mensaje: "Ruta de archivo inválida." } });
@@ -71,6 +73,23 @@ function sendSafeStaticFile(
   }
 
   const content = readFileSync(realCandidate);
+  // Safari y los lectores nativos de video solicitan intervalos; conservar el
+  // mismo control de rutas y tipos antes de procesar Range.
+  if (ext === ".webm") {
+    reply.header("Accept-Ranges", "bytes");
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      const start = match?.[1] ? Number(match[1]) : match?.[2] ? Math.max(0, content.length - Number(match[2])) : NaN;
+      const end = match?.[1] && match?.[2] ? Math.min(Number(match[2]), content.length - 1) : content.length - 1;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= content.length) {
+        return reply.code(416).header("Content-Range", `bytes */${content.length}`).send();
+      }
+      const part = content.subarray(start, end + 1);
+      return reply.code(206).type(contentType).header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "public, max-age=300").header("Content-Range", `bytes ${start}-${end}/${content.length}`)
+        .header("Content-Length", part.length).send(part);
+    }
+  }
   return reply
     .status(200)
     .header("Content-Type", contentType)
@@ -105,7 +124,7 @@ export function registerStaticFrontendRoutes(app: FastifyInstance, repoRoot: str
   app.get("/Pombo.png", async (_req, reply) => sendSafeStaticFile(reply, repoRoot, "Pombo.png"));
 
   app.get<{ Params: { "*": string } }>("/app/*", async (req, reply) =>
-    sendSafeStaticFile(reply, frontendDir, req.params["*"])
+    sendSafeStaticFile(reply, frontendDir, req.params["*"], req.headers.range)
   );
 
   app.get<{ Params: { "*": string } }>("/shared/*", async (req, reply) =>

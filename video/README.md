@@ -26,8 +26,8 @@ npm run render -- Pombo-Movil-Pensando out/pombo-movil-pensando.webm --codec=vp8
 Pombo. Reusan el recorrido y los tiempos de `PomboMovil`: entrada de 440 frames
 (14,667 s), saludo desde el frame 200, bucle de 120 frames (4 s), siempre 30 fps.
 Niño conserva la cara original sin parpadeo por autorización del usuario; faltan
-ojos independientes y variantes de párpados. El encargo de deconstrucción se
-preparó como borrador de comentario para Jira BK-43.
+ojos independientes y variantes de párpados. El encargo de deconstrucción quedó anotado localmente; el usuario canceló
+publicar el comentario de Jira.
 
 ```sh
 npm run render -- Pombo-bebe-Entrada out/pombo-bebe-entrada.webm --codec=vp8 --pixel-format=yuva420p --image-format=png --scale=0.5
@@ -38,7 +38,7 @@ npm run render -- Pombo-nino-Bucle out/pombo-nino-bucle.webm --codec=vp8 --pixel
 
 Las composiciones fuente son 1080×1920; los renders de revisión a escala 0,5 son
 540×960. Las evidencias locales están en `.ai/tasks/BK-43/evidencia/` del checkout
-principal. **Pendientes de aprobación visual antes de conectarlas a Kids.** No se
+principal. **Aprobadas por el usuario y conectadas a Kids el 2026-11-29.** No se
 han portado el maestro SVG ni el pensando vectorial a bebé/niño. El formato web,
 estados y presupuestos de poses se describen en [frontend/README.md](../frontend/README.md).
 

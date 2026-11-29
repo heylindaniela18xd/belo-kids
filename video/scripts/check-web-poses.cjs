@@ -13,4 +13,14 @@ for (const stage of ['bebe', 'nino', 'adolescente']) {
   }
   assert(total <= 800_000, `${stage}: ${total}`);
   console.log(`${stage}: ${total} bytes; tope por etapa 800000, por pose 160000.`);
+  let videos = 0;
+  for (const mode of ['entrada', 'bucle']) {
+    const file = path.join(root, stage, `pombo-${stage}-${mode}.webm`);
+    const size = fs.statSync(file).size;
+    assert(size <= 1_000_000, file);
+    videos += size;
+  }
+  assert(videos <= 1_250_000, `${stage}: videos ${videos}`);
+  assert(total + videos <= 2_000_000, `${stage}: total ${total + videos}`);
+  console.log(`${stage}: poses + videos ${total + videos} bytes; tope total por etapa 2000000.`);
 }

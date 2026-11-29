@@ -10,12 +10,20 @@
     responde: "saludando", celebra: "feliz", protege: "protegiendo", triste: "triste", duerme: "durmiendo" };
   let wallet, actorId, responseId = null, active = false, current = "reposo", request = null;
   let player = null, objectUrl = null, idleTimer, stateTimer, version = 0;
+  let pending = false;
+  const motion = window.PomboMotion.create({
+    stage: document.getElementById("pombo-stage"), image,
+    entry: document.getElementById("pombo-entry"), loop: document.getElementById("pombo-loop"), reduced,
+    isOpen: () => panel.open && !document.hidden,
+    onEntryEnd: () => setState(pending ? "pensando" : wallet?.saldo.estado_billetera === "congelada" ? "protege" : "reposo"),
+  });
 
   function setState(value) {
     current = value;
     image.src = S.getPomboAsset(wallet?.hijo.plantilla_edad, poses[value] || "base");
     image.alt = `Pombo ${value === "pensando" ? "pensando" : value === "protege" ? "cuidando tu billetera" : value}`;
     image.dataset.state = reduced.matches ? "fijo" : value;
+    void motion.show(value, wallet?.hijo.plantilla_edad);
     status.textContent = value === "pensando" ? "Pombo está pensando…" : value === "responde" ? "Pombo responde" : "Pombo está con vos";
     clearTimeout(idleTimer);
     if (panel.open && value === "reposo") idleTimer = setTimeout(() => setState("duerme"), 30_000);
@@ -104,6 +112,7 @@
   }
 
   function answer(data, proposalState) {
+    pending = false;
     clearTimeout(stateTimer); stopAudio();
     responseId = data?.respuesta_voz_id || null;
     message.textContent = data?.mensaje_nino || "Estoy acá para ayudarte a entender tu pedido.";
@@ -118,16 +127,15 @@
     if (!wallet) return;
     panel.showModal(); setState("entrada");
     clearTimeout(stateTimer);
-    stateTimer = setTimeout(() => setState("reposo"), reduced.matches ? 0 : 1200);
   });
   document.getElementById("pombo-close").addEventListener("click", () => panel.close());
-  panel.addEventListener("close", () => { clearTimeout(idleTimer); clearTimeout(stateTimer); muteAudio(); });
+  panel.addEventListener("close", () => { clearTimeout(idleTimer); clearTimeout(stateTimer); muteAudio(); motion.close(); });
   mute.addEventListener("click", () => {
     if (active) { muteAudio(); setState("reposo"); }
     else { active = true; mute.textContent = "Silenciar"; mute.setAttribute("aria-pressed", "true"); void listen(); }
   });
   reduced.addEventListener("change", () => setState(current));
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { muteAudio(); setState("reposo"); } });
-  window.PomboPanel = { update, answer, thinking: () => { clearTimeout(stateTimer); stopAudio(); setState("pensando"); },
-    listening: () => { clearTimeout(stateTimer); stopAudio(); setState("escucha"); }, rest: () => setState("reposo") };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { muteAudio(); motion.close(); } else if (panel.open) setState(pending ? "pensando" : "reposo"); });
+  window.PomboPanel = { update, answer, thinking: () => { pending = true; clearTimeout(stateTimer); stopAudio(); setState("pensando"); },
+    listening: () => { clearTimeout(stateTimer); stopAudio(); setState("escucha"); }, rest: () => { pending = false; setState("reposo"); } };
 })();

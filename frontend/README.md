@@ -3,10 +3,10 @@
 ## Estado de la entrega local
 
 El panel y la voz usan las rutas de BK-13/BK-36 presentes en `52b775d`.
-No se presupone que BK-37/PR 16 esté mezclado. Las secuencias largas nuevas
-de bebé y niño se entregan para revisión visual: todavía **no están conectadas
-a la web**, siguiendo el punto de aprobación de BK-43. El panel usa poses PNG
-existentes optimizadas; no debe presentarse como integración de A2 terminada.
+No se presupone que BK-37/PR 16 esté mezclado. El usuario aprobó los renders
+nuevos de bebé y niño el 2026-11-29; entrada y bucle ya están conectados a Kids
+para las tres etapas. Niño conserva su cara existente sin parpadeo. El usuario
+canceló publicar el comentario de Jira de ojos; la limitación queda solo anotada.
 
 ## A1: estados comunes
 
@@ -27,9 +27,10 @@ respaldo validado pasan por el mismo estado de espera y respuesta. La etapa se
 toma de la billetera del hijo de la sesión. El cierre, cambio de pestaña del
 navegador o revocación del permiso detienen el audio. La respuesta queda en texto.
 
-Para la integración posterior a la revisión: reproducir entrada una vez
-(440 fotogramas / 14,667 s), encadenar bucle (120 fotogramas / 4 s), y conservar
-la fase/posición del saludo. El fotograma 200 inicia dos vueltas completas del
+La integración reproduce la entrada una vez
+(440 fotogramas / 14,667 s), encadena el bucle (120 fotogramas / 4 s) y conserva
+la fase/posición del saludo. La entrada precarga únicamente el bucle de esa etapa
+al llegar al saludo, y lo mantiene listo para el cambio sin un fotograma vacío. El fotograma 200 inicia dos vueltas completas del
 bucle en la entrada. Bebé y niño usan el mismo guion espacial y temporal de
 `Pombo-Movil-Entrada`; niño conserva la cara sin parpadeo, aprobado por el usuario.
 No se recrearon el maestro SVG ni el pensando vectorial para esas dos etapas.
@@ -42,12 +43,23 @@ No se recrearon el maestro SVG ni el pensando vectorial para esas dos etapas.
   `npm run verify:pombo-assets`). Tamaños del conjunto de siete poses: bebé
   324.067 bytes, niño 360.869, adolescente 315.510. Solo se solicita la pose visible;
   no se precargan las otras etapas ni los rigs de unos 16 MB.
-- Los WebM con alfa de revisión son de 540×960 a 30 fps. No se sirven a Kids aún.
-  El presupuesto y la solución final de transparencia de las secuencias largas
-  deben cerrarse después de revisar los renders; Safari no garantiza alfa WebM.
-  PNG es el respaldo obligatorio. No añadir un WebM opaco sobre la interfaz.
-- `prefers-reduced-motion`: pose fija; el panel no arranca videos. En la conexión
-  futura, la preferencia debe impedir incluso solicitar el video.
+- WebM VP8 con alfa, 30 fps, de los renders aprobados: bebé/niño 540×960;
+  el adolescente reutiliza los clips originales. Cada archivo tiene un máximo
+  de 1.000.000 bytes; entrada+bucle, 1.250.000; poses+videos de una etapa, 2 MB.
+  Tamaños reales por etapa: bebé 1.458.986, niño 1.484.565, adolescente 1.493.949 bytes.
+  Nunca se descargan videos al cargar la página: solo al abrir el panel, de la
+  etapa seleccionada. Al cerrar, pensar, escuchar o cambiar de etapa se cancelan.
+- El navegador debe anunciar VP8 y decodificar transparencia real. Antes de mostrar
+  un clip, se prueba un píxel de alfa conocido con canvas; si resulta opaco, no hay
+  códec, falla la carga o no se permite reproducir, se conserva la pose PNG.
+  Safari/iPhone no tiene garantía de alfa WebM; este respaldo evita un rectángulo
+  negro. El backend sirve Range/206, sufijos y HEAD para reproductores nativos.
+- El viewport recorta solo el espacio superior vacío del encuadre vertical; el
+  recorrido del salto se conserva. Los otros estados usan las poses existentes
+  con gestos CSS breves, sin crear dibujos o poses nuevas.
+- `prefers-reduced-motion`: pose fija y cero solicitudes de video; cambiar la
+  preferencia detiene los clips activos. Cerrar el panel o esconder la pestaña
+  también detiene la reproducción y libera sus fuentes.
 - Botón en la cabecera y diálogo con nombre accesible, cierre, Escape, texto
   alternativo y estado de espera. Pombo no se superpone a los controles del saldo.
 - No hay micrófono ni entrada de audio del niño.
@@ -134,7 +146,17 @@ clonación, borrado, traducción, transcripción ni lotes.
 
 Las pruebas automatizadas usan `fetch` simulado: binario, Unicode, cancelación,
 timeout, 401/402/429/5xx, permisos, referencias y cuotas. No consumen saldo.
-Los borradores de consulta a Sol y comentario de ojos para Jira están en el
-directorio local `.ai/communications/drafts/`, pendientes de aprobación para envío.
-Faltan aprobación visual de las secuencias, integración final de A2 y pruebas en
-dispositivos; términos aceptables de Sol antes de habilitar voz en uso infantil.
+Comprobación adicional en Chrome con servidor efímero y `fetch` de Sol simulado:
+entrada → bucle con alfa real, corte de video al esperar al agente y liberación
+al cerrar; cero llamadas de voz antes del toque. Con permiso del titular, MSE
+emite `playing` antes de que termine el stream y mantiene `responde`; `ended`
+vuelve a `reposo`. Se usó un MP3 ya existente, sin llamadas ni consumo adicional
+al proveedor. Se comprobó layout de 375×667; es emulación de tamaño en Chrome,
+no Safari/iPhone físico. Las pruebas deterministas cubren reduced-motion,
+códec ausente, alfa opaco, errores y las tres etapas. No se afirma validación
+física en Safari iPhone ni Chrome Android.
+
+El borrador de consulta a Sol está en `.ai/communications/drafts/`, pendiente de
+aprobación para envío. El comentario Jira de ojos fue cancelado por el usuario.
+El límite que falta para habilitar uso infantil es una respuesta aceptable sobre
+los términos y privacidad de Sol. La entrega local conserva voz apagada por defecto.
