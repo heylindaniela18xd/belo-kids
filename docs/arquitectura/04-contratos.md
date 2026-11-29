@@ -172,7 +172,7 @@ El contrato `ejecucion.schema.json` usa nombres internos. El nombre real de cada
 | `consultar_operacion` | Busca por `referencia_proveedor` o por `referencia_externa` | `belo_get_transaction` con el transactionId guardado al cotizar |
 | `gestionar_tarjeta` | Emitir, congelar, descongelar | Sin equivalente para una cuenta personal. Solo simulador, sin respaldo real |
 
-**Lista permitida del adaptador real.** Solo transferencia por belotag (`belo_preview_transfer` con `BELOTAG` y su confirm). Nada on-chain, ni retiro pix, ni conversión de moneda: el adaptador rechaza cualquier otra operación con `operacion_invalida` antes de llamar al proveedor. Tarjeta y cobros con tarjeta (F3) quedan solo en el simulador.
+**Lista permitida del adaptador real.** Transferencia por belotag (`belo_preview_transfer` con `BELOTAG` y su confirm) y, solo como operación directa del titular, conversión de moneda entre pares permitidos (`belo_preview_swap` y su confirm, ADR `0002-conversion-moneda-titular.md`). Nada on-chain ni retiro pix: el adaptador rechaza cualquier otra operación con `operacion_invalida` antes de llamar al proveedor. Tarjeta y cobros con tarjeta (F3) quedan solo en el simulador.
 
 **Momentos de Belo real en la demo (PR #3, BK-32), fuera de la máquina de estados del niño.**
 
@@ -185,13 +185,16 @@ El contrato `ejecucion.schema.json` usa nombres internos. El nombre real de cada
 |---|---|
 | `success` | `confirmado` o `encontrada_confirmada` |
 | `pending` | `pendiente_proveedor`, `causa_pendiente: liquidacion`, o `encontrada_pendiente` |
-| `awaiting_approval` (`approval: awaiting`) | `pendiente_proveedor`, `causa_pendiente: aprobacion_titular`, `expira_en` del enlace, o `encontrada_pendiente` |
+| `awaiting_approval` (`approval: awaiting`) | `pendiente_proveedor`, `causa_pendiente: aprobacion_titular`, `expira_en` de `approvalExpiresAt`, o `encontrada_pendiente` |
+| Error `approval_required` del confirm, con enlace de Belo | `pendiente_proveedor`, `causa_pendiente: aprobacion_titular`, `expira_en` del enlace (15 min desde el confirm). No es un fallo: no se ejecutó nada y se espera la decisión del titular |
 | `failed` con `approval: rejected` | `rechazado`, `aprobacion_proveedor_rechazada` |
 | `failed` con `approval: expired` | `rechazado`, `aprobacion_proveedor_vencida` |
 | `failed` por otra causa | `rechazado` con el motivo que corresponda (`fondos_insuficientes_proveedor`, `limite_proveedor`, `sin_permiso_proveedor`, `operacion_invalida`) |
 | Sin respuesta, corte o error 5xx tras confirmar | `incierto` con la `referencia_proveedor` ya guardada |
 
-Supuesto (PB-6, OQ-18, abierto con Belo): algunos confirms terminan con `approval: null`, sin esperar la app. Se tratan igual, solo sin la espera del titular.
+**Canales de aprobación en Belo (verificado, OQ-18 resuelta).** El confirm nunca ejecuta solo. Belo pide la aprobación del titular por uno de dos canales: (a) responde `awaiting_approval` con `approvalExpiresAt` y el titular aprueba desde la notificación en la app de Belo; o (b) responde el error `approval_required` con un enlace de Belo, donde el titular revisa la operación con precio actualizado, pide un código por correo y confirma. El enlace llega como texto del error: el adaptador reconoce `approval_required`, extrae la URL y su vencimiento y no lo trata como fallo. **`approval: null` no significa que no hubo aprobación:** después de aprobar por enlace, `belo_get_transaction` devuelve `success` con `approval: null`, porque ese campo solo sigue el canal (a). El backend sabe que hubo aprobación porque recibió `awaiting_approval` o `approval_required`, no por ese campo.
+
+**Cotización sin confirmar.** El preview y `belo_get_transaction` sobre una cotización que nunca se confirmó devuelven `status: pending`, igual que una operación en liquidación. El adaptador distingue los dos casos con su propio estado (cotización guardada sin confirm enviado) y nunca traduce ese `pending` a `pendiente_proveedor`. La cotización vence unos 60 segundos después del preview: la aprobación del titular en Belo Kids ocurre dentro de ese plazo o se cotiza de nuevo (OQ-17). [Fuente: prueba real con el MCP de Belo del 2026-11-28, transferencia y conversión de 1 COLt aprobadas por el titular; `.ai/spikes/belo-mcp-estudio.md` §§12 y 13, artefacto local fuera del repo.]
 
 **Idempotencia y conciliación.** La clave `bk-exec-{propuesta_id}` es interna y no viaja a Belo. Belo deriva su idempotencia de la transacción: repetir el confirm de la misma cotización es seguro, pero devuelve la respuesta original, así que el estado se lee siempre con `consultar_operacion`. Por eso el adaptador guarda `referencia_proveedor` junto a la clave antes de confirmar, reintenta solo ese confirm y nunca pide otra cotización para la misma propuesta sin conciliar antes. Belo no permite buscar por una referencia nuestra; la búsqueda por `referencia_externa` solo existe en el simulador.
 
