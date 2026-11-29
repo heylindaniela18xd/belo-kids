@@ -19,3 +19,11 @@ python3 evals/pombo/referencia/corredor_referencia.py --modo mutaciones
 ```
 
 Resultado esperado: `oraculo` pasa los 41 casos, `mutaciones` atrapa las 25 fallas dañadas a propósito, y `respaldo_local` queda "no apto" para la demo (lo esperado, porque no prueba al agente). El modo `agente_real` termina con "no disponible" hasta que BK-17 publique su interfaz.
+
+## Corredor TypeScript (BK-33)
+
+La implementación offline está en [`backend/src/pombo-eval/`](../../backend/src/pombo-eval/README.md).
+Ejecutar `npm run eval:pombo -- --modo oraculo`, `--modo respaldo_local` o
+`--modo mutaciones`; `--salida <carpeta>` guarda registro validado e informe.
+`--respaldo-referencia` selecciona el snapshot de Python para comprobar paridad;
+por defecto se evalúa el respaldo vigente de `MockFallbackAdapter`.
