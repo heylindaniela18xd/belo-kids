@@ -1,0 +1,45 @@
+.ui-icon { display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -.23em; flex-shrink: 0; }
+.category-icon { display: grid; place-items: center; width: 45px; height: 45px; border-radius: 16px; background: #eee5ff; color: #6b00f9; }
+.category-icon .ui-icon { width: 28px; height: 28px; }
+.summary-icon .ui-icon { width: 34px; height: 34px; color: #6b00f9; }
+.ants { align-items: center; gap: 7px; }
+.ant-trail .ui-icon { width: 27px; height: 27px; color: #6b00f9; }
+.activity .symbol .ui-icon { width: 21px; height: 21px; }
+.status-icon .ui-icon { width: 32px; height: 32px; }
+nav { isolation: isolate; }
+nav button { position: relative; z-index: 1; flex: 1; padding-top: 0; }
+nav button > span, nav .ask span {
+ width: 49px; height: 49px; min-height: 49px; line-height: normal;
+ margin-top: 0; border-radius: 50%; background: transparent;
+ box-shadow: none; color: var(--muted); transform: none;
+}
+nav button.active > span, nav button.active:not(.ask) > span { color: #fff; background: transparent; }
+nav button:hover > span { transform: none; }
+nav .ask svg { width: 23px; height: 23px; }
+nav .nav-indicator {
+ position: absolute; top: 15px; left: 0; width: 49px; height: 49px;
+ border-radius: 50%; background: #6b00f9;
+ box-shadow: 0 5px 15px #6b00f921;
+ transform: translateX(var(--indicator-x, 0px)); pointer-events: none; z-index: 0;
+}
+nav .nav-indicator[hidden] { display: none; }
+.pombo-fab { padding: 7px; overflow: visible; z-index: 6; touch-action: manipulation; }
+.pombo-fab img { display: block; width: 42px; height: 42px; pointer-events: none; }
+body[data-stage="urban"] .category-icon { background: #ececf6; color: #51416f; }
+@media (prefers-reduced-motion: no-preference) {
+ nav .nav-indicator { transition: transform 420ms cubic-bezier(.22,1,.36,1); }
+ nav button > span { transition: color 180ms ease; }
+}
+@media (prefers-reduced-motion: reduce) {
+ nav .nav-indicator { transition: none; }
+}
+/* Keep the floating helper above the bar without covering form actions. */
+.device { display: flex; flex-direction: column; }
+.device > header { flex-shrink: 0; }
+.device > main { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 30px; }
+.app-footer { position: relative; bottom: auto; flex-shrink: 0; padding-top: 73px; background: #fdfcfe; }
+.pombo-fab { bottom: calc(100% - 64px); }
+@media (max-width: 800px) {
+ .device { height: 100dvh; }
+ .app-footer { padding-top: 73px; }
+}

@@ -142,7 +142,7 @@
         renderTab();
       }
     } catch (err) {
-      showBanner("error", `No se pudo sincronizar con el backend: ${err.message}`);
+      showBanner("error", `No pudimos actualizar tu familia: ${err.message}`);
     } finally {
       state.inFlight = false;
       els.loadingBanner.hidden = true;
@@ -152,6 +152,7 @@
   function renderChildSelector() {
     if (!state.session) return;
     const hijos = state.session.hijos.filter((h) => h.billetera_id);
+    els.childSelector.hidden = hijos.length < 2;
     els.childSelector.innerHTML = hijos
       .map((h) => {
         const active = h.billetera_id === state.selectedWalletId ? "active" : "";
@@ -204,7 +205,7 @@
 
     const movimientosHtml =
       ws.movimientos.length === 0
-        ? `<p class="bk-muted">Todavía no hay movimientos registrados en SQLite.</p>`
+        ? `<p class="bk-muted">Todavía no hay movimientos registrados.</p>`
         : `<ul class="bk-list">${[...ws.movimientos]
             .reverse()
             .map((m) => {
@@ -235,70 +236,24 @@
         </section>`
       : "";
 
+    const umbral = ws.politica.reglas.find(r=>r.tipo==="limite_transaccion"&&r.activa)?.max?.unidades_menores;
+    const pending = (ws.bandeja_padre?.aprobaciones || []).filter(a=>a.estado==="pendiente").length;
     els.main.innerHTML = `
-      ${
-        isFrozen
-          ? `<div class="bk-banner error">Billetera de ${S.escapeHtml(ws.hijo.nombre)} CONGELADA. Las compras y aprobaciones están bloqueadas en Belo Kids hasta que el Titular la descongele.</div>`
-          : ""
-      }
-      <div class="bk-grid bk-grid-2">
-        <section class="bk-card hero">
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
-            <span class="bk-pill ${isFrozen ? "danger" : "mint"}">${isFrozen ? "Billetera congelada" : "Billetera activa"}</span>
-            <span class="bk-muted">Etapa ${S.escapeHtml(ws.politica.plantilla_edad.replace("_", "–"))} años · v${ws.politica.version}</span>
-          </div>
-          <p class="bk-muted" style="margin: 10px 0 0">Disponible de ${S.escapeHtml(ws.hijo.nombre)} (ARS)</p>
-          <div class="bk-amount">${S.formatArs(saldo.disponible, saldo.exponente)} <small style="font-size:0.9rem">ARS</small></div>
-          <div class="bk-metrics">
-            <div class="bk-metric"><small>Reservado</small><strong>${S.formatArs(saldo.reservado, saldo.exponente)}</strong></div>
-            <div class="bk-metric"><small>Ahorrado en meta</small><strong>${S.formatArs(saldo.ahorrado_en_metas, saldo.exponente)}</strong></div>
-            <div class="bk-metric"><small>Total billetera</small><strong>${S.formatArs(saldo.total, saldo.exponente)}</strong></div>
-          </div>
-          <div class="bk-actions">
-            <button id="btn-mesada" class="bk-btn mint">Acreditar mesada ($50.000)</button>
-            ${
-              isFrozen
-                ? `<button id="btn-unfreeze" class="bk-btn">Descongelar billetera</button>`
-                : `<button id="btn-freeze" class="bk-btn danger">Congelar billetera</button>`
-            }
-          </div>
-        </section>
-
-        <section class="bk-card">
-          <h3>Meta y Extractos (SQLite real)</h3>
-          ${
-            meta
-              ? `<p style="margin: 0 0 6px"><strong>${S.escapeHtml(meta.nombre)}</strong>: ${S.formatArs(meta.acumulado_unidades_menores)} de ${S.formatArs(meta.objetivo_unidades_menores)} (${meta.porcentaje_progreso}%)</p>
-                 <div class="bk-progress-track"><div class="bk-progress-fill" style="width:${Math.min(100, meta.porcentaje_progreso)}%"></div></div>
-                 <p class="bk-muted">Ahorro automático configurado: <strong>${meta.porcentaje_mesada}%</strong> de cada mesada.</p>`
-              : `<p class="bk-muted">Sin meta configurada.</p>`
-          }
-          <hr style="border:none; border-top:1px solid var(--bk-border); margin:12px 0" />
-          <div class="bk-field">
-            <label for="extract-month">Extracto mensual (CSV desde movimientos)</label>
-            <div style="display:flex; gap:8px">
-              <input id="extract-month" type="month" value="${S.escapeHtml(currentMonth)}" />
-              <button id="btn-csv-month" class="bk-btn small primary">Descargar CSV</button>
-            </div>
-          </div>
-          <div class="bk-field" style="margin-bottom:0">
-            <label>Reporte anual fiscal (${currentYear}) ${!isTitular ? '<span class="bk-pill warn">Solo Titular</span>' : ""}</label>
-            <div class="bk-actions" style="margin-top:4px">
-              <button id="btn-annual-csv" class="bk-btn small">Descargar reporte anual CSV</button>
-              <button id="btn-annual-json" class="bk-btn small">Ver resumen fiscal JSON</button>
-            </div>
-            <pre id="annual-preview" hidden style="margin-top:8px; background:var(--bk-violet-soft); padding:10px; border-radius:12px; font-size:0.78rem; overflow:auto"></pre>
-          </div>
-        </section>
-      </div>
-
+      <div class="eyeline"><div><p class="sub">Qué bueno verte por acá</p><h2>Tu familia</h2></div><span class="pill">A SU LADO</span></div>
+      <div class="child-selector"><span class="child-avatar"><img src="/avatars/${S.escapeHtml(ws.hijo.avatar_id || "leo")}.svg" alt=""></span><div><strong>${S.escapeHtml(ws.hijo.nombre)}</strong><span>${ws.hijo.edad} años · ${isFrozen?'Billetera en pausa':'Billetera activa'}</span></div><button class="text-btn" data-parent-go="alta">+ Agregar</button></div>
+      ${isFrozen?'<div class="notice">Las compras están en pausa. Podés revisar la billetera antes de volver a activarla.</div>':''}
+      <section class="balance"><span>Disponible de ${S.escapeHtml(ws.hijo.nombre)}</span><div class="amount">${S.formatArs(saldo.disponible,saldo.exponente)}</div><div class="currency">PESOS ARGENTINOS · ARS</div><div class="divider"><span>Guardado para ${S.escapeHtml(meta?.nombre || 'su meta')}</span><strong>${S.formatArs(saldo.ahorrado_en_metas,saldo.exponente)}</strong></div><button class="primary" data-parent-go="decisiones">${pending?'Ver '+pending+' pedido'+(pending>1?'s':'')+' pendiente'+(pending>1?'s':''):'Ver decisiones'}</button></section>
+      <div class="pombo-note"><img src="${S.getPomboAsset(ws.hijo.plantilla_edad,isFrozen?'protegiendo':'base')}" alt="Pombo"><div><strong>POMBO TE CUENTA</strong><p>${pending?'Hay pedidos para revisar juntos. Enviar un pedido no hace el cobro.':'Sus ahorros están separados del dinero disponible para gastar.'}</p></div></div>
+      <div class="section-heading"><h3>Así lo acompañás</h3><button class="text-btn" data-parent-go="reglas">Ver reglas</button></div><div class="rule-summary"><div class="rule-symbol">${vectorIcon('shield')}</div><div><strong>${umbral? 'Umbral por compra: '+S.formatArs(umbral,saldo.exponente):'Reglas adaptadas a su etapa'}</strong><p>Ahorro de mesada: ${meta?.porcentaje_mesada || 0}% · Vos acompañás sus decisiones</p></div></div>
+      <button id="${isFrozen?'btn-unfreeze':'btn-freeze'}" class="list-button"><span>${isFrozen?'Revisar y activar billetera':'Pausar la billetera'}</span><span aria-hidden="true">›</span></button>
+      <button id="btn-mesada" class="secondary">Enviar una mesada ($50.000)</button>
+      <section class="card"><h3>Sus movimientos</h3>${movimientosHtml}</section>
+      <details class="card"><summary>Extractos y comprobantes</summary><p class="sub">Descargá los movimientos de la billetera.</p><label for="extract-month">Mes</label><input id="extract-month" type="month" value="${currentMonth}"><button id="btn-csv-month" class="secondary">Descargar extracto mensual</button><p class="sub">Reporte anual ${currentYear}${!isTitular?' · Solo Titular':''}</p><button id="btn-annual-csv" class="secondary">Descargar reporte anual</button><button id="btn-annual-json" class="text-btn">Ver el detalle del reporte</button><pre id="annual-preview" hidden style="font-size:11px;overflow:auto"></pre></details>
       ${beloRealCard}
-
-      <section class="bk-card" style="margin-top: 14px">
-        <h3>Movimientos guardados (${ws.movimientos.length})</h3>
-        ${movimientosHtml}
-      </section>
     `;
+    els.main.querySelectorAll("[data-parent-go]").forEach(button=>button.addEventListener("click",()=>{
+      state.activeTab=button.dataset.parentGo; updateTabButtons(); renderTab(); els.main.scrollTop=0;
+    }));
 
     document.getElementById("btn-mesada")?.addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
@@ -443,7 +398,7 @@
                         <img src="${S.getPomboAsset(ws.hijo.plantilla_edad, "husmeando")}" alt="Pombo" />
                         <div>
                           <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:4px">
-                            <strong>Explicación de Pombo (Par espejo · Padre)</strong>
+                            <strong>Pombo te cuenta</strong>
                             <span class="bk-pill ${pombo.origen === "gemini" ? "mint" : ""}">${pombo.origen === "gemini" ? "Gemini" : "Respaldo local"}</span>
                           </div>
                           <p style="margin:0">${S.escapeHtml(pombo.mensaje_padre)}</p>
@@ -596,7 +551,7 @@
 
     els.main.innerHTML = `
       <section class="bk-card">
-        <h2>Reglas vigentes de ${S.escapeHtml(ws.hijo.nombre)} (v${pol.version})</h2>
+        <h2>Reglas para ${S.escapeHtml(ws.hijo.nombre)}</h2>
         <div class="bk-field">
           <label for="pombo-voice-permission">
             <input id="pombo-voice-permission" type="checkbox" ${pol.voz_pombo_habilitada === true ? "checked" : ""} ${!isTitular ? "disabled" : ""} />
@@ -682,7 +637,7 @@
             }
           );
         }
-        showBanner("ok", "Reglas y ahorro automático actualizados en SQLite.");
+        showBanner("ok", "Reglas y ahorro automático actualizados.");
         await loadAll({ silent: true });
         renderTab();
       } catch (err) {
@@ -752,31 +707,43 @@
 
     els.main.innerHTML = `
       <section class="bk-card">
-        <h2>Crear nueva billetera Kids (con TyC por bloque)</h2>
+        <p class="sub">UN NUEVO COMIENZO</p><h2>Sumar a tu familia</h2>
         <p class="bk-muted">
           Documento vigente: <strong>${S.escapeHtml(tycVigente.pais)} · ${S.escapeHtml(tycVigente.version_documento)}</strong>.
           La billetera inicia en $0 ARS y se fondea acreditando la mesada desde Familia.
         </p>
         ${!isTitular ? `<div class="bk-banner warn">Solo el Titular puede crear perfiles Kids.</div>` : ""}
         <form id="alta-form">
-          <div class="bk-field">
-            <label for="alta-nombre">Nombre o apodo del menor (1–30 caracteres)</label>
-            <input id="alta-nombre" type="text" maxlength="30" placeholder="Ej. Valen" required />
+          <div id="alta-terms"><div class="flow-progress"><span>Paso 1 de 2 · Antes de empezar</span><div><i class="done"></i><i></i></div></div>
+            <fieldset style="border:0;padding:0;margin:0"><legend>Tu acompañamiento hace la diferencia</legend><p class="sub">Revisá y aceptá cada condición antes de completar el perfil.</p>${checkboxesHtml}</fieldset>
+            <button id="alta-continue" type="button" class="primary" disabled>Aceptar y continuar →</button>
           </div>
-          <div class="bk-field">
-            <label for="alta-edad">Edad (6 a 17 años)</label>
-            <input id="alta-edad" type="number" min="6" max="17" value="9" required />
-          </div>
-          <fieldset style="border:1px solid var(--bk-border); border-radius:16px; padding:12px; margin:12px 0">
-            <legend style="font-weight:800; padding:0 6px">Aceptación individual de Términos y Condiciones</legend>
-            ${checkboxesHtml}
-          </fieldset>
-          <div class="bk-actions">
-            <button type="submit" class="bk-btn primary" ${!isTitular ? "disabled" : ""}>Crear billetera</button>
+          <div id="alta-profile" hidden><div class="flow-progress"><span>Paso 2 de 2 · Su espacio</span><div><i class="done"></i><i class="done"></i></div></div>
+            <button id="alta-back" type="button" class="back">← Revisar las condiciones</button>
+            <div class="bk-field"><label for="alta-nombre">¿Cómo se llama?</label><input id="alta-nombre" type="text" maxlength="30" placeholder="Por ejemplo, Valen" required disabled></div>
+            <div class="bk-field"><label for="alta-edad">¿Cuántos años tiene?</label><input id="alta-edad" type="number" min="6" max="17" value="9" required disabled></div>
+            <fieldset class="avatar-picker"><legend>Elegí su avatar</legend><div class="avatar-grid">${AVATARS.map((avatar,index)=>`<label class="avatar-option"><input type="radio" name="avatar" value="${avatar.id}" ${index===0?'checked':''}><span class="avatar-tile"><img src="/avatars/${avatar.id}.svg" alt=""><span>${S.escapeHtml(avatar.name)}</span><span class="avatar-check" aria-hidden="true">✓</span></span></label>`).join("")}</div></fieldset>
+            <p class="avatar-credit">Ilustraciones de Lisa Wischofsky · Adventurer / DiceBear · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></p>
+            <p class="sub">Comienza con $0. Sus reglas iniciales se adaptan a la edad; después podés revisarlas en Reglas.</p>
+            <button type="submit" class="primary" ${!isTitular?'disabled':''}>Crear su billetera</button>
           </div>
         </form>
       </section>
     `;
+
+    const consentReady = () => [...els.main.querySelectorAll(".tyc-block-check")].every(check => check.checked);
+    const setStep = profile => {
+      document.getElementById("alta-terms").hidden=profile;
+      document.getElementById("alta-profile").hidden=!profile;
+      document.getElementById("alta-nombre").disabled=!profile;
+      document.getElementById("alta-edad").disabled=!profile;
+      els.main.scrollTop=0;
+    };
+    els.main.querySelectorAll(".tyc-block-check").forEach(check=>check.addEventListener("change",()=>{
+      document.getElementById("alta-continue").disabled=!isTitular||!consentReady();
+    }));
+    document.getElementById("alta-continue").addEventListener("click",()=>{if(isTitular&&consentReady())setStep(true);});
+    document.getElementById("alta-back").addEventListener("click",()=>setStep(false));
 
     document.getElementById("alta-form").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -791,6 +758,7 @@
           method: "POST",
           body: {
             nombre: document.getElementById("alta-nombre").value.trim(),
+            avatar_id: document.querySelector('input[name="avatar"]:checked').value,
             edad: Number(document.getElementById("alta-edad").value),
             tyc: {
               version_documento: tycVigente.version_documento,
@@ -814,12 +782,15 @@
     document.querySelectorAll(".bk-tab").forEach((btn) => {
       btn.setAttribute("aria-selected", btn.dataset.tab === state.activeTab ? "true" : "false");
     });
+    window.BeloKidsDesign.syncNav();
   }
 
   document.querySelectorAll(".bk-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeTab = btn.dataset.tab;
       updateTabButtons();
+      els.main.scrollTop=0;
+      document.getElementById("family-options").open=false;
       if (state.activeTab === "auditoria") {
         loadAll();
       } else {
@@ -841,6 +812,7 @@
     loadAll();
   });
 
+  window.BeloKidsDesign.syncNav();
   loadAll();
   setInterval(() => {
     if (!document.hidden && !els.dialog.open) {

@@ -1,5 +1,34 @@
 # Pombo en Kids · BK-43
 
+## Recuperación del diseño de BK-14 y BK-15
+
+Por pedido del usuario, la integración conserva ahora la composición de los
+prototipos: presentación de escritorio con Pombo, app en marco, cabecera,
+navegación inferior con indicador circular violeta, tarjetas de saldo, metas y
+botón flotante. `frontend/design/` reutiliza los estilos de etapas, pedido guiado,
+vectores y Padre de `prototypes/`; `restored.css` adapta los componentes que ya
+consumen el backend. Los prototipos originales no se modifican ni se cargan sus
+motores de simulación dentro de la app integrada.
+
+Kids recupera idea → precio → revisión. El botón final mantiene `/solicitudes`,
+sesión, idempotencia y decisión del servidor. La etapa sigue viniendo de la sesión;
+no hay selector que cambie la edad del hijo. Consultar a Pombo durante el pedido
+conserva los datos. El chat se abre desde el botón flotante, en lugar de mostrar
+detalles técnicos en el formulario de compra. Los movimientos y metas se leen
+de la billetera actual, sin recuperar saldos ficticios escritos en el prototipo.
+
+Padre vuelve a centrar el inicio en el hijo, el disponible, ahorro, decisiones y
+reglas. Reportes y comprobantes siguen disponibles. El alta muestra primero las
+aceptaciones del contrato vigente y después el perfil con los 12 avatares
+originales, con atribución. No sustituye el documento/versionado legal del
+servidor por el catálogo simulado del prototipo. El payload agrega `avatar_id`,
+ya admitido por la ruta existente; no cambia el contrato ni las reglas.
+
+La revisión de navegador de esta adaptación se detiene antes de enviar la
+compra o crear una billetera. Usa una instancia separada, datos ficticios y
+registra cero POST/PUT en esos recorridos. Las pruebas automáticas offline siguen
+usando sus simuladores: no hacen operaciones con cuentas externas de Belo.
+
 ## Estado de la entrega local
 
 El panel y la voz usan las rutas de BK-13/BK-36 presentes en `52b775d`.
