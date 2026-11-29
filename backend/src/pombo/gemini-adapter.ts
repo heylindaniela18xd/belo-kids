@@ -1,45 +1,65 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import type { PomboOutput } from "../contracts/types.ts";
 import { PomboProviderError } from "./errors.ts";
-import type { PomboProvider, PomboReadOnlyContext } from "./ports.ts";
+import type {
+  ExplicacionContexto,
+  InterpretacionContexto,
+  PomboProvider,
+  PomboReadOnlyContext,
+} from "./ports.ts";
 
 /**
  * GeminiAdapter (BK-36): proveedor principal de Pombo contra Google AI Studio.
  *
  * Usa la API REST de Gemini (generativelanguage.googleapis.com, endpoint
  * generateContent) con `fetch` nativo de Node 24 — sin SDK ni dependencias
- * nuevas. El identificador de modelo se confirma contra la documentación
- * oficial y se inyecta por configuración (POMBO_MODEL), no se fija en código.
+ * nuevas. El id de modelo se confirma en la doc oficial y se inyecta por
+ * configuración (POMBO_MODEL), no se fija en código.
  *
- * Límites que impone el ticket y que este adaptador respeta:
- *  - La API key se lee del entorno y nunca se registra ni se incluye en errores.
- *  - Pide salida JSON (responseMimeType=application/json) para validarla luego
- *    contra el esquema PomboOutput en el runtime.
- *  - Corta por tiempo de espera con AbortController (POMBO_TIMEOUT_MS).
- *  - No declara herramientas (tools) ni usa MCP: solo genera texto.
- *  - No interpreta ni valida el esquema aquí; eso es responsabilidad del runtime.
- *    Este adaptador solo garantiza "un objeto JSON del modelo o un error tipado".
+ * Respeta el contrato de prompts v1 (prompts/pombo/v1/README.md):
+ *  - El prompt de sistema se arma uniendo base + edad + tarea.
+ *  - El mensaje de usuario lleva solo la entrada proyectada y permitida por
+ *    tarea dentro de <entrada>. NUNCA se envían identificadores, hashes,
+ *    puntaje/señales de riesgo ni motivos[].detalle (Pombo está fuera de la
+ *    frontera de confianza).
+ * Y los límites del ticket:
+ *  - La API key se lee del entorno y nunca se registra ni va en errores.
+ *  - Pide salida JSON (responseMimeType=application/json).
+ *  - Corta por tiempo de espera con AbortController que sigue activo hasta
+ *    terminar de leer el cuerpo.
+ *  - No declara herramientas (tools) ni usa MCP.
  */
 
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta";
+const SCHEMA_VERSION_ENTRADA = "1.0.0";
 
 export interface GeminiAdapterOptions {
-  /** API key del proyecto. Se toma del entorno; nunca se registra. */
   readonly apiKey: string;
-  /** Id de modelo confirmado en la doc oficial (p. ej. "gemini-2.5-flash"). */
   readonly model: string;
-  /** Tiempo máximo de espera por la respuesta HTTP, en ms. */
   readonly timeoutMs: number;
-  /** Inyectable en pruebas; por defecto el fetch global de Node. */
+  /** Ruta de prompts/pombo/v1; se resuelve desde el repo si se omite. */
+  readonly promptsDir?: string;
   readonly fetchFn?: typeof fetch;
-  /** Base de la API; se sobreescribe solo en pruebas. */
   readonly apiBase?: string;
 }
 
-/** Forma mínima de la respuesta de generateContent que nos interesa leer. */
 interface GeminiGenerateContentResponse {
-  candidates?: Array<{
-    content?: { parts?: Array<{ text?: string }> };
-  }>;
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+}
+
+function resolverPromptsDir(): string {
+  let actual = path.resolve(import.meta.dirname);
+  for (let i = 0; i < 6; i += 1) {
+    const candidato = path.join(actual, "prompts", "pombo", "v1");
+    if (existsSync(candidato)) {
+      return candidato;
+    }
+    const padre = path.dirname(actual);
+    if (padre === actual) break;
+    actual = padre;
+  }
+  return path.resolve(import.meta.dirname, "..", "..", "..", "prompts", "pombo", "v1");
 }
 
 export class GeminiAdapter implements PomboProvider {
@@ -47,6 +67,7 @@ export class GeminiAdapter implements PomboProvider {
   private readonly apiKey: string;
   private readonly model: string;
   private readonly timeoutMs: number;
+  private readonly promptsDir: string;
   private readonly fetchFn: typeof fetch;
   private readonly apiBase: string;
 
@@ -66,6 +87,7 @@ export class GeminiAdapter implements PomboProvider {
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.timeoutMs = options.timeoutMs;
+    this.promptsDir = options.promptsDir ?? resolverPromptsDir();
     this.fetchFn = options.fetchFn ?? fetch;
     this.apiBase = options.apiBase ?? API_BASE;
   }
@@ -76,9 +98,109 @@ export class GeminiAdapter implements PomboProvider {
   }
 
   /**
-   * Llama al endpoint generateContent y devuelve el texto JSON crudo del modelo.
-   * Traduce toda falla a un PomboProviderError con causa tipada para que el
-   * runtime decida el respaldo. Nunca incluye la API key en los mensajes.
+   * Arma el prompt de sistema uniendo base + edad + tarea, como exige el README.
+   */
+  private armarSystemPrompt(contexto: PomboReadOnlyContext): string {
+    const leer = (rel: string): string => readFileSync(path.join(this.promptsDir, rel), "utf8").trim();
+    try {
+      return [
+        leer("base/instruccion-base.md"),
+        leer(`edades/${contexto.etapa_pombo}.md`),
+        leer(`tareas/${contexto.tarea}.md`),
+      ].join("\n\n");
+    } catch {
+      throw new PomboProviderError(
+        "configuracion",
+        "No se pudieron cargar las plantillas de prompts/pombo/v1 (base/edad/tarea)."
+      );
+    }
+  }
+
+  /**
+   * Proyecta el contexto a la entrada permitida por tarea. Solo copia los campos
+   * de los esquemas de entrada; nunca incluye datos fuera de la frontera.
+   */
+  private proyectarEntrada(contexto: PomboReadOnlyContext): Record<string, unknown> {
+    return contexto.tarea === "interpretacion"
+      ? this.entradaInterpretacion(contexto)
+      : this.entradaExplicacion(contexto);
+  }
+
+  private entradaInterpretacion(c: InterpretacionContexto): Record<string, unknown> {
+    const entrada: Record<string, unknown> = {
+      schema_version: SCHEMA_VERSION_ENTRADA,
+      turno_id: c.turno_id,
+      etapa_pombo: c.etapa_pombo,
+      nino: { nombre: c.nino.nombre, edad: c.nino.edad },
+      billetera: {
+        moneda: c.billetera.moneda,
+        ...(c.billetera.valor_hormiguita !== undefined
+          ? { valor_hormiguita: c.billetera.valor_hormiguita }
+          : {}),
+      },
+      mensaje_nino: c.mensaje_nino,
+    };
+    if (c.historial) entrada.historial = c.historial.map((h) => ({ rol: h.rol, texto: h.texto }));
+    if (c.contactos_conocidos) {
+      entrada.contactos_conocidos = c.contactos_conocidos.map((k) => ({
+        contacto_id: k.contacto_id,
+        nombre: k.nombre,
+      }));
+    }
+    if (c.estado_ultimo_pedido) entrada.estado_ultimo_pedido = c.estado_ultimo_pedido;
+    return entrada;
+  }
+
+  private entradaExplicacion(c: ExplicacionContexto): Record<string, unknown> {
+    const propuesta: Record<string, unknown> = {
+      tipo: c.propuesta.tipo,
+      categoria: c.propuesta.categoria,
+      recurrente: c.propuesta.recurrente,
+      monto: c.propuesta.monto,
+    };
+    if (c.propuesta.comercio) propuesta.comercio = { nombre: c.propuesta.comercio.nombre };
+    if (c.propuesta.contraparte) propuesta.contraparte = { nombre: c.propuesta.contraparte.nombre };
+
+    const entrada: Record<string, unknown> = {
+      schema_version: SCHEMA_VERSION_ENTRADA,
+      etapa_pombo: c.etapa_pombo,
+      nino: { nombre: c.nino.nombre, edad: c.nino.edad },
+      propuesta,
+      estado_propuesta: c.estado_propuesta,
+      decision: {
+        resultado_final: c.decision.resultado_final,
+        momento: c.decision.momento,
+        // Solo codigo y clase: nunca motivos[].detalle.
+        motivos: c.decision.motivos.map((m) => ({ codigo: m.codigo, clase: m.clase })),
+        acciones: [...c.decision.acciones],
+        ...(c.decision.ttl_aprobacion_segundos !== undefined
+          ? { ttl_aprobacion_segundos: c.decision.ttl_aprobacion_segundos }
+          : {}),
+      },
+      textos: { ...c.textos },
+    };
+    if (c.tutor) entrada.tutor = { tratamiento: c.tutor.tratamiento };
+    if (c.saldo) entrada.saldo = { estado_billetera: c.saldo.estado_billetera, disponible: c.saldo.disponible };
+    return entrada;
+  }
+
+  private construirPeticion(contexto: PomboReadOnlyContext): Record<string, unknown> {
+    return {
+      systemInstruction: { parts: [{ text: this.armarSystemPrompt(contexto) }] },
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: `<entrada>${JSON.stringify(this.proyectarEntrada(contexto))}</entrada>` }],
+        },
+      ],
+      generationConfig: { responseMimeType: "application/json" },
+    };
+  }
+
+  /**
+   * Llama a generateContent y devuelve el texto JSON crudo del modelo. El
+   * AbortController sigue activo hasta terminar de leer el cuerpo, de modo que
+   * un cuerpo que no cierra también activa el respaldo por tiempo_de_espera.
    */
   private async llamarModelo(contexto: PomboReadOnlyContext): Promise<string> {
     const url = `${this.apiBase}/models/${encodeURIComponent(this.model)}:generateContent`;
@@ -86,45 +208,67 @@ export class GeminiAdapter implements PomboProvider {
     const controlador = new AbortController();
     const temporizador = setTimeout(() => controlador.abort(), this.timeoutMs);
 
-    let respuesta: Response;
     try {
-      respuesta = await this.fetchFn(url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          // La key viaja en el header, nunca en la URL ni en logs.
-          "x-goog-api-key": this.apiKey,
-        },
-        body: JSON.stringify(cuerpo),
-        signal: controlador.signal,
-      });
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new PomboProviderError(
-          "tiempo_de_espera",
-          `Gemini superó el tiempo de espera de ${this.timeoutMs} ms.`
-        );
+      let respuesta: Response;
+      try {
+        respuesta = await this.fetchFn(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-goog-api-key": this.apiKey,
+          },
+          body: JSON.stringify(cuerpo),
+          signal: controlador.signal,
+        });
+      } catch (error) {
+        throw this.errorDesdeExcepcion(error);
       }
-      throw new PomboProviderError("red", "No se pudo contactar a Gemini (fallo de red).");
+
+      if (!respuesta.ok) {
+        throw this.errorDesdeHttp(respuesta.status);
+      }
+
+      let payload: unknown;
+      try {
+        payload = await respuesta.json();
+      } catch (error) {
+        // Un abort durante la lectura del cuerpo cuenta como tiempo de espera.
+        throw this.errorDesdeExcepcion(error, "respuesta_ilegible");
+      }
+
+      return this.extraerTexto(payload);
     } finally {
       clearTimeout(temporizador);
     }
+  }
 
-    if (!respuesta.ok) {
-      throw this.errorDesdeHttp(respuesta.status);
-    }
-
-    let payload: GeminiGenerateContentResponse;
-    try {
-      payload = (await respuesta.json()) as GeminiGenerateContentResponse;
-    } catch {
-      throw new PomboProviderError(
-        "respuesta_ilegible",
-        "La respuesta de Gemini no fue JSON válido."
+  /** Traduce una excepción de fetch/lectura a una causa tipada. */
+  private errorDesdeExcepcion(
+    error: unknown,
+    porDefecto: "red" | "respuesta_ilegible" = "red"
+  ): PomboProviderError {
+    if (error instanceof Error && error.name === "AbortError") {
+      return new PomboProviderError(
+        "tiempo_de_espera",
+        `Gemini superó el tiempo de espera de ${this.timeoutMs} ms.`
       );
     }
+    if (porDefecto === "respuesta_ilegible") {
+      return new PomboProviderError("respuesta_ilegible", "La respuesta de Gemini no fue JSON válido.");
+    }
+    return new PomboProviderError("red", "No se pudo contactar a Gemini (fallo de red).");
+  }
 
-    const texto = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+  /** Lee el texto del modelo validando la forma del envelope (finding: JSON inesperado). */
+  private extraerTexto(payload: unknown): string {
+    if (typeof payload !== "object" || payload === null) {
+      throw new PomboProviderError(
+        "respuesta_ilegible",
+        "La respuesta de Gemini no es un objeto JSON esperado."
+      );
+    }
+    const envelope = payload as GeminiGenerateContentResponse;
+    const texto = envelope.candidates?.[0]?.content?.parts?.[0]?.text;
     if (typeof texto !== "string" || texto.trim().length === 0) {
       throw new PomboProviderError(
         "respuesta_ilegible",
@@ -134,7 +278,6 @@ export class GeminiAdapter implements PomboProvider {
     return texto;
   }
 
-  /** Convierte el código HTTP del proveedor en una causa de respaldo tipada. */
   private errorDesdeHttp(status: number): PomboProviderError {
     if (status === 429) {
       return new PomboProviderError("cuota_agotada", "Gemini devolvió 429 (cuota agotada).", status);
@@ -147,7 +290,6 @@ export class GeminiAdapter implements PomboProvider {
 
   private parsearJson(texto: string): PomboOutput {
     try {
-      // El runtime valida el esquema; aquí solo garantizamos JSON parseable.
       return JSON.parse(texto) as PomboOutput;
     } catch {
       throw new PomboProviderError(
@@ -155,33 +297,5 @@ export class GeminiAdapter implements PomboProvider {
         "El texto devuelto por Gemini no es JSON parseable."
       );
     }
-  }
-
-  /**
-   * Arma el cuerpo de generateContent: instrucción de sistema con el contrato
-   * de salida, el contexto de solo lectura del turno como entrada del usuario y
-   * la configuración para forzar salida JSON. Sin `tools`: Gemini no tiene
-   * capacidades de negocio ni de escritura.
-   */
-  private construirPeticion(contexto: PomboReadOnlyContext): Record<string, unknown> {
-    const instruccionSistema =
-      "Eres Pombo, asistente de Belo Kids. Responde únicamente con un objeto JSON que cumpla el " +
-      "contrato PomboOutput v1 (decision_sugerida, propuesta, mensaje_nino, mensaje_padre, " +
-      "alerta_riesgo, datos_faltantes). No agregues texto fuera del JSON ni campos adicionales.";
-
-    return {
-      systemInstruction: {
-        parts: [{ text: instruccionSistema }],
-      },
-      contents: [
-        {
-          role: "user",
-          parts: [{ text: JSON.stringify(contexto) }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: "application/json",
-      },
-    };
   }
 }

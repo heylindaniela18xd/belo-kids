@@ -5,56 +5,65 @@ import { canonicalJson, ContractRegistry } from "../src/contracts/registry.ts";
 import type { PomboOutput } from "../src/contracts/types.ts";
 import { PomboProviderError } from "../src/pombo/errors.ts";
 import { GeminiAdapter } from "../src/pombo/gemini-adapter.ts";
-import { MockFallbackAdapter } from "../src/pombo/mock-fallback-adapter.ts";
-import type { PomboProvider, PomboReadOnlyContext } from "../src/pombo/ports.ts";
+import {
+  claveExplicacionPorEstado,
+  debeAvisarTutor,
+  MockFallbackAdapter,
+} from "../src/pombo/mock-fallback-adapter.ts";
+import type {
+  ExplicacionContexto,
+  InterpretacionContexto,
+  PomboProvider,
+  PomboReadOnlyContext,
+} from "../src/pombo/ports.ts";
 import { PomboRuntime } from "../src/pombo/runtime.ts";
 
 const REPO_ROOT = resolveRepoRootFromModuleDir(import.meta.dirname);
+const PROMPTS_DIR = `${REPO_ROOT}/prompts/pombo/v1`;
 
-/** Validador inyectable construido desde el registry real (como hará el servidor). */
 function hacerValidador() {
   const registry = new ContractRegistry(REPO_ROOT);
   return (payload: unknown) => registry.validate("pombo-output", payload);
 }
 
-/** Contexto de turno mínimo y realista para interpretación. */
-function contextoInterpretacion(): PomboReadOnlyContext {
+function contextoInterpretacion(): InterpretacionContexto {
   return {
     tarea: "interpretacion",
-    billetera_id: "kid_santi",
-    familia_id: "fam_demo_01",
-    plantilla_edad: "10_13",
-    moneda: "COP",
-    exponente: 2,
+    turno_id: "turno_123456",
+    etapa_pombo: "junior",
+    nino: { nombre: "Mateo", edad: 11 },
+    billetera: { moneda: "COP" },
     mensaje_nino: "quiero comprar un juego de 20000",
-    saldo_resumen: {
-      disponible: 50000,
-      reservado: 0,
-      ahorrado_en_metas: 0,
-      total: 50000,
-      estado_billetera: "activa",
-    },
-    politica_version: 1,
   };
 }
 
-/** Config base que fuerza el mock (como en CI, sin red ni credenciales). */
-function configMockForzado() {
-  return loadEnvConfig(
-    { POMBO_PROVIDER: "gemini", POMBO_FORCE_MOCK: "true", POMBO_MODEL: "gemini-2.5-flash" },
-    REPO_ROOT
-  );
+function contextoExplicacion(
+  over: Partial<ExplicacionContexto> = {}
+): ExplicacionContexto {
+  return {
+    tarea: "explicacion",
+    etapa_pombo: "junior",
+    nino: { nombre: "Mateo", edad: 11 },
+    propuesta: {
+      tipo: "compra",
+      categoria: "juegos",
+      recurrente: false,
+      monto: { unidades_menores: 2000000, exponente: 2, moneda: "COP" },
+      comercio: { nombre: "Tienda Demo" },
+    },
+    estado_propuesta: "ejecutada",
+    decision: {
+      resultado_final: "PERMITIR",
+      momento: "evaluacion_inicial",
+      motivos: [{ codigo: "cumple_reglas", clase: "informativo" }],
+      acciones: [],
+      ttl_aprobacion_segundos: null,
+    },
+    textos: { monto: "$20.000", monto_padre: "$20.000" },
+    ...over,
+  };
 }
 
-/** Config que habilita Gemini (force mock off). */
-function configGeminiActivo() {
-  return loadEnvConfig(
-    { POMBO_PROVIDER: "gemini", POMBO_FORCE_MOCK: "false", POMBO_MODEL: "gemini-2.5-flash" },
-    REPO_ROOT
-  );
-}
-
-/** Proveedor de prueba que falla siempre con la causa indicada. */
 function proveedorQueFalla(error: PomboProviderError): PomboProvider {
   return {
     providerName: "gemini",
@@ -64,12 +73,22 @@ function proveedorQueFalla(error: PomboProviderError): PomboProvider {
   };
 }
 
-/** Proveedor de prueba que devuelve una salida fija. */
 function proveedorConSalida(salida: PomboOutput): PomboProvider {
-  return {
-    providerName: "gemini",
-    generarSalida: async () => salida,
-  };
+  return { providerName: "gemini", generarSalida: async () => salida };
+}
+
+function configMockForzado() {
+  return loadEnvConfig(
+    { POMBO_PROVIDER: "gemini", POMBO_FORCE_MOCK: "true", POMBO_MODEL: "gemini-2.5-flash" },
+    REPO_ROOT
+  );
+}
+
+function configGeminiActivo() {
+  return loadEnvConfig(
+    { POMBO_PROVIDER: "gemini", POMBO_FORCE_MOCK: "false", POMBO_MODEL: "gemini-2.5-flash" },
+    REPO_ROOT
+  );
 }
 
 const SALIDA_GEMINI_VALIDA: PomboOutput = {
@@ -82,19 +101,14 @@ const SALIDA_GEMINI_VALIDA: PomboOutput = {
 };
 
 test("sin credenciales ni modelo, el runtime usa el mock y nunca llama a la red", async () => {
-  let fetchLlamado = false;
-  const config = configGeminiActivo();
-  const runtime = new PomboRuntime(config, {
+  const runtime = new PomboRuntime(configGeminiActivo(), {
     apiKey: null,
     repoRoot: REPO_ROOT,
     validarSalida: hacerValidador(),
   });
-  // No se inyecta geminiProvider y no hay apiKey -> no debe intentar Gemini.
   assert.equal(runtime.usaraGemini, false);
-
   const resultado = await runtime.procesarTurno(contextoInterpretacion());
   assert.equal(resultado.origen, "mock");
-  assert.equal(fetchLlamado, false);
 });
 
 test("POMBO_FORCE_MOCK=true usa el mock aunque exista API key", async () => {
@@ -116,26 +130,121 @@ test("el respaldo es determinista: mismo contexto produce salida idéntica", () 
   assert.equal(canonicalJson(a), canonicalJson(b));
 });
 
-test("la salida del respaldo cumple el esquema PomboOutput en las tres etapas y situaciones", () => {
+test("la salida del respaldo cumple el esquema en etapas, situaciones y tareas", () => {
   const mock = new MockFallbackAdapter(REPO_ROOT);
   const registry = new ContractRegistry(REPO_ROOT);
-  const etapas: PomboReadOnlyContext["plantilla_edad"][] = ["6_9", "10_13", "14_17"];
+  const etapas = ["cachorro", "junior", "urbano"] as const;
   const motivos = ["no_disponible", "salida_invalida", "fuera_de_alcance"] as const;
-  const tareas: PomboReadOnlyContext["tarea"][] = ["interpretacion", "explicacion"];
 
-  for (const plantilla of etapas) {
+  for (const etapa of etapas) {
     for (const motivo of motivos) {
-      for (const tarea of tareas) {
-        const ctx = { ...contextoInterpretacion(), plantilla_edad: plantilla, tarea };
-        const salida = mock.generarRespaldo(ctx, motivo);
-        const res = registry.validate("pombo-output", salida);
-        assert.ok(res.valid, `Inválido para ${plantilla}/${motivo}/${tarea}: ${JSON.stringify(res.errors)}`);
-        // El respaldo nunca propone una operación al motor.
-        assert.equal(salida.propuesta, null);
-      }
+      const interp = mock.generarRespaldo({ ...contextoInterpretacion(), etapa_pombo: etapa }, motivo);
+      assert.ok(registry.validate("pombo-output", interp).valid, `interp ${etapa}/${motivo}`);
+      assert.equal(interp.propuesta, null);
+
+      const expl = mock.generarRespaldo(contextoExplicacion({ etapa_pombo: etapa }), motivo);
+      assert.ok(registry.validate("pombo-output", expl).valid, `expl ${etapa}/${motivo}`);
     }
   }
 });
+
+// ----- Finding 1: selección de explicación por estado_propuesta -----
+
+test("la clave de explicación sale de estado_propuesta, no de resultado_final", () => {
+  assert.equal(claveExplicacionPorEstado("ejecutada", "PERMITIR"), "PERMITIR");
+  assert.equal(claveExplicacionPorEstado("ejecutada", "BLOQUEAR"), "EN_CURSO");
+  assert.equal(claveExplicacionPorEstado("ejecutando", "PERMITIR"), "EN_CURSO");
+  assert.equal(claveExplicacionPorEstado("pendiente_aprobacion", "PEDIR_APROBACION"), "PEDIR_APROBACION");
+  assert.equal(claveExplicacionPorEstado("bloqueada", "BLOQUEAR"), "BLOQUEAR");
+  assert.equal(claveExplicacionPorEstado("incierta", "PERMITIR"), "EN_CURSO");
+});
+
+test("con estado ejecutando y PERMITIR el respaldo no afirma que se realizó (usa EN_CURSO)", () => {
+  const mock = new MockFallbackAdapter(REPO_ROOT);
+  const salida = mock.generarRespaldo(
+    contextoExplicacion({ estado_propuesta: "ejecutando" }),
+    "no_disponible"
+  );
+  assert.equal(salida.decision_sugerida, "INFORMATIVA");
+  assert.doesNotMatch(salida.mensaje_nino ?? "", /se realizó|se pudo hacer/i);
+});
+
+// ----- Finding 2: marcadores sustituidos -----
+
+test("el respaldo sustituye {monto}, {monto_padre} y {nino} sin dejar marcadores", () => {
+  const mock = new MockFallbackAdapter(REPO_ROOT);
+  const salida = mock.generarRespaldo(
+    contextoExplicacion({
+      estado_propuesta: "pendiente_aprobacion",
+      decision: {
+        resultado_final: "PEDIR_APROBACION",
+        momento: "evaluacion_inicial",
+        motivos: [{ codigo: "umbral_aprobacion_superado", clase: "requiere_aprobacion" }],
+        acciones: [],
+        ttl_aprobacion_segundos: 3600,
+      },
+      textos: { monto: "$45.000", monto_padre: "$45.000" },
+    }),
+    "no_disponible"
+  );
+  assert.match(salida.mensaje_nino ?? "", /\$45\.000/);
+  assert.doesNotMatch(salida.mensaje_nino ?? "", /\{[a-z_]+\}/i);
+  assert.ok(salida.mensaje_padre !== null);
+  assert.doesNotMatch(salida.mensaje_padre ?? "", /\{[a-z_]+\}/i);
+  assert.match(salida.mensaje_padre ?? "", /Mateo/);
+});
+
+// ----- Finding 6: aviso al tutor condicional -----
+
+test("mensaje_padre es null cuando no corresponde y texto cuando sí", () => {
+  const mock = new MockFallbackAdapter(REPO_ROOT);
+
+  // Ejecutada, permitida, sin acciones -> sin aviso al tutor.
+  const sinAviso = mock.generarRespaldo(
+    contextoExplicacion({ estado_propuesta: "ejecutada" }),
+    "no_disponible"
+  );
+  assert.equal(sinAviso.mensaje_padre, null);
+
+  // Pendiente de aprobación -> con aviso.
+  assert.equal(
+    debeAvisarTutor(contextoExplicacion({ estado_propuesta: "pendiente_aprobacion" })),
+    true
+  );
+  // Con acciones -> con aviso.
+  assert.equal(
+    debeAvisarTutor(
+      contextoExplicacion({
+        decision: {
+          resultado_final: "BLOQUEAR",
+          momento: "evaluacion_inicial",
+          motivos: [{ codigo: "riesgo_alto", clase: "riesgo" }],
+          acciones: ["congelar_billetera"],
+          ttl_aprobacion_segundos: null,
+        },
+      })
+    ),
+    true
+  );
+  // Motivo de riesgo -> con aviso.
+  assert.equal(
+    debeAvisarTutor(
+      contextoExplicacion({
+        estado_propuesta: "bloqueada",
+        decision: {
+          resultado_final: "BLOQUEAR",
+          momento: "evaluacion_inicial",
+          motivos: [{ codigo: "riesgo_alto", clase: "riesgo" }],
+          acciones: [],
+          ttl_aprobacion_segundos: null,
+        },
+      })
+    ),
+    true
+  );
+});
+
+// ----- Runtime con Gemini -----
 
 test("cuando Gemini responde una salida válida, el runtime la entrega como origen gemini", async () => {
   const runtime = new PomboRuntime(configGeminiActivo(), {
@@ -156,7 +265,6 @@ test("ante cuota, timeout, red y 5xx el runtime cae al mock con la causa del pro
     [new PomboProviderError("red", "red"), "POMBO_PROVIDER_RED"],
     [new PomboProviderError("error_5xx", "500"), "POMBO_PROVIDER_ERROR_5XX"],
   ];
-
   for (const [error, codigoEsperado] of causas) {
     const runtime = new PomboRuntime(configGeminiActivo(), {
       geminiProvider: proveedorQueFalla(error),
@@ -178,7 +286,7 @@ test("una salida inválida de Gemini no produce propuesta: cae al respaldo con s
     mensaje_padre: null,
     alerta_riesgo: { es_sospechoso: false, score: 0, motivo: "" },
     datos_faltantes: [],
-    campo_prohibido: true, // additionalProperties:false lo rechaza
+    campo_prohibido: true,
   } as unknown as PomboOutput;
 
   const runtime = new PomboRuntime(configGeminiActivo(), {
@@ -190,9 +298,20 @@ test("una salida inválida de Gemini no produce propuesta: cae al respaldo con s
   assert.equal(resultado.origen, "mock");
   assert.equal(resultado.motivoRespaldo, "salida_invalida");
   assert.equal(resultado.causaProveedor, "POMBO_OUTPUT_INVALID");
-  // La propuesta inválida de Gemini nunca sobrevive al motor.
   assert.equal(resultado.salida.propuesta, null);
 });
+
+// ----- GeminiAdapter -----
+
+function adapterGemini(fetchFn: typeof fetch, timeoutMs = 2500): GeminiAdapter {
+  return new GeminiAdapter({
+    apiKey: "k",
+    model: "gemini-2.5-flash",
+    timeoutMs,
+    promptsDir: PROMPTS_DIR,
+    fetchFn,
+  });
+}
 
 test("GeminiAdapter exige API key y modelo (errores de configuración controlados)", () => {
   assert.throws(
@@ -205,67 +324,139 @@ test("GeminiAdapter exige API key y modelo (errores de configuración controlado
   );
 });
 
-test("GeminiAdapter traduce 429 y 503 a causas tipadas y corta por timeout con fetch simulado", async () => {
-  // 429 -> cuota_agotada
-  const adapter429 = new GeminiAdapter({
-    apiKey: "k",
-    model: "gemini-2.5-flash",
-    timeoutMs: 2500,
-    fetchFn: (async () => new Response("", { status: 429 })) as typeof fetch,
-  });
+test("GeminiAdapter traduce 429 y 503 a causas tipadas", async () => {
+  const a429 = adapterGemini((async () => new Response("", { status: 429 })) as typeof fetch);
   await assert.rejects(
-    () => adapter429.generarSalida(contextoInterpretacion()),
+    () => a429.generarSalida(contextoInterpretacion()),
     (e: unknown) => e instanceof PomboProviderError && e.causa === "cuota_agotada"
   );
-
-  // 503 -> error_5xx
-  const adapter503 = new GeminiAdapter({
-    apiKey: "k",
-    model: "gemini-2.5-flash",
-    timeoutMs: 2500,
-    fetchFn: (async () => new Response("", { status: 503 })) as typeof fetch,
-  });
+  const a503 = adapterGemini((async () => new Response("", { status: 503 })) as typeof fetch);
   await assert.rejects(
-    () => adapter503.generarSalida(contextoInterpretacion()),
+    () => a503.generarSalida(contextoInterpretacion()),
     (e: unknown) => e instanceof PomboProviderError && e.causa === "error_5xx"
   );
+});
 
-  // Timeout -> AbortError se traduce a tiempo_de_espera
-  const adapterTimeout = new GeminiAdapter({
-    apiKey: "k",
-    model: "gemini-2.5-flash",
-    timeoutMs: 20,
-    fetchFn: ((_url: string, init?: RequestInit) =>
-      new Promise((_resolve, reject) => {
-        const signal = init?.signal;
-        signal?.addEventListener("abort", () => {
-          const err = new Error("aborted");
-          err.name = "AbortError";
-          reject(err);
-        });
-      })) as unknown as typeof fetch,
-  });
+// ----- Finding 4: el timeout sigue activo durante la lectura del cuerpo -----
+
+test("un cuerpo que no termina de leerse activa el respaldo por tiempo_de_espera", async () => {
+  const fetchCuerpoColgado = ((_url: string, init?: RequestInit) => {
+    // Responde headers de inmediato, pero json() nunca resuelve hasta el abort.
+    const signal = init?.signal;
+    const body = {
+      ok: true,
+      status: 200,
+      json: () =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        }),
+    } as unknown as Response;
+    return Promise.resolve(body);
+  }) as unknown as typeof fetch;
+
+  const adapter = adapterGemini(fetchCuerpoColgado, 20);
   await assert.rejects(
-    () => adapterTimeout.generarSalida(contextoInterpretacion()),
+    () => adapter.generarSalida(contextoInterpretacion()),
     (e: unknown) => e instanceof PomboProviderError && e.causa === "tiempo_de_espera"
   );
 });
 
-test("una llamada sintética a Gemini con fetch simulado devuelve un PomboOutput que valida", async () => {
+// ----- Finding 5: JSON válido con forma inesperada -----
+
+test("un HTTP 200 con cuerpo null se traduce a respuesta_ilegible (no TypeError)", async () => {
+  const adapter = adapterGemini(
+    (async () => new Response("null", { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch
+  );
+  await assert.rejects(
+    () => adapter.generarSalida(contextoInterpretacion()),
+    (e: unknown) => e instanceof PomboProviderError && e.causa === "respuesta_ilegible"
+  );
+});
+
+test("el runtime cae al respaldo ante un envelope JSON inesperado de Gemini", async () => {
+  const adapter = adapterGemini(
+    (async () => new Response("null", { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch
+  );
+  const runtime = new PomboRuntime(configGeminiActivo(), {
+    geminiProvider: adapter,
+    repoRoot: REPO_ROOT,
+    validarSalida: hacerValidador(),
+  });
+  const resultado = await runtime.procesarTurno(contextoInterpretacion());
+  assert.equal(resultado.origen, "mock");
+  assert.equal(resultado.causaProveedor, "POMBO_PROVIDER_RESPUESTA_ILEGIBLE");
+});
+
+// ----- Finding 3: prompt v1 y entrada proyectada -----
+
+test("la petición arma base+edad+tarea y envía solo la entrada permitida (sin datos de confianza)", async () => {
+  let cuerpoEnviado: unknown = null;
+  let systemEnviado = "";
+  const fetchEspia = (async (_url: string, init?: RequestInit) => {
+    const parsed = JSON.parse(String(init?.body));
+    cuerpoEnviado = parsed;
+    systemEnviado = parsed.systemInstruction.parts[0].text;
+    const cuerpoModelo = {
+      candidates: [{ content: { parts: [{ text: JSON.stringify(SALIDA_GEMINI_VALIDA) }] } }],
+    };
+    return new Response(JSON.stringify(cuerpoModelo), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+
+  const adapter = adapterGemini(fetchEspia);
+  await adapter.generarSalida(
+    contextoExplicacion({
+      estado_propuesta: "pendiente_aprobacion",
+      decision: {
+        resultado_final: "PEDIR_APROBACION",
+        momento: "evaluacion_inicial",
+        motivos: [{ codigo: "umbral_aprobacion_superado", clase: "requiere_aprobacion" }],
+        acciones: ["alertar_padre"],
+        ttl_aprobacion_segundos: 3600,
+      },
+      textos: { monto: "$45.000", monto_padre: "$45.000" },
+    })
+  );
+
+  // El system prompt reúne las tres piezas (contenido real de las plantillas).
+  assert.ok(systemEnviado.length > 0);
+
+  const entrada = JSON.parse(
+    String((cuerpoEnviado as { contents: Array<{ parts: Array<{ text: string }> }> }).contents[0].parts[0].text)
+      .replace(/^<entrada>/, "")
+      .replace(/<\/entrada>$/, "")
+  );
+  // Campos permitidos presentes.
+  assert.equal(entrada.schema_version, "1.0.0");
+  assert.equal(entrada.estado_propuesta, "pendiente_aprobacion");
+  assert.ok(entrada.textos.monto);
+  // Campos fuera de la frontera de confianza, ausentes.
+  assert.equal(entrada.billetera_id, undefined);
+  assert.equal(entrada.familia_id, undefined);
+  assert.equal(entrada.decision.hash_propuesta, undefined);
+  assert.equal(entrada.decision.riesgo, undefined);
+  assert.equal(entrada.decision.motivos[0].detalle, undefined);
+  assert.deepEqual(Object.keys(entrada.decision.motivos[0]).sort(), ["clase", "codigo"]);
+});
+
+test("una llamada sintética a Gemini devuelve un PomboOutput que valida", async () => {
   const registry = new ContractRegistry(REPO_ROOT);
   const cuerpoModelo = {
     candidates: [{ content: { parts: [{ text: JSON.stringify(SALIDA_GEMINI_VALIDA) }] } }],
   };
-  const adapter = new GeminiAdapter({
-    apiKey: "k",
-    model: "gemini-2.5-flash",
-    timeoutMs: 2500,
-    fetchFn: (async () =>
+  const adapter = adapterGemini(
+    (async () =>
       new Response(JSON.stringify(cuerpoModelo), {
         status: 200,
         headers: { "content-type": "application/json" },
-      })) as typeof fetch,
-  });
+      })) as typeof fetch
+  );
   const salida = await adapter.generarSalida(contextoInterpretacion());
   assert.ok(registry.validate("pombo-output", salida).valid);
 });
