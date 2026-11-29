@@ -40,8 +40,24 @@ export interface GeminiAdapterOptions {
   readonly timeoutMs: number;
   /** Ruta de prompts/pombo/v1; se resuelve desde el repo si se omite. */
   readonly promptsDir?: string;
+  /**
+   * Valida la entrada proyectada contra el esquema de la tarea ANTES del fetch.
+   * El README exige rechazar entradas fuera de esquema antes de llamar a Pombo.
+   * Inyectado desde el servidor (ContractRegistry.validateEntry) para no romper
+   * el aislamiento de pombo/. Si se omite, no se valida (p. ej. pruebas que no
+   * ejercitan esta ruta).
+   */
+  readonly validarEntrada?: PomboEntryValidator;
   readonly fetchFn?: typeof fetch;
   readonly apiBase?: string;
+}
+
+/** Valida la entrada proyectada de una tarea. Lo satisface ContractRegistry.validateEntry. */
+export interface PomboEntryValidator {
+  (
+    tarea: "interpretacion" | "explicacion",
+    entrada: unknown
+  ): { valid: boolean; errors: ReadonlyArray<{ instancePath?: string; message?: string }> };
 }
 
 interface GeminiGenerateContentResponse {
@@ -68,6 +84,7 @@ export class GeminiAdapter implements PomboProvider {
   private readonly model: string;
   private readonly timeoutMs: number;
   private readonly promptsDir: string;
+  private readonly validarEntrada?: PomboEntryValidator;
   private readonly fetchFn: typeof fetch;
   private readonly apiBase: string;
 
@@ -88,6 +105,7 @@ export class GeminiAdapter implements PomboProvider {
     this.model = options.model;
     this.timeoutMs = options.timeoutMs;
     this.promptsDir = options.promptsDir ?? resolverPromptsDir();
+    this.validarEntrada = options.validarEntrada;
     this.fetchFn = options.fetchFn ?? fetch;
     this.apiBase = options.apiBase ?? API_BASE;
   }
@@ -184,13 +202,16 @@ export class GeminiAdapter implements PomboProvider {
     return entrada;
   }
 
-  private construirPeticion(contexto: PomboReadOnlyContext): Record<string, unknown> {
+  private construirPeticion(
+    contexto: PomboReadOnlyContext,
+    entrada: Record<string, unknown>
+  ): Record<string, unknown> {
     return {
       systemInstruction: { parts: [{ text: this.armarSystemPrompt(contexto) }] },
       contents: [
         {
           role: "user",
-          parts: [{ text: `<entrada>${JSON.stringify(this.proyectarEntrada(contexto))}</entrada>` }],
+          parts: [{ text: `<entrada>${JSON.stringify(entrada)}</entrada>` }],
         },
       ],
       generationConfig: { responseMimeType: "application/json" },
@@ -204,7 +225,25 @@ export class GeminiAdapter implements PomboProvider {
    */
   private async llamarModelo(contexto: PomboReadOnlyContext): Promise<string> {
     const url = `${this.apiBase}/models/${encodeURIComponent(this.model)}:generateContent`;
-    const cuerpo = this.construirPeticion(contexto);
+    const entrada = this.proyectarEntrada(contexto);
+
+    // README: las entradas se validan contra el esquema ANTES de llamar a Pombo.
+    // Si no cumple, no se hace el fetch; el runtime cae al respaldo determinista.
+    if (this.validarEntrada) {
+      const validacion = this.validarEntrada(contexto.tarea, entrada);
+      if (!validacion.valid) {
+        const detalle = validacion.errors
+          .slice(0, 3)
+          .map((e) => `${e.instancePath || "/"} ${e.message ?? "inválido"}`)
+          .join("; ");
+        throw new PomboProviderError(
+          "entrada_invalida",
+          `La entrada de ${contexto.tarea} no cumple su esquema; no se llama a Gemini. ${detalle}`
+        );
+      }
+    }
+
+    const cuerpo = this.construirPeticion(contexto, entrada);
     const controlador = new AbortController();
     const temporizador = setTimeout(() => controlador.abort(), this.timeoutMs);
 

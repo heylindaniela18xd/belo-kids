@@ -41,6 +41,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     repoRoot,
     apiKey: (options.rawEnv ?? process.env).GEMINI_API_KEY ?? null,
     validarSalida: (payload) => contracts.validate("pombo-output", payload),
+    validarEntrada: (tarea, entrada) => contracts.validateEntry(tarea, entrada),
   });
 
   const app = Fastify({

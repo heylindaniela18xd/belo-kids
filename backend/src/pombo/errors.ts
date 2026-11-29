@@ -18,6 +18,7 @@ export type CausaFalloProveedor =
   | "error_5xx" // 500..599 del proveedor
   | "error_4xx" // otro 4xx (p. ej. 400, 401, 403)
   | "respuesta_ilegible" // cuerpo no era JSON o faltaba el texto del modelo
+  | "entrada_invalida" // la entrada proyectada no cumple su esquema; no se llama a Gemini
   | "configuracion"; // falta API key o modelo requerido
 
 export class PomboProviderError extends Error {

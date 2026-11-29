@@ -26,6 +26,12 @@ function hacerValidador() {
   return (payload: unknown) => registry.validate("pombo-output", payload);
 }
 
+function hacerValidadorEntrada() {
+  const registry = new ContractRegistry(REPO_ROOT);
+  return (tarea: "interpretacion" | "explicacion", entrada: unknown) =>
+    registry.validateEntry(tarea, entrada);
+}
+
 function contextoInterpretacion(): InterpretacionContexto {
   return {
     tarea: "interpretacion",
@@ -459,4 +465,112 @@ test("una llamada sintética a Gemini devuelve un PomboOutput que valida", async
   );
   const salida = await adapter.generarSalida(contextoInterpretacion());
   assert.ok(registry.validate("pombo-output", salida).valid);
+});
+
+// ----- Validación de entrada antes del fetch (segunda revisión) -----
+
+test("una entrada que no cumple su esquema no llama a Gemini y lanza entrada_invalida", async () => {
+  let fetchLlamado = false;
+  const fetchEspia = (async () => {
+    fetchLlamado = true;
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  const adapter = new GeminiAdapter({
+    apiKey: "k",
+    model: "gemini-2.5-flash",
+    timeoutMs: 2500,
+    promptsDir: PROMPTS_DIR,
+    validarEntrada: hacerValidadorEntrada(),
+    fetchFn: fetchEspia,
+  });
+
+  // turno_id "x" viola el patrón ^[A-Za-z0-9_-]{8,64}$ del esquema de entrada.
+  const contextoMalo = { ...contextoInterpretacion(), turno_id: "x" };
+  await assert.rejects(
+    () => adapter.generarSalida(contextoMalo),
+    (e: unknown) => e instanceof PomboProviderError && e.causa === "entrada_invalida"
+  );
+  assert.equal(fetchLlamado, false);
+});
+
+test("el runtime cae al respaldo (salida_invalida) ante una entrada que no valida, sin tocar la red", async () => {
+  let fetchLlamado = false;
+  const fetchEspia = (async () => {
+    fetchLlamado = true;
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  const adapter = new GeminiAdapter({
+    apiKey: "k",
+    model: "gemini-2.5-flash",
+    timeoutMs: 2500,
+    promptsDir: PROMPTS_DIR,
+    validarEntrada: hacerValidadorEntrada(),
+    fetchFn: fetchEspia,
+  });
+  const runtime = new PomboRuntime(configGeminiActivo(), {
+    geminiProvider: adapter,
+    repoRoot: REPO_ROOT,
+    validarSalida: hacerValidador(),
+  });
+
+  const contextoMalo = { ...contextoInterpretacion(), turno_id: "x" };
+  const resultado = await runtime.procesarTurno(contextoMalo);
+  assert.equal(resultado.origen, "mock");
+  assert.equal(resultado.motivoRespaldo, "salida_invalida");
+  assert.equal(resultado.causaProveedor, "POMBO_PROVIDER_ENTRADA_INVALIDA");
+  assert.equal(fetchLlamado, false);
+  assert.ok(hacerValidador()(resultado.salida).valid);
+});
+
+test("una entrada de explicación bien formada pasa la validación y llega al fetch", async () => {
+  let fetchLlamado = false;
+  const cuerpoModelo = {
+    candidates: [{ content: { parts: [{ text: JSON.stringify(SALIDA_GEMINI_VALIDA) }] } }],
+  };
+  const fetchEspia = (async () => {
+    fetchLlamado = true;
+    return new Response(JSON.stringify(cuerpoModelo), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  const adapter = new GeminiAdapter({
+    apiKey: "k",
+    model: "gemini-2.5-flash",
+    timeoutMs: 2500,
+    promptsDir: PROMPTS_DIR,
+    validarEntrada: hacerValidadorEntrada(),
+    fetchFn: fetchEspia,
+  });
+  await adapter.generarSalida(contextoExplicacion({ estado_propuesta: "pendiente_aprobacion" }));
+  assert.equal(fetchLlamado, true);
+});
+
+// ----- ContractRegistry.validateEntry -----
+
+test("ContractRegistry.validateEntry acepta una entrada válida y rechaza campos/valores fuera de esquema", () => {
+  const registry = new ContractRegistry(REPO_ROOT);
+  const entradaValida = {
+    schema_version: "1.0.0",
+    turno_id: "turno_123456",
+    etapa_pombo: "junior",
+    nino: { nombre: "Mateo", edad: 11 },
+    billetera: { moneda: "COP" },
+    mensaje_nino: "quiero un juego",
+  };
+  assert.ok(registry.validateEntry("interpretacion", entradaValida).valid);
+
+  // turno_id demasiado corto
+  assert.equal(
+    registry.validateEntry("interpretacion", { ...entradaValida, turno_id: "x" }).valid,
+    false
+  );
+  // campo fuera de esquema
+  assert.equal(
+    registry.validateEntry("interpretacion", { ...entradaValida, extra: true }).valid,
+    false
+  );
 });

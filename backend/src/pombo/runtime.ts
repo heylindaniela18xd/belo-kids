@@ -1,6 +1,6 @@
 import type { PomboOutput } from "../contracts/types.ts";
 import { PomboOutputInvalidError, PomboProviderError } from "./errors.ts";
-import { GeminiAdapter } from "./gemini-adapter.ts";
+import { GeminiAdapter, type PomboEntryValidator } from "./gemini-adapter.ts";
 import { MockFallbackAdapter, type MotivoRespaldo } from "./mock-fallback-adapter.ts";
 import type { PomboProvider, PomboReadOnlyContext } from "./ports.ts";
 
@@ -61,6 +61,8 @@ export interface PomboTurnResult {
 export interface PomboRuntimeDeps {
   /** Valida PomboOutput contra el esquema. Obligatorio. */
   readonly validarSalida: PomboOutputValidator;
+  /** Valida la entrada proyectada por tarea antes de llamar a Gemini. */
+  readonly validarEntrada?: PomboEntryValidator;
   /** API key de Gemini (desde el secreto del backend). */
   readonly apiKey?: string | null;
   /** Ruta absoluta del respaldo, cuando el mock por defecto no la resuelve. */
@@ -105,6 +107,7 @@ export class PomboRuntime {
       apiKey,
       model: this.config.pomboModel,
       timeoutMs: this.config.pomboTimeoutMs,
+      validarEntrada: deps.validarEntrada,
     });
   }
 
@@ -128,7 +131,12 @@ export class PomboRuntime {
       salidaCruda = await this.gemini.generarSalida(contexto);
     } catch (error) {
       if (error instanceof PomboProviderError) {
-        return this.responderConRespaldo(contexto, "no_disponible", error.code);
+        // Una entrada que no cumple su esquema es un problema de validación, no
+        // una caída del proveedor: usa la situación salida_invalida. El resto
+        // (cuota, timeout, red, 5xx) usa no_disponible. En ambos casos el código
+        // del error queda registrado como causaProveedor para auditoría.
+        const motivo = error.causa === "entrada_invalida" ? "salida_invalida" : "no_disponible";
+        return this.responderConRespaldo(contexto, motivo, error.code);
       }
       throw error;
     }
