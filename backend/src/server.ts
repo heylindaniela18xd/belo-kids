@@ -21,6 +21,7 @@ import {
   ProposalOrchestrator,
   createSimulatedProposalOrchestrator,
 } from "./orchestrator/proposal-orchestrator.ts";
+import { PomboRuntime } from "./pombo/runtime.ts";
 
 export interface BuildServerOptions {
   rawEnv?: Record<string, string | undefined>;
@@ -40,6 +41,7 @@ export interface BackendRuntime {
   ledger: LedgerService;
   approvals: ApprovalsService;
   orchestrator: ProposalOrchestrator;
+  pombo: PomboRuntime;
   /** Puente real con Belo; solo existe con `BELO_REAL_ENABLED=true` (config ya validada como local). */
   beloReal: BeloRealRuntime | null;
   close: () => Promise<void>;
@@ -112,6 +114,16 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     ledger,
     approvals,
     clock,
+  });
+
+  // El servidor (que sí puede ver config/ y contracts/) inyecta en el runtime de
+  // Pombo la config mínima, la ruta del repo y el validador del esquema, para
+  // que pombo/ permanezca aislado de esas capas (architecture-isolation).
+  const pombo = new PomboRuntime(config, {
+    repoRoot,
+    apiKey: (options.rawEnv ?? process.env).GEMINI_API_KEY ?? null,
+    validarSalida: (payload) => contracts.validate("pombo-output", payload),
+    validarEntrada: (tarea, entrada) => contracts.validateEntry(tarea, entrada),
   });
 
   const app = Fastify({
@@ -372,6 +384,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     ledger,
     approvals,
     orchestrator,
+    pombo,
     beloReal,
     close: async () => {
       await app.close();
