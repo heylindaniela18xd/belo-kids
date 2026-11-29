@@ -267,3 +267,28 @@ test("Privacidad: no reemplaza palabras comunes de apellidos o nombres compuesto
  assert.equal(speechText("La luna trae paz; mirá la cruz del mapa.",["Ana Paz","Juan Luna","María de la Cruz"]),"La luna trae paz; mirá la cruz del mapa.");
  assert.equal(speechText("Ana Paz y Juan, tu pedido está listo.",["Ana Paz","Juan Luna"]),"amigo y amigo, tu pedido está listo.");
 });
+
+test("HTTP: el chat de Pombo (/pombo/interpretar) también ofrece voz de su respuesta validada", async () => {
+  const sent: Record<string, unknown>[] = [];
+  const r = buildServer({ rawEnv: { APP_ENV: "test", ...env }, sqlitePathOverride: ":memory:", clock: fixedNow,
+    speechFetch: (async (url, init) => {
+      if (String(url).endsWith("/balance")) return Response.json(free);
+      sent.push(JSON.parse(String(init?.body))); return audio();
+    }) as typeof fetch });
+  seedDemoDatabase(r.db, r.contracts);
+  const headers = { "x-actor-id": "kid_santi" };
+  try {
+    const chat = await r.app.inject({ method: "POST", url: "/api/v1/pombo/interpretar", headers,
+      payload: { billetera_id: "kid_santi", mensaje_nino: "mensaje secreto del chat" } });
+    assert.equal(chat.statusCode, 200);
+    const id = chat.json().respuesta_voz_id;
+    assert.ok(id);
+    await r.app.inject({ method: "PUT", url: "/api/v1/billeteras/kid_santi/politica",
+      headers: { "x-actor-id": "usr_mama_demo" }, payload: { voz_pombo_habilitada: true } });
+    const spoken = await r.app.inject({ method: "POST", url: "/api/v1/pombo/voz", headers,
+      payload: { billetera_id: "kid_santi", respuesta_id: id } });
+    assert.equal(spoken.statusCode, 200);
+    assert.equal(sent.length, 1);
+    assert.ok(!JSON.stringify(sent[0]).includes("mensaje secreto"));
+  } finally { await r.close(); }
+});

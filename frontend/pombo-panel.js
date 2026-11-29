@@ -35,7 +35,7 @@
       void audioContext.resume().catch(() => {});
     } catch { /* El texto permanece disponible. */ }
   }
-  let pending = false;
+  let pending = false, afterSpeech = "reposo";
   const motion = window.PomboMotion.create({
     stage: document.getElementById("pombo-stage"), image,
     entry: document.getElementById("pombo-entry"), loop: document.getElementById("pombo-loop"), reduced,
@@ -87,12 +87,12 @@
       const mse = supportsMse();
       player = new Audio();
       player.onplaying = () => { if (turn === version) setState("responde"); };
-      player.onended = () => { if (turn === version) { stopAudio(); setState("reposo"); } };
-      player.onerror = () => { if (turn === version) { stopAudio(); setState("reposo"); } };
+      player.onended = () => { if (turn === version) { stopAudio(); setState(afterSpeech); } };
+      player.onerror = () => { if (turn === version) { stopAudio(); setState(afterSpeech); } };
       if (mse) {
         source = new MediaSource(); objectUrl = URL.createObjectURL(source); player.src = objectUrl;
         // Llamado desde el toque inicial; si el navegador bloquea play, se conserva el texto.
-        void player.play().catch(() => { if (turn === version) { stopAudio(); setState("reposo"); } });
+        void player.play().catch(() => { if (turn === version) { stopAudio(); setState(afterSpeech); } });
       }
       const opened = mse ? new Promise((resolve, reject) => {
         source.addEventListener("sourceopen", resolve, { once: true });
@@ -136,21 +136,21 @@
           if (turn !== version) return;
           decodedPlayer = context.createBufferSource();
           decodedPlayer.buffer = decoded; decodedPlayer.connect(context.destination);
-          decodedPlayer.onended = () => { if (turn === version) { stopAudio(); setState("reposo"); } };
+          decodedPlayer.onended = () => { if (turn === version) { stopAudio(); setState(afterSpeech); } };
           decodedPlayer.start(); setState("responde");
         } else {
           objectUrl = URL.createObjectURL(blob); player.src = objectUrl;
           await player.play();
         }
       }
-    } catch { if (turn === version) { stopAudio(); setState("reposo"); } }
+    } catch { if (turn === version) { stopAudio(); setState(afterSpeech); } }
   }
 
   function update(nextWallet, nextActor) {
     const previous = wallet;
     wallet = nextWallet; actorId = nextActor;
     if (previous && previous.billetera_id !== wallet.billetera_id) {
-      messages.replaceChildren(); responseId = null; latestAnswer = ""; captions.stop(); muteAudio();
+      messages.replaceChildren(); responseId = null; latestAnswer = ""; afterSpeech = "reposo"; captions.stop(); muteAudio();
       appendMessage("Estoy acá para ayudarte a entender tu pedido.", "assistant");
     }
     if (previous && previous.hijo.plantilla_edad !== wallet.hijo.plantilla_edad) setState(current);
@@ -169,6 +169,7 @@
     setState("responde");
     const outcome = wallet?.saldo.estado_billetera === "congelada" || ["bloqueada", "cancelada"].includes(proposalState) ? "protege"
       : proposalState === "ejecutada" ? "celebra" : ["rechazada", "fallida", "expirada"].includes(proposalState) ? "triste" : "reposo";
+    afterSpeech = outcome;
     if (panel.open && active && responseId) void listen();
     else stateTimer = setTimeout(() => setState(outcome), 3500);
   }

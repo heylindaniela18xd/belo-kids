@@ -1084,7 +1084,9 @@ export class ProposalOrchestrator {
     assertSameFamilyOrNotFound(actor, row.familia_id, row.billetera_id);
 
     if(this.belo.confirmacionRealEnCurso?.(row.propuesta_id))return this.obtenerVistaPropuestaPadreInternal(actor,row.propuesta_id,nowIso);
-    const realConfirmPending = this.belo.requiresQuoteApproval === true && row.estado === "ejecutando" && this.belo.aprobacionCotizacionPendiente?.(row.propuesta_id)===true;
+    // Solo se concilia una confirmación aprobada que ya salió hacia Belo. Si aún no se envió,
+    // no hay nada que buscar y consultar consumiría intentos hasta requiere_revision.
+    const realConfirmPending = this.belo.requiresQuoteApproval === true && row.estado === "ejecutando" && this.belo.aprobacionCotizacionPendiente?.(row.propuesta_id)===true && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===true;
     const realNeedsReview=this.belo.requiresQuoteApproval===true && row.estado==="requiere_revision" && this.belo.confirmacionRealEnviada?.(row.propuesta_id)===true;
     if (row.estado !== "incierta" && row.estado !== "pendiente_proveedor" && !realConfirmPending && !realNeedsReview) {
       return this.obtenerVistaPropuestaPadreInternal(actor, row.propuesta_id, nowIso);

@@ -854,3 +854,15 @@ test("pasarela protegida conserva incertidumbre tras reinicio y concilia sin ree
   assert.equal(h.s.confirms,1);assert.equal(second.budget().committed,500);
  }finally{h.db.close();}
 });
+
+test("conciliar una aprobación registrada pero no enviada no consume intentos ni llega a requiere_revision",async()=>{
+ const d=await startQuotedPayment();
+ try{
+  // Ventana entre registrar el consentimiento y reclamar el envío: hay aprobación, nada comprometido.
+  d.runtime.db.prepare("UPDATE demo_p2p_pagos SET aceptada_hash='consentimiento_en_vuelo' WHERE propuesta=?").run(d.proposal);
+  for(let i=0;i<6;i++)await d.runtime.orchestrator.conciliarPropuesta(d.adult,{propuesta_id:d.proposal});
+  const row=d.runtime.db.prepare("SELECT estado,intentos_conciliacion FROM propuestas WHERE propuesta_id=?").get(d.proposal) as {estado:string;intentos_conciliacion:number};
+  assert.equal(row.estado,"ejecutando");assert.equal(row.intentos_conciliacion,0);
+  assert.equal(d.callers.origen.confirms,0);
+ }finally{await d.cleanup();}
+});

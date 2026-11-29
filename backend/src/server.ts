@@ -1031,14 +1031,17 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
         });
 
         const turno = await pombo.procesarTurno(contexto);
-        return reply.status(200).send(
-          buildPomboHttpPayload(actor, {
+        // El chat también ofrece voz: solo se registra la respuesta validada de Pombo,
+        // nunca el mensaje libre del niño.
+        return reply.status(200).send({
+          ...buildPomboHttpPayload(actor, {
             etapa_pombo: contexto.etapa_pombo,
             origen: turno.origen,
             motivo_respaldo: turno.motivoRespaldo ?? null,
             salida: turno.salida,
-          })
-        );
+          }),
+          respuesta_voz_id: registerSpeech(body.billetera_id!, walletRow.plantilla_edad ?? "10_13", turno.salida.mensaje_nino ?? ""),
+        });
       } catch (err) {
         return sendErrorEnvelope(reply, err);
       }

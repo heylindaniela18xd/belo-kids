@@ -152,7 +152,7 @@
     els.main.innerHTML = `
       <div class="eyeline"><div><p class="sub">Qué bueno verte por acá</p><h2>Hola, ${S.escapeHtml(ws.hijo.apodo || ws.hijo.nombre)} ${vectorIcon("sun")}</h2></div><span class="pill">TU ESPACIO</span></div>
       <section class="balance"><span>${realDemo() ? "Presupuesto sin comisiones" : "Disponible para usar"}</span><div class="amount">${S.formatArs(saldo.disponible,saldo.exponente)}</div><span class="currency">${saldo.moneda === "COP" ? "PESOS COLOMBIANOS · COP" : "PESOS ARGENTINOS · ARS"}</span>
-        <p><span class="ants">${vectorIcon("ant")} ${S.formatHormiguitas(saldo.disponible,saldo.exponente).replace(" 🐜", "")}</span></p>
+        ${saldo.moneda === "COP" ? "" : `<p><span class="ants">${vectorIcon("ant")} ${S.formatHormiguitas(saldo.disponible,saldo.exponente).replace(" 🐜", "")}</span></p>`}
         <div class="divider"><span>Guardado para ${S.escapeHtml(meta?.nombre || "tu meta")}</span><strong>${S.formatArs(saldo.ahorrado_en_metas,saldo.exponente)}</strong></div>
         <button class="primary" data-kids-go="pedir">＋ Quiero pedir algo</button>
       </section>
