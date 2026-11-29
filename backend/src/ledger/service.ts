@@ -21,6 +21,7 @@ import {
   assertCanDownloadMonthlyStatement,
   assertCanEditPolicy,
   assertCanFreezeWallet,
+  assertCanMoveSavings,
   assertCanReadWalletAndMovements,
   assertCanUnfreezeWallet,
   assertIsTitular,
@@ -143,9 +144,46 @@ export interface AllowanceCreditResult {
 }
 
 /**
+ * Topes de importe (BK-12). Mantienen cada operación y cada saldo muy por debajo de
+ * Number.MAX_SAFE_INTEGER, de modo que sumas, multiplicaciones y lecturas de SQLite sigan siendo exactas.
+ * Con exponente 2: 1.000 millones por operación y 10.000 millones de saldo total.
+ */
+export const MAX_UNIDADES_MENORES_OPERACION = 100_000_000_000;
+export const MAX_UNIDADES_MENORES_SALDO = 1_000_000_000_000;
+
+function assertImporteOperacionValido(unidadesMenores: unknown, mensaje: string): void {
+  if (
+    typeof unidadesMenores !== "number" ||
+    !Number.isSafeInteger(unidadesMenores) ||
+    unidadesMenores <= 0 ||
+    unidadesMenores > MAX_UNIDADES_MENORES_OPERACION
+  ) {
+    throw new DomainError({
+      codigo: "validacion_esquema",
+      httpStatus: 422,
+      mensaje: `${mensaje} (entero positivo de hasta ${MAX_UNIDADES_MENORES_OPERACION} unidades menores).`,
+    });
+  }
+}
+
+/** Misma regla que `idempotency_key` en `contracts/v1/propuesta.schema.json`. */
+const CLAVE_IDEMPOTENCIA_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+
+function assertClaveIdempotenciaValida(clave: unknown, accion: string): void {
+  if (typeof clave !== "string" || !CLAVE_IDEMPOTENCIA_PATTERN.test(clave)) {
+    throw new DomainError({
+      codigo: "idempotency_key_requerida",
+      httpStatus: 400,
+      mensaje: `${accion} exige una clave de idempotencia estable de 16 a 64 caracteres [A-Za-z0-9_-].`,
+    });
+  }
+}
+
+/**
  * Criterio de redondeo (BK-12):
  * - Todo cálculo opera en unidades menores enteras.
- * - El ahorro separado a la meta usa Math.floor((unidadesMenores * porcentaje) / 100).
+ * - El ahorro separado a la meta es floor(unidadesMenores * porcentaje / 100), calculado sin
+ *   multiplicar el importe completo: floor(u / 100) * p + floor((u % 100) * p / 100).
  * - El disponible agregado recibe exactamente el resto (unidadesMenores - separadoMeta),
  *   garantizando que disponible_agregado + separado_a_meta === total_mesada siempre.
  */
@@ -153,13 +191,7 @@ export function calcularDivisionAhorroMesada(
   unidadesMenores: number,
   porcentaje: number
 ): AllowanceSplitResult {
-  if (!Number.isSafeInteger(unidadesMenores) || unidadesMenores <= 0) {
-    throw new DomainError({
-      codigo: "validacion_esquema",
-      httpStatus: 422,
-      mensaje: "El importe de la mesada debe ser un entero positivo en unidades menores.",
-    });
-  }
+  assertImporteOperacionValido(unidadesMenores, "El importe de la mesada debe ser válido");
   if (!Number.isSafeInteger(porcentaje) || porcentaje < 0 || porcentaje > 100) {
     throw new DomainError({
       codigo: "validacion_esquema",
@@ -167,7 +199,9 @@ export function calcularDivisionAhorroMesada(
       mensaje: "El porcentaje de ahorro debe ser un entero entre 0 y 100.",
     });
   }
-  const separadoMeta = Math.floor((unidadesMenores * porcentaje) / 100);
+  const separadoMeta =
+    Math.floor(unidadesMenores / 100) * porcentaje +
+    Math.floor(((unidadesMenores % 100) * porcentaje) / 100);
   const disponibleAgregado = unidadesMenores - separadoMeta;
   return {
     total_mesada_unidades_menores: unidadesMenores,
@@ -371,6 +405,25 @@ export class LedgerService {
         editada_por: { tipo: "padre", id: actor.usuario_id },
         meta_ahorro_default_id: input.meta_inicial?.meta_id,
       });
+      const porcentajeInicial = input.meta_inicial?.porcentaje_mesada;
+      if (porcentajeInicial !== undefined) {
+        if (!Number.isSafeInteger(porcentajeInicial) || porcentajeInicial < 0 || porcentajeInicial > 100) {
+          throw new DomainError({
+            codigo: "validacion_esquema",
+            httpStatus: 422,
+            mensaje: "El porcentaje de ahorro de la meta inicial debe ser un entero entre 0 y 100.",
+          });
+        }
+        // Una sola fuente: la regla ahorro_automatico de la plantilla sigue a meta_inicial.porcentaje_mesada.
+        // El esquema exige porcentaje 1..100, así que 0 se expresa con la regla inactiva.
+        politica.reglas = politica.reglas.map((regla) =>
+          regla.tipo !== "ahorro_automatico"
+            ? regla
+            : porcentajeInicial === 0
+              ? { ...regla, activa: false }
+              : { ...regla, activa: true, porcentaje: porcentajeInicial }
+        );
+      }
       this.contracts.assertValid("politica", politica);
 
       const limiteDe = (tipo: "limite_diario" | "limite_semanal" | "limite_mensual") => {
@@ -1274,6 +1327,8 @@ export class LedgerService {
    * - Cuando es 0, guarda porcentaje_mesada = 0 en metas_ahorro y desactiva (`activa: false`) la regla
    *   `ahorro_automatico` en la política para cumplir `minimum: 1` de `contracts/v1/politica.schema.json`.
    * - Cuando es 1..100, activa o inserta la regla `ahorro_automatico` apuntando a `meta_id`.
+   * - Limitación: la política tiene una sola regla `ahorro_automatico` por billetera. Si está activa para
+   *   otra meta, responde 422 en lugar de reapuntarla; primero hay que poner 0 % en esa meta.
    */
   public configurarAhorroMeta(
     actor: ActorSession,
@@ -1329,6 +1384,22 @@ export class LedgerService {
         });
       }
 
+      const politicaActual = this.families.obtenerPoliticaVigente(actor, params.billetera_id);
+
+      // La política admite una sola regla ahorro_automatico por billetera: mientras esté activa para otra
+      // meta, no se reapunta ni se desactiva en silencio desde esta meta.
+      const reglaActivaOtraMeta = politicaActual.reglas.find(
+        (regla) =>
+          regla.tipo === "ahorro_automatico" && regla.activa && regla.meta_id !== params.meta_id
+      );
+      if (reglaActivaOtraMeta && reglaActivaOtraMeta.tipo === "ahorro_automatico") {
+        throw new DomainError({
+          codigo: "validacion_esquema",
+          httpStatus: 422,
+          mensaje: `El ahorro automático de la mesada ya está asignado a la meta '${reglaActivaOtraMeta.meta_id}'. Configurá 0 % en esa meta antes de asignarlo a '${params.meta_id}'.`,
+        });
+      }
+
       this.db
         .prepare(
           `UPDATE metas_ahorro
@@ -1337,7 +1408,6 @@ export class LedgerService {
         )
         .run(params.porcentaje_mesada, params.billetera_id, params.meta_id);
 
-      const politicaActual = this.families.obtenerPoliticaVigente(actor, params.billetera_id);
       let foundAhorroRule = false;
       const nuevasReglas: ReglaPolitica[] = politicaActual.reglas.map((regla) => {
         if (regla.tipo !== "ahorro_automatico") {
@@ -1412,23 +1482,11 @@ export class LedgerService {
     movimiento: WalletMovementItem;
     replayed: boolean;
   } {
-    if (!Number.isSafeInteger(params.unidades_menores) || params.unidades_menores <= 0) {
-      throw new DomainError({
-        codigo: "validacion_esquema",
-        httpStatus: 422,
-        mensaje: "El importe a separar para la meta debe ser un entero positivo en unidades menores.",
-      });
-    }
-    if (typeof params.clave_idempotencia !== "string" || params.clave_idempotencia.trim() === "") {
-      throw new DomainError({
-        codigo: "idempotency_key_requerida",
-        httpStatus: 400,
-        mensaje: "Separar ahorro para una meta exige una clave de idempotencia estable.",
-      });
-    }
+    assertImporteOperacionValido(params.unidades_menores, "El importe a separar para la meta debe ser válido");
+    assertClaveIdempotenciaValida(params.clave_idempotencia, "Separar ahorro para una meta");
 
     const walletRow = this.getWalletRowOrNotFound(params.billetera_id);
-    assertCanReadWalletAndMovements(
+    assertCanMoveSavings(
       actor,
       walletRow.familia_id,
       walletRow.hijo_usuario_id,
@@ -1478,7 +1536,7 @@ export class LedgerService {
   } {
     return withImmediateTransaction(this.db, () => {
       const row = this.getWalletRowOrNotFound(params.billetera_id);
-      assertCanReadWalletAndMovements(actor, row.familia_id, row.hijo_usuario_id, params.billetera_id);
+      assertCanMoveSavings(actor, row.familia_id, row.hijo_usuario_id, params.billetera_id);
       const current = this.hydrateSaldo(row);
 
       if (current.estado_billetera === "congelada") {
@@ -1610,6 +1668,10 @@ export class LedgerService {
    * Evento sintético de mesada (BK-12): construye y valida la propuesta canónica
    * (`origen: "planificador"`, `tipo: "mesada"`), ejecuta la acreditación idempotente
    * y expone `replayed` junto con el progreso de la meta y los movimientos registrados.
+   *
+   * Recorte de BK-12: la propuesta se valida contra el contrato y viaja en el resultado guardado por
+   * la clave de idempotencia, pero todavía no se persiste en `propuestas` ni pasa por el motor de reglas
+   * (02-flujos, "Mesada y ahorro a meta"). Ver D20 en docs/arquitectura/05-decisiones-y-preguntas-abiertas.md.
    */
   public procesarEventoMesada(
     actor: ActorSession,
@@ -1625,72 +1687,16 @@ export class LedgerService {
       now_iso: string;
     }
   ): AllowanceCreditResult & { propuesta: Propuesta; replayed: boolean } {
-    assertIsTitular(actor, "acreditar una mesada");
-    if (!Number.isSafeInteger(params.unidades_menores) || params.unidades_menores <= 0) {
-      throw new DomainError({
-        codigo: "validacion_esquema",
-        httpStatus: 422,
-        mensaje: "El importe de la mesada debe ser un entero positivo.",
-      });
-    }
-    if (typeof params.clave_idempotencia !== "string" || params.clave_idempotencia.trim() === "") {
-      throw new DomainError({
-        codigo: "idempotency_key_requerida",
-        httpStatus: 400,
-        mensaje: "Acreditar una mesada exige una clave de idempotencia estable.",
-      });
-    }
-
-    const walletRow = this.getWalletRowOrNotFound(params.billetera_id);
-    assertSameFamilyOrNotFound(actor, walletRow.familia_id, params.billetera_id);
-
-    const propuestaMesada: Propuesta = {
-      schema_version: "1.1.0",
-      propuesta_id: params.propuesta_id,
-      idempotency_key: params.clave_idempotencia,
-      familia_id: walletRow.familia_id,
-      billetera_id: params.billetera_id,
-      origen: "planificador",
-      tipo: "mesada",
-      solicitada_por: { tipo: "sistema", id: "planificador" },
-      monto: {
-        unidades_menores: params.unidades_menores,
-        exponente: walletRow.exponente,
-        moneda: walletRow.moneda,
-      },
-      categoria: "otros",
-      recurrente: false,
-      creada_en: params.now_iso,
-    };
-    this.contracts.assertValid("propuesta", propuestaMesada);
-
-    const outcome = withIdempotencyErrors(() =>
-      executeIdempotent(
-        this.db,
-        {
-          scope: "ledger.mesada",
-          idempotencyKey: `${params.billetera_id}:${params.clave_idempotencia}`,
-          requestPayload: {
-            billetera_id: params.billetera_id,
-            unidades_menores: params.unidades_menores,
-          },
-          nowIso: params.now_iso,
-        },
-        () => this.acreditarMesadaInTx(actor, params)
-      )
-    );
-
-    return {
-      ...outcome.result,
-      propuesta: propuestaMesada,
-      replayed: outcome.deduplicated,
-    };
+    const outcome = this.acreditarMesadaIdempotente(actor, params);
+    return { ...outcome.result, replayed: outcome.deduplicated };
   }
 
   /**
    * Paso 2 de la demo (belo-kids.md §8 / BK-12): acredita una mesada y aplica automáticamente
    * la regla activa de ahorro_automatico (ej. 20% a la meta "bici"), escribiendo estado,
    * movimientos y auditoría en una sola transacción BEGIN IMMEDIATE.
+   * Envoltorio de `procesarEventoMesada` que conserva la forma de respuesta de BK-9
+   * (sin `propuesta` ni `replayed`): un reintento devuelve exactamente el resultado original.
    */
   public acreditarMesada(
     actor: ActorSession,
@@ -1707,21 +1713,27 @@ export class LedgerService {
       now_iso: string;
     }
   ): AllowanceCreditResult {
+    const { propuesta: _propuesta, ...resultado } = this.acreditarMesadaIdempotente(actor, params).result;
+    return resultado;
+  }
+
+  private acreditarMesadaIdempotente(
+    actor: ActorSession,
+    params: {
+      billetera_id: string;
+      clave_idempotencia: string;
+      propuesta_id: string;
+      unidades_menores: number;
+      movimiento_mesada_id: string;
+      movimiento_ahorro_id?: string;
+      evento_auditoria_id: string;
+      correlacion_id: string;
+      now_iso: string;
+    }
+  ): { result: AllowanceCreditResult & { propuesta: Propuesta }; deduplicated: boolean } {
     assertIsTitular(actor, "acreditar una mesada");
-    if (!Number.isSafeInteger(params.unidades_menores) || params.unidades_menores <= 0) {
-      throw new DomainError({
-        codigo: "validacion_esquema",
-        httpStatus: 422,
-        mensaje: "El importe de la mesada debe ser un entero positivo.",
-      });
-    }
-    if (typeof params.clave_idempotencia !== "string" || params.clave_idempotencia.trim() === "") {
-      throw new DomainError({
-        codigo: "idempotency_key_requerida",
-        httpStatus: 400,
-        mensaje: "Acreditar una mesada exige una clave de idempotencia estable.",
-      });
-    }
+    assertImporteOperacionValido(params.unidades_menores, "El importe de la mesada debe ser válido");
+    assertClaveIdempotenciaValida(params.clave_idempotencia, "Acreditar una mesada");
     // La pertenencia a la familia se comprueba antes de la deduplicación: un reintento nunca devuelve
     // el resultado guardado de una billetera ajena.
     const walletRow = this.getWalletRowOrNotFound(params.billetera_id);
@@ -1739,8 +1751,30 @@ export class LedgerService {
           },
           nowIso: params.now_iso,
         },
-        () => this.acreditarMesadaInTx(actor, params)
-      ).result
+        () => {
+          // La propuesta se arma dentro del bloque idempotente y queda en el resultado guardado:
+          // la repetición devuelve la misma propuesta_id y creada_en que registró la auditoría.
+          const propuesta = this.contracts.assertValid("propuesta", {
+            schema_version: "1.1.0",
+            propuesta_id: params.propuesta_id,
+            idempotency_key: params.clave_idempotencia,
+            familia_id: walletRow.familia_id,
+            billetera_id: params.billetera_id,
+            origen: "planificador",
+            tipo: "mesada",
+            solicitada_por: { tipo: "sistema", id: "planificador" },
+            monto: {
+              unidades_menores: params.unidades_menores,
+              exponente: walletRow.exponente,
+              moneda: walletRow.moneda,
+            },
+            categoria: "otros",
+            recurrente: false,
+            creada_en: params.now_iso,
+          } satisfies Propuesta);
+          return { ...this.acreditarMesadaInTx(actor, params), propuesta };
+        }
+      )
     );
   }
 
@@ -1821,6 +1855,13 @@ export class LedgerService {
 
       const disponibleAgregado = params.unidades_menores - separadoMeta;
       const nuevoTotal = current.total + params.unidades_menores;
+      if (nuevoTotal > MAX_UNIDADES_MENORES_SALDO) {
+        throw new DomainError({
+          codigo: "validacion_esquema",
+          httpStatus: 422,
+          mensaje: `La mesada dejaría el saldo por encima del máximo permitido (${MAX_UNIDADES_MENORES_SALDO} unidades menores).`,
+        });
+      }
       const nuevoAhorradoMetas = current.ahorrado_en_metas + separadoMeta;
       const nuevoDisponible = nuevoTotal - current.reservado - nuevoAhorradoMetas;
 
