@@ -128,6 +128,19 @@ test("POMBO_FORCE_MOCK=true usa el mock aunque exista API key", async () => {
   assert.equal(resultado.origen, "mock");
 });
 
+test("construir el runtime con Gemini real sin validarEntrada falla de inmediato", () => {
+  assert.throws(
+    () =>
+      new PomboRuntime(configGeminiActivo(), {
+        apiKey: "clave-presente",
+        repoRoot: REPO_ROOT,
+        validarSalida: hacerValidador(),
+        // sin validarEntrada -> debe lanzar
+      }),
+    /validarEntrada/
+  );
+});
+
 test("el respaldo es determinista: mismo contexto produce salida idéntica", () => {
   const mock = new MockFallbackAdapter(REPO_ROOT);
   const ctx = contextoInterpretacion();
@@ -518,8 +531,8 @@ test("el runtime cae al respaldo (salida_invalida) ante una entrada que no valid
   const contextoMalo = { ...contextoInterpretacion(), turno_id: "x" };
   const resultado = await runtime.procesarTurno(contextoMalo);
   assert.equal(resultado.origen, "mock");
-  assert.equal(resultado.motivoRespaldo, "salida_invalida");
-  assert.equal(resultado.causaProveedor, "POMBO_PROVIDER_ENTRADA_INVALIDA");
+  assert.equal(resultado.motivoRespaldo, "no_disponible");
+  assert.equal(resultado.causaProveedor, "POMBO_INPUT_INVALID");
   assert.equal(fetchLlamado, false);
   assert.ok(hacerValidador()(resultado.salida).valid);
 });

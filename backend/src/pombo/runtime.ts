@@ -103,6 +103,14 @@ export class PomboRuntime {
       // Sin secreto o sin modelo: no se intenta la red; se usa el respaldo.
       return null;
     }
+    // Observación de revisión: al construir el proveedor real de Gemini, la
+    // validación de entrada es obligatoria, para que no se omita en silencio
+    // desde otro punto de entrada que arme el runtime sin inyectarla.
+    if (!deps.validarEntrada) {
+      throw new Error(
+        "PomboRuntime con Gemini exige deps.validarEntrada para validar la entrada antes de la llamada."
+      );
+    }
     return new GeminiAdapter({
       apiKey,
       model: this.config.pomboModel,
@@ -131,12 +139,14 @@ export class PomboRuntime {
       salidaCruda = await this.gemini.generarSalida(contexto);
     } catch (error) {
       if (error instanceof PomboProviderError) {
-        // Una entrada que no cumple su esquema es un problema de validación, no
-        // una caída del proveedor: usa la situación salida_invalida. El resto
-        // (cuota, timeout, red, 5xx) usa no_disponible. En ambos casos el código
-        // del error queda registrado como causaProveedor para auditoría.
-        const motivo = error.causa === "entrada_invalida" ? "salida_invalida" : "no_disponible";
-        return this.responderConRespaldo(contexto, motivo, error.code);
+        // Una entrada mal formada (p. ej. turno_id inválido, >10 turnos) es un
+        // error del backend, no del niño: se usa la situación no_disponible, no
+        // salida_invalida (que el README reserva para la salida y que invitaría
+        // al niño a reintentar en vano). La causa propia queda para auditoría.
+        if (error.causa === "entrada_invalida") {
+          return this.responderConRespaldo(contexto, "no_disponible", "POMBO_INPUT_INVALID");
+        }
+        return this.responderConRespaldo(contexto, "no_disponible", error.code);
       }
       throw error;
     }
