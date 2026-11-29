@@ -7,6 +7,7 @@ import {
 } from "./config/env.ts";
 import { ContractRegistry } from "./contracts/registry.ts";
 import { openSqliteDatabase } from "./db/sqlite.ts";
+import { buildBeloRealRuntime, type BeloRealRuntime } from "./orchestrator/belo-real-runtime.ts";
 import { PomboRuntime } from "./pombo/runtime.ts";
 
 export interface BuildServerOptions {
@@ -21,6 +22,8 @@ export interface BackendRuntime {
   contracts: ContractRegistry;
   db: DatabaseSync;
   pombo: PomboRuntime;
+  /** Puente real con Belo; solo existe con `BELO_REAL_ENABLED=true` (config ya validada como local). */
+  beloReal: BeloRealRuntime | null;
   close: () => Promise<void>;
 }
 
@@ -51,7 +54,10 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     };
   });
 
+  const beloReal = config.beloRealEnabled ? buildBeloRealRuntime(app, config, { db, contracts }) : null;
+
   app.addHook("onClose", async () => {
+    await beloReal?.close().catch(() => undefined);
     try {
       db.close();
     } catch {
@@ -65,6 +71,7 @@ export function buildServer(options: BuildServerOptions = {}): BackendRuntime {
     contracts,
     db,
     pombo,
+    beloReal,
     close: async () => {
       await app.close();
     },

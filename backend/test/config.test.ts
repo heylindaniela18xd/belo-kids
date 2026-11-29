@@ -17,7 +17,7 @@ const VALID_REAL_ENV = {
   APP_ENV: "local",
   HOST: "127.0.0.1",
   BELO_REAL_ENABLED: "true",
-  BELO_MCP_URL: "https://mcp.belo.app/mcp",
+  BELO_MCP_URL: "https://b2b.belo.app/mcp",
   BELO_OAUTH_REDIRECT_URI: "http://127.0.0.1:3000/oauth/callback",
   BELO_TOKEN_PATH: EXTERNAL_TOKEN_PATH,
   BELO_ALLOWED_BELOTAGS: "@abuela.demo,@tio.demo",
@@ -106,7 +106,7 @@ test("loadEnvConfig rechaza BELO_REAL_ENABLED=true con host MCP no autorizado, s
       loadEnvConfig(
         {
           ...VALID_REAL_ENV,
-          BELO_MCP_URL: "http://mcp.belo.app/mcp",
+          BELO_MCP_URL: "http://b2b.belo.app/mcp",
         },
         REPO_ROOT
       ),

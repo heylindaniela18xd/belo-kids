@@ -1,14 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { appendAuditEventInTx } from "../audit/writer.ts";
-import type {
-  BeloAdapter,
-  BeloMcpBridge,
-  HolderBalanceSnapshot,
-  HolderTransferApproval,
-  HolderTransferConfirmResult,
-  HolderTransferPreviewInput,
-  HolderTransferPreviewQuote,
-  HolderTransferReconcileResult,
+import {
+  BeloRequestNotSentError,
+  type BeloAdapter,
+  type BeloMcpBridge,
+  type HolderBalanceSnapshot,
+  type HolderTransferApproval,
+  type HolderTransferConfirmResult,
+  type HolderTransferPreviewInput,
+  type HolderTransferPreviewQuote,
+  type HolderTransferReconcileResult,
 } from "../belo/ports.ts";
 import { canonicalJson, type ContractRegistry } from "../contracts/registry.ts";
 import type {
@@ -396,6 +397,19 @@ export class HolderMcpOrchestratorGateway {
     try {
       result = await this.bridge.confirmarTransferenciaTitular(row.referencia_proveedor);
     } catch (bridgeError) {
+      if (bridgeError instanceof BeloRequestNotSentError) {
+        // El confirm no llegó a Belo: nada quedó en vuelo, la cotización vuelve a poder confirmarse.
+        withImmediateTransaction(this.db, () => {
+          this.db
+            .prepare(
+              `UPDATE transferencias_titular_belo
+               SET estado = 'cotizada', actualizada_en = ?
+               WHERE referencia_proveedor = ? AND estado = 'confirmando'`
+            )
+            .run(nowIso, row.referencia_proveedor);
+        });
+        throw bridgeError;
+      }
       withImmediateTransaction(this.db, () => {
         this.db
           .prepare(
