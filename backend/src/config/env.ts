@@ -58,13 +58,13 @@ const BELOTAG_PATTERN = /^@?[A-Za-z0-9_.-]{3,64}$/;
  * Deriva la raíz del repositorio a partir de `import.meta.dirname` (independiente de `process.cwd()`),
  * funcionando tanto desde `backend/src/...` como desde `backend/dist/src/...`.
  */
-export function resolveRepoRootFromModuleDir(moduleDir: string = import.meta.dirname): string {
+export function resolveRepoRootFromModuleDir(
+  moduleDir: string = import.meta.dirname,
+  markerPaths: readonly string[] = ["contracts/v1", "prompts/pombo/v1"]
+): string {
   let current = path.resolve(moduleDir);
   for (let depth = 0; depth < 6; depth += 1) {
-    if (
-      existsSync(path.join(current, "contracts", "v1")) &&
-      existsSync(path.join(current, "prompts", "pombo", "v1"))
-    ) {
+    if (markerPaths.every(marker => existsSync(path.join(current, marker)))) {
       return current;
     }
     const parent = path.dirname(current);
