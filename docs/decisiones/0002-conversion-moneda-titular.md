@@ -1,6 +1,6 @@
 # BK-8 · Conversión de moneda del titular con Belo real
 
-**Estado:** aceptada. Decidida por el usuario el 2026-11-28, durante la prueba real del MCP de Belo ("la gracia es que, de ser posible, pueda trabajar con los cambios de moneda que ofrece la aplicación"), con las condiciones de este documento. Amplía `0001-stack-backend.md` §8, que limitaba el puente real a saldo y transferencia por belotag. Para la conversión del titular reemplaza los puntos de la matriz de BK-8 que la excluían (C10, C21 y el límite de una sola transferencia de PB-8); para todo lo demás, la matriz sigue vigente. **Alcance:** solo la cuenta real del adulto, en la demo local. Con `BELO_REAL_ENABLED=false` la conversión, como todo Belo, sigue 100 % simulada, y el recorrido infantil no cambia.
+**Estado:** aceptada. Decidida por el titular de la cuenta Belo de prueba, autor de este PR (cuenta de GitHub `SrGasho`), el 2026-11-28, durante la prueba real del MCP de Belo ("la gracia es que, de ser posible, pueda trabajar con los cambios de moneda que ofrece la aplicación"), con las condiciones de este documento. Amplía `0001-stack-backend.md` §8, que limitaba el puente real a saldo y transferencia por belotag. Para la conversión del titular reemplaza los puntos de la matriz de BK-8 que la excluían (C10, C21 y el límite de una sola transferencia de PB-8); para todo lo demás, la matriz sigue vigente. **Alcance:** solo la cuenta real del adulto, en la demo local. Con `BELO_REAL_ENABLED=false` la conversión, como todo Belo, sigue 100 % simulada, y el recorrido infantil no cambia.
 
 ## Contexto
 
@@ -18,7 +18,14 @@ La conversión es una **operación directa del titular**, con las garantías de 
    - `TOPE` es una cadena decimal en esa moneda. Se compara como entero (`bigint`) con los `decimals` de la moneda, nunca con `Number` ni `parseFloat` (D10).
    - Solo se admite `USDT/COLt:BUY`, el único par probado. Otro par se agrega después de un ensayo real con monto mínimo.
 4. **Tope de cantidad.** Una conversión confirmada por titular y por día (`BELO_MAX_SWAPS_PER_DAY`, por defecto `1`). Una cotización no cuenta; un confirm enviado sí, aunque termine rechazado o incierto.
-5. **Arranque.** Con `BELO_SWAP_ENABLED=true`, falta `BELO_ALLOWED_SWAPS`, o una entrada no tiene el formato, el tope no es positivo o el tipo no es `BUY` ni `SELL` → el backend **no arranca**. Es la misma regla que `BELO_REAL_MISSING_MAX_TRANSFER` (`backend/src/config/env.ts`).
+   - **Día:** el día calendario en la zona IANA de la familia, la misma que usa el motor de reglas para `horario_bloqueado` (`docs/reglas/motor-reglas-y-riesgo.md`).
+   - **Contador:** se deriva de la tabla SQLite de conversiones del titular, contando las filas de ese titular cuyo confirm se envió en ese día. No hay contador aparte que pueda desincronizarse, y se cuenta dentro de la misma transacción que marca la fila como `confirmando`.
+5. **Arranque.** Con `BELO_SWAP_ENABLED=true`, el backend **no arranca** si:
+   - falta `BELO_ALLOWED_SWAPS`, o una entrada no tiene el formato, el tope no es positivo o el tipo no es `BUY` ni `SELL`;
+   - `BELO_MAX_SWAPS_PER_DAY` no es un entero entre 1 y 5;
+   - `BELO_SWAP_PRICE_TOLERANCE_BPS` no es un entero entre 0 y 1000 (de 0 % a 10 %). Si falta, vale `200`.
+
+   Es la misma regla que `BELO_REAL_MISSING_MAX_TRANSFER` (`backend/src/config/env.ts`).
 6. **Fallo cerrado.** Se rechaza sin llamar a Belo, con `operacion_invalida`, igual que la lista permitida de `04-contratos.md` §4, cuando:
    - el par o el tipo no están en la lista;
    - el monto supera el tope o el cupo diario está agotado;
@@ -30,10 +37,10 @@ La conversión es una **operación directa del titular**, con las garantías de 
    - un error desconocido tras el confirm queda `incierto` y se concilia;
    - un `approval_required` sin un enlace válido (`04-contratos.md` §4, manejo del enlace) queda `incierto`, y no se muestra ningún enlace.
 7. **Primera aprobación (Belo Kids).** El orquestador guarda `id` como `referencia_proveedor` **antes** del confirm. Muestra al titular el par, los dos montos, el precio y el vencimiento (unos 60 s). El titular aprueba esa cotización exacta; si vence, se cotiza de nuevo.
-8. **Segunda aprobación (Belo) y precio.** Belo recotiza en el enlace: el titular aprueba en Belo **el precio nuevo que Belo le muestra ahí**, y esa es la aprobación vinculante del precio final. Al conciliar, el orquestador compara `receipt.conversion.price` con el precio aprobado en Belo Kids:
-   - Si la diferencia supera `BELO_SWAP_PRICE_TOLERANCE_BPS` (por defecto `200`, es decir 2 %), registra la diferencia en la auditoría y la muestra al titular como aviso.
+8. **Segunda aprobación (Belo) y precio.** Según la descripción de `belo_confirm_swap` ("the person reviews the exact operation, with a fresh price"), Belo recotiza en el enlace. **No está observado:** en la única conversión, el recibo trajo el mismo precio que la cotización (`evidencia-belo-mcp-2026-11-28.md` §1).
+   - **La protección real es la pantalla de Belo:** el titular aprueba ahí el precio que Belo le muestra, y esa es la aprobación vinculante del precio final. Antes del confirm, Belo Kids le avisa que debe leer el precio en esa pantalla antes de aprobar.
+   - **La tolerancia solo avisa después de ejecutar:** al conciliar, el orquestador compara `receipt.conversion.price` con el precio aprobado en Belo Kids. Si la diferencia supera `BELO_SWAP_PRICE_TOLERANCE_BPS` (por defecto `200`, es decir 2 %), registra la diferencia en la auditoría y la muestra al titular como aviso.
    - No se puede deshacer: una conversión confirmada es irreversible.
-   - Antes del confirm, el titular ve en Belo Kids que el precio final lo fija Belo en su propia pantalla.
 9. **Estados y conciliación.** Los de `04-contratos.md` §4. Un resultado incierto se concilia por `transactionId` sin otra preview.
 10. **Auditoría.** Registra la conversión como acción propia del titular, con par, tipo, montos, precio aprobado, precio final y diferencia. La forma exacta la fija el ticket de implementación, igual que en la transferencia.
 

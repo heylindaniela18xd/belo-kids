@@ -48,6 +48,10 @@ Formato: `belo call failed: <mensaje>` / `hint: …` / `code: <código>`.
 
 Después de las dos cotizaciones fallidas, `belo_list_transactions` seguía vacío: una cotización fallida no deja rastro.
 
+## 4b. Consulta de una cotización sin confirmar
+
+Una primera cotización de transferencia de `1` COLt (`id 1a70fab3…`) no se confirmó. `belo_get_transaction` sobre ese id, antes de que venciera, devolvió `type: "transfer"`, `status: "pending"`, `approval: null`, y un `receipt` con el destinatario, `debits [{COLt, "1"}]` y `fee: "0"`. O sea: una cotización sin confirmar se lee `pending` también en `belo_get_transaction`, no solo en el preview. No se volvió a consultar después del vencimiento.
+
 ## 5. Forma de las herramientas de conversión (esquema publicado por el servidor)
 
 - `belo_preview_swap`. Entrada: `pairCode` (`^[^/]+\/[^/]+$`, por ejemplo `USDT/ARGt`), `type` (`BUY` o `SELL`, relativo a la moneda base del par), `quoteAmount` (`^\d+(\.\d+)?$`) y `quoteCurrency`. Salida: `id`, `price`, los dos montos y `expiresAt`. Requiere `swaps:execute`.
