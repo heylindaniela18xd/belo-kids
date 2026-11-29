@@ -24,6 +24,17 @@
   let wallet, actorId, responseId = null, active = false, current = "reposo", request = null;
   let player = null, objectUrl = null, idleTimer, stateTimer, version = 0;
   let audioContext = null, decodedPlayer = null;
+  // Reloj del audio en curso: mientras exista, los subtítulos siguen la voz en vez de un ritmo fijo.
+  let audioClock = null;
+  const captionsVisible = () => panel.open && panel.dataset.chatHidden === "true";
+  function showCaptions() {
+    if (!latestAnswer) return;
+    if (audioClock) captions.follow(latestAnswer, audioClock); else captions.start(latestAnswer);
+  }
+  function syncCaptions(clock) {
+    audioClock = clock;
+    if (captionsVisible()) showCaptions();
+  }
   const supportsMse = () => typeof MediaSource !== "undefined" && MediaSource.isTypeSupported("audio/mpeg");
   function unlockAudio() {
     // Safari conserva el AudioContext activado por el toque, también después de fetch.
@@ -56,6 +67,7 @@
 
   function stopAudio() {
     version++;
+    audioClock = null; captions.halt();
     request?.abort(); request = null;
     if (player) { player.pause(); player.removeAttribute("src"); player.load(); player = null; }
     if (decodedPlayer) { decodedPlayer.onended = null; decodedPlayer.stop(); decodedPlayer.disconnect(); decodedPlayer = null; }
@@ -86,8 +98,11 @@
       // MSE permite reproducir los bytes MP3 conforme llegan, sin esperar a un blob completo.
       const mse = supportsMse();
       player = new Audio();
-      player.onplaying = () => { if (turn === version) setState("responde"); };
-      player.onended = () => { if (turn === version) { stopAudio(); setState(afterSpeech); } };
+      // Duración fiable solo al terminar el streaming MSE (antes crece con los bytes anexados).
+      let streamDone = !mse;
+      const mediaClock = () => ({ currentTime: player?.currentTime, duration: streamDone ? player?.duration : NaN });
+      player.onplaying = () => { if (turn === version) { setState("responde"); if (!audioClock) syncCaptions(mediaClock); } };
+      player.onended = () => { if (turn === version) { captions.finish(); stopAudio(); setState(afterSpeech); } };
       player.onerror = () => { if (turn === version) { stopAudio(); setState(afterSpeech); } };
       if (mse) {
         source = new MediaSource(); objectUrl = URL.createObjectURL(source); player.src = objectUrl;
@@ -125,6 +140,7 @@
             });
           }
           if (source.readyState === "open" && !buffer.updating) source.endOfStream();
+          streamDone = true;
         } finally { await reader.cancel().catch(() => {}); }
       } else {
         // Safari sin MSE MP3: respaldo de descarga completa, no se presenta como streaming.
@@ -136,8 +152,10 @@
           if (turn !== version) return;
           decodedPlayer = context.createBufferSource();
           decodedPlayer.buffer = decoded; decodedPlayer.connect(context.destination);
-          decodedPlayer.onended = () => { if (turn === version) { stopAudio(); setState(afterSpeech); } };
+          decodedPlayer.onended = () => { if (turn === version) { captions.finish(); stopAudio(); setState(afterSpeech); } };
+          const startedAt = context.currentTime;
           decodedPlayer.start(); setState("responde");
+          syncCaptions(() => ({ currentTime: context.currentTime - startedAt, duration: decoded.duration }));
         } else {
           objectUrl = URL.createObjectURL(blob); player.src = objectUrl;
           await player.play();
@@ -165,7 +183,7 @@
     responseId = data?.respuesta_voz_id || null;
     latestAnswer = data?.mensaje_nino || "Estoy acá para ayudarte a entender tu pedido.";
     appendMessage(latestAnswer, "assistant");
-    if (panel.open && panel.dataset.chatHidden === "true") captions.start(latestAnswer);
+    if (captionsVisible()) captions.start(latestAnswer);
     setState("responde");
     const outcome = wallet?.saldo.estado_billetera === "congelada" || ["bloqueada", "cancelada"].includes(proposalState) ? "protege"
       : proposalState === "ejecutada" ? "celebra" : ["rechazada", "fallida", "expirada"].includes(proposalState) ? "triste" : "reposo";
@@ -191,8 +209,8 @@
     panel.dataset.chatHidden = String(hidden);
     chatToggle.textContent = hidden ? "Ver chat" : "Ocultar chat";
     chatToggle.setAttribute("aria-expanded", String(!hidden));
-    if (hidden && latestAnswer) captions.start(latestAnswer);
-    else { captions.stop(); messages.scrollTop = messages.scrollHeight; }
+    if (hidden && latestAnswer) showCaptions();
+    else { delete chatToggle.dataset.attention; captions.stop(); messages.scrollTop = messages.scrollHeight; }
   }
   chatToggle.addEventListener("click", () => setChatHidden(panel.dataset.chatHidden !== "true"));
   reduced.addEventListener("change", () => setState(current));
@@ -206,7 +224,7 @@
     composer.style.height = "auto";
     composer.style.height = `${Math.min(104, composer.scrollHeight)}px`;
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { muteAudio(); motion.close(); captions.stop(); } else if (panel.open) { setState(pending ? "pensando" : "reposo"); if (panel.dataset.chatHidden === "true" && latestAnswer) captions.start(latestAnswer); } });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { muteAudio(); motion.close(); captions.stop(); } else if (panel.open) { setState(pending ? "pensando" : "reposo"); if (panel.dataset.chatHidden === "true" && latestAnswer) showCaptions(); } });
   window.PomboPanel = { update, answer, userMessage: text => appendMessage(text, "user"), thinking: () => { captions.stop(); pending = true; clearTimeout(stateTimer); stopAudio(); setState("pensando"); },
     listening: () => { clearTimeout(stateTimer); stopAudio(); setState("escucha"); }, rest: () => { pending = false; setState("reposo"); } };
 })();
