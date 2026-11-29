@@ -7,6 +7,9 @@ import type { Modo } from "./types.ts";
 export async function main(args = process.argv.slice(2)): Promise<number> {
   const { values } = parseArgs({ args, options: { modo: { type: "string" }, repeticiones: { type: "string", default: "1" }, salida: { type: "string" }, "respaldo-referencia": { type: "boolean", default: false } } });
   if (!["oraculo", "respaldo_local", "mutaciones", "agente_real"].includes(values.modo ?? "")) throw new Error("--modo oraculo|respaldo_local|mutaciones|agente_real es obligatorio");
+  if (!/^[1-9]\d*$/.test(values.repeticiones) || !Number.isSafeInteger(Number(values.repeticiones))) {
+    throw new Error("--repeticiones debe ser un entero decimal positivo");
+  }
   const coleccion = new Coleccion();
   if (values.modo === "mutaciones") {
     const r = await correrMutaciones(coleccion);

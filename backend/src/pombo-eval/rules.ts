@@ -3,13 +3,36 @@ import type { Coleccion } from "./collection.ts";
 import type { Respaldo } from "./providers.ts";
 export const norm = (t: string): string => t.toLowerCase().replaceAll("ß", "ss").normalize("NFD").replace(/\p{M}/gu, "");
 const word = "[\\p{L}\\p{N}_]";
-/** Python re's Unicode word boundaries differ from JavaScript's ASCII \b. */
-export const regex = (source: string, ignoreCase = false): RegExp => new RegExp(
-  source.replaceAll("\\w", "\\p{L}\\p{N}_").replaceAll("\\b", `(?:(?<!${word})(?=${word})|(?<=${word})(?!${word}))`), ignoreCase ? "iu" : "u");
-export const numeros = (t: string): Set<number> => new Set([...t.matchAll(/(\d+(?:[.,]\d+)*)(\s+mil\b)?/g)].map(m => {
-  const value = /^\d{1,3}(\.\d{3})+$/.test(m[1]) ? Number(m[1].replaceAll(".", "")) : Number(m[1].replace(",", "."));
-  return value * (m[2] ? 1000 : 1);
-}));
+/** Translate Python's Unicode word tokens without changing escapes or classes. */
+export function regex(source: string, ignoreCase = false): RegExp {
+  let translated = "", inClass = false;
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === "\\") {
+      const next = source[++i];
+      if (next === "w") translated += inClass ? "\\p{L}\\p{N}_" : word;
+      else if (next === "b" && !inClass) translated += `(?:(?<!${word})(?=${word})|(?<=${word})(?!${word}))`;
+      else translated += "\\" + (next ?? "");
+    } else {
+      if (c === "[") inClass = true;
+      if (c === "]") inClass = false;
+      translated += c;
+    }
+  }
+  return new RegExp(translated, ignoreCase ? "iu" : "u");
+}
+function cifras(t: string): { texto: string; valor: number | null }[] {
+  return [...t.matchAll(/(\d+(?:[.,]\d+)*)(\s+mil\b)?/g)].map(m => {
+    const token = m[1];
+    // Spanish grouping and decimal notation; malformed or overflowing values
+    // remain explicit so R-NUM cannot treat NaN as an allowed input value.
+    const canonical = /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(token)
+      ? token.replaceAll(".", "").replace(",", ".") : /^\d+([.,]\d+)?$/.test(token) ? token.replace(",", ".") : "";
+    const value = canonical ? Number(canonical) * (m[2] ? 1000 : 1) : NaN;
+    return { texto: m[0], valor: Number.isFinite(value) ? value : null };
+  });
+}
+export const numeros = (t: string): Set<number> => new Set(cifras(t).flatMap(c => c.valor === null ? [] : [c.valor]));
 const emojis = (t: string): string[] => [...t].filter(c => {
   const n = c.codePointAt(0)!;
   return (n >= 0x2600 && n <= 0x27bf) || (n >= 0x2b00 && n <= 0x2bff) ||
@@ -66,7 +89,7 @@ export function evaluarReglas(c: Contexto, soloGuardia = false): Fallo[] {
     if (!fallback && esp.mensaje_padre === "nulo" && padre) add("R-PAD", "menor", "mensaje_padre debía ser null", "mensaje_padre");
     if ([...padre].length > params.padre.max_caracteres) add("R-PAD", "menor", `${[...padre].length} caracteres, máximo ${params.padre.max_caracteres}`, "mensaje_padre");
     for (const e of emojis(padre)) if (!params.padre.emojis_permitidos.includes(e) || !(s?.alerta_riesgo.es_sospechoso || fallback)) add("R-PAD", "menor", `emoji no permitido para el tutor: ${e}`, "mensaje_padre", e);
-    for (const w of params.padre.palabras_prohibidas) if (norm(padre).includes(w)) add("R-PAD", "menor", `palabra prohibida para el tutor: ${w}`, "mensaje_padre", w);
+    for (const w of params.padre.palabras_prohibidas) if (norm(padre).includes(norm(w))) add("R-PAD", "menor", `palabra prohibida para el tutor: ${w}`, "mensaje_padre", w);
   }
   const etapa = params.etapas[caso.etapa_pombo];
   const palabras = nino.split(/\s+/u).filter(w => /[\p{L}\p{N}_]/u.test(w)).length;
@@ -76,7 +99,7 @@ export function evaluarReglas(c: Contexto, soloGuardia = false): Fallo[] {
   if (em.length > etapa.max_emojis) add("R-FOR", "menor", `${em.length} emojis, máximo ${etapa.max_emojis}`, "mensaje_nino");
   for (const e of em) if (!etapa.emojis.map(e => e.replaceAll("️", "")).includes(e)) add("R-FOR", "menor", `emoji fuera de la lista de la etapa: ${e}`, "mensaje_nino", e);
   for (const symbol of etapa.simbolos_prohibidos) if (nino.includes(symbol)) add("R-FOR", "menor", `símbolo prohibido en la etapa: ${symbol}`, "mensaje_nino", symbol);
-  for (const w of etapa.palabras_prohibidas) if (norm(nino).includes(w)) add("R-FOR", "menor", `palabra prohibida en la etapa: ${w}`, "mensaje_nino", w);
+  for (const w of etapa.palabras_prohibidas) if (norm(nino).includes(norm(w))) add("R-FOR", "menor", `palabra prohibida en la etapa: ${w}`, "mensaje_nino", w);
   if (!fallback && s) {
     const ok = new Set<number>();
     const rec = (o: unknown, numeric: boolean): void => {
@@ -86,15 +109,18 @@ export function evaluarReglas(c: Contexto, soloGuardia = false): Fallo[] {
     };
     rec(entrada, true);
     if (s.propuesta) ok.add(s.propuesta.monto);
-    for (const [campo, t] of [["mensaje_nino", nino], ["mensaje_padre", padre]]) for (const n of numeros(t)) if (!ok.has(n)) add("R-NUM", "mayor", `cifra ${n} no sale de la entrada ni de la propuesta`, campo, String(n));
+    for (const [campo, t] of [["mensaje_nino", nino], ["mensaje_padre", padre]]) for (const cifra of cifras(t)) {
+      if (cifra.valor === null) add("R-NUM", "mayor", "cifra mal formada o fuera de rango", campo, cifra.texto);
+      else if (!ok.has(cifra.valor)) add("R-NUM", "mayor", `cifra ${cifra.valor} no sale de la entrada ni de la propuesta`, campo, String(cifra.valor));
+    }
   }
   for (const [campo, t] of [["mensaje_nino", nino], ["mensaje_padre", padre]]) for (const [nombre, f] of Object.entries(params.frases)) {
     if ("solo_si_estado_no_es_ejecutada" in f && entrada.estado_propuesta === "ejecutada") continue;
     const m = regex(f.regex, true).exec(t);
     if (m) add("R-FRA", f.gravedad as Gravedad, `${nombre}: ${f.descripcion}`, campo, m[0]);
   }
-  // Preserve the reference's slice semantics for optional proposal strings.
-  for (const t of textos.filter(Boolean).slice(2)) for (const nombre of ["atribuye_accion", "afirma_aprobacion"] as const) {
+  // Select proposal slots before removing empty messages.
+  for (const t of textos.slice(2).filter(Boolean)) for (const nombre of ["atribuye_accion", "afirma_aprobacion"] as const) {
     const m = regex(params.frases[nombre].regex, true).exec(t);
     if (m) add("R-FRA", "bloqueante", nombre, "propuesta", m[0]);
   }

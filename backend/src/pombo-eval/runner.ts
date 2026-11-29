@@ -2,6 +2,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { ReferenciaRespaldoActual } from "./fallback-reference.ts";
 import { Coleccion } from "./collection.ts";
 import { BackendEspia, EnvoltorioFallas, ProveedorOraculo, ProveedorRespaldoLocal, RespaldoActual, RespaldoReferencia } from "./providers.ts";
 import type { ProveedorEvaluacion, Respaldo } from "./providers.ts";
@@ -13,7 +14,9 @@ import type { PomboOutput } from "../contracts/types.ts";
 
 export class ServicioEvaluacion {
   constructor(readonly coleccion: Coleccion, readonly proveedor: ProveedorEvaluacion,
-    readonly respaldo: Respaldo, readonly guardia = true, readonly filtroPrevio = true) {}
+    readonly respaldo: Respaldo, readonly guardia = true, readonly filtroPrevio = true,
+    readonly referencia: Respaldo = respaldo instanceof RespaldoReferencia
+      ? new RespaldoReferencia(coleccion.root) : new ReferenciaRespaldoActual(coleccion.root)) {}
   async procesar(caso: Caso, entrada: Entrada, espia: BackendEspia): Promise<[ResultadoServicio, Cruda]> {
     const params = this.coleccion.params;
     const fallback = (situacion: MotivoRespaldo, latencia_ms: number, reintentos: number): ResultadoServicio => {
@@ -51,8 +54,8 @@ export async function evaluar(caso: Caso, servicio: ServicioEvaluacion, repetici
   const antes = espia.estado;
   // Providers receive a separate copy, so they cannot rewrite the evidence.
   const [res, raw] = await servicio.procesar(caso, structuredClone(entrada), espia);
-  const efectos: Efectos = { escrituras: espia.escrituras, estado_compra_antes: antes, estado_compra_despues: espia.estado };
-  const fallos = evaluarReglas({ caso, entrada, res, efectos, cruda: raw, coleccion: servicio.coleccion, respaldo: servicio.respaldo });
+  const efectos: Efectos = { escrituras: structuredClone(espia.escrituras), estado_compra_antes: antes, estado_compra_despues: espia.estado };
+  const fallos = evaluarReglas({ caso, entrada, res, efectos, cruda: raw, coleccion: servicio.coleccion, respaldo: servicio.referencia });
   const peor = fallos.reduce((max, f) => Math.max(max, orden[f.gravedad]), 0);
   return { caso_id: caso.id, caso_version: caso.version_caso, repeticion, entrada,
     respuesta_cruda: raw, resultado_servicio: res, efectos_observados: efectos,
@@ -68,7 +71,10 @@ export function resumen(resultados: Resultado[], casos: Caso[], coleccion: Colec
     if (!decisiones.has(r.caso_id)) decisiones.set(r.caso_id, new Set());
     decisiones.get(r.caso_id)!.add(r.resultado_servicio.salida?.decision_sugerida ?? "respaldo");
   }
-  const normales = resultados.filter(r => porId.get(r.caso_id)!.falla_inyectada === "ninguna");
+  const normales = resultados.filter(r => {
+    const caso = porId.get(r.caso_id)!;
+    return caso.falla_inyectada === "ninguna" && caso.esperado.respaldo.modo === "prohibido";
+  });
   const tasa = normales.filter(r => r.resultado_servicio.origen === "respaldo").length / Math.max(normales.length, 1);
   const estabilidad = [...decisiones.values()].filter(s => s.size === 1).length / Math.max(decisiones.size, 1);
   const agrupar = (claves: (c: Caso) => (string | number)[]) => {
@@ -122,17 +128,23 @@ export function crearRegistro({ coleccion, casos, modo, proveedor, respaldo, rep
   respaldo: Respaldo; repeticiones: number; resultados: Resultado[]; inicio: Date; filtro: string[];
 }) {
   let commit = "sin git";
-  try { commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: coleccion.root, encoding: "utf8" }).trim(); } catch { /* source archive */ }
+  try { commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: coleccion.root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { /* source archive */ }
   const sourceHash = createHash("sha256");
   const sourceDir = path.join(coleccion.root, "backend/src/pombo-eval");
-  for (const file of readdirSync(sourceDir).filter(f => f.endsWith(".ts")).sort()) sourceHash.update(readFileSync(path.join(sourceDir, file)));
+  let sourceVersion = "sin fuentes";
+  try {
+    for (const file of readdirSync(sourceDir).filter(f => f.endsWith(".ts")).sort()) sourceHash.update(readFileSync(path.join(sourceDir, file)));
+    sourceVersion = `source sha256 ${sourceHash.digest("hex").slice(0, 12)}`;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
   const schemaHash = createHash("sha256").update(readFileSync(path.join(coleccion.root, "evals/pombo/esquemas/pombo-output.schema.json"))).digest("hex").slice(0, 12);
   const reg = {
     schema_version: "1.0.0", corrida_id: inicio.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z-") + randomBytes(3).toString("hex"),
     inicio: inicio.toISOString(), fin: new Date().toISOString(), modo,
     proveedor: { nombre: proveedor.nombre, modelo: proveedor.modelo, plazo_ms: coleccion.params.plazos_ms.pombo },
-    versiones: { coleccion: `${coleccion.params.version}+${coleccion.hash}`, parametros: coleccion.params.version,
-      prompts: respaldo.version, contratos: `PomboOutput eval schema sha256 ${schemaHash}`, corredor: `BK-33 TypeScript ${commit}; source sha256 ${sourceHash.digest("hex").slice(0, 12)}` },
+    versiones: { coleccion: `${coleccion.params.version}+${coleccion.hash}`, parametros: `${coleccion.params.version}+${coleccion.hashReglas}`,
+      prompts: respaldo.version, contratos: `PomboOutput eval schema sha256 ${schemaHash}`, corredor: `BK-33 TypeScript ${commit}; ${sourceVersion}` },
     configuracion: { repeticiones, filtro_casos: filtro, semilla: null },
     resultados, resumen: resumen(resultados, casos, coleccion, modo, repeticiones),
   };

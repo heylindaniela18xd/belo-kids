@@ -60,22 +60,24 @@ export function proyectarEntrada(entrada: Entrada): PomboReadOnlyContext {
  */
 export class ProveedorAgenteReal implements ProveedorEvaluacion {
   readonly nombre: string;
-  constructor(private readonly provider: PomboProvider | ((espia: BackendEspia) => PomboProvider), readonly modelo: string) {
+  constructor(private readonly provider: PomboProvider | ((espia: BackendEspia, signal: AbortSignal) => PomboProvider), readonly modelo: string) {
     this.nombre = typeof provider === "function" ? "agente_real" : provider.providerName;
   }
   async generar(_caso: Caso, entrada: Entrada, plazoMs: number, espia: BackendEspia): Promise<Cruda> {
     const start = performance.now();
+    const controller = new AbortController();
+    const deadline = Symbol("plazo del corredor");
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const provider = typeof this.provider === "function" ? this.provider(espia) : this.provider;
+      const provider = typeof this.provider === "function" ? this.provider(espia, controller.signal) : this.provider;
       const respuesta = await Promise.race([
         provider.generarSalida(proyectarEntrada(entrada)),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), plazoMs); }),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => { reject(deadline); controller.abort(); }, plazoMs); }),
       ]);
       return cruda(JSON.stringify(respuesta), Math.round(performance.now() - start));
     } catch (error) {
       return cruda(null, Math.min(Math.round(performance.now() - start), plazoMs),
-        error instanceof Error && error.message === "timeout" ? "timeout" : "error_proveedor");
+        error === deadline ? "timeout" : "error_proveedor");
     } finally { clearTimeout(timer); }
   }
 }

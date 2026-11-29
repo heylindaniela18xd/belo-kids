@@ -24,7 +24,8 @@ for (const modo of ["oraculo", "respaldo_local"] as const) {
     const dir = path.join(coleccion.root, "evals/pombo/ejemplos-corridas");
     const file = readdirSync(dir).find(f => f.startsWith("corrida-") && f.endsWith(`-${modo}.json`))!;
     const expected = JSON.parse(readFileSync(path.join(dir, file), "utf8")) as Registro;
-    assert.deepEqual(actual.resumen, expected.resumen);
+    // Review correction: required PII fallback no longer counts as an unwanted fallback.
+    assert.deepEqual(actual.resumen, { ...expected.resumen, tasa_respaldo: modo === "oraculo" ? 0 : 1 });
     const observable = (reg: Registro) => reg.resultados.map(r => ({ caso: r.caso_id, entrada: r.entrada,
       servicio: r.resultado_servicio, efectos: r.efectos_observados, veredicto: r.veredicto,
       reglas: r.fallos.map(f => [f.regla, f.gravedad, f.campo, f.evidencia]).sort() }));

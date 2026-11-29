@@ -1,23 +1,16 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import Ajv2020Module from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
 import type { Options, ValidateFunction } from "ajv";
+import { resolveRepoRootFromModuleDir } from "../config/env.ts";
 import type { Caso } from "./types.ts";
 import type parametros from "../../../evals/pombo/coleccion/parametros.json";
 
 export type Parametros = typeof parametros;
-// JSON is read at runtime: the compiled tree has a different relative depth.
-export function repoRoot(): string {
-  let dir = import.meta.dirname;
-  while (!existsSync(path.join(dir, "evals/pombo/coleccion"))) {
-    const parent = path.dirname(dir);
-    if (parent === dir) throw new Error("No se encuentra la colección de Pombo");
-    dir = parent;
-  }
-  return dir;
-}
+// Reuse the backend resolver; pass this module's directory for source/dist layouts.
+export const repoRoot = (): string => resolveRepoRootFromModuleDir(import.meta.dirname, ["evals/pombo/coleccion"]);
 export const loadJson = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
 interface AjvInstance { compile(schema: object): ValidateFunction; addSchema(schema: object): unknown }
 const Ajv = Ajv2020Module as unknown as new (options: Options) => AjvInstance;
@@ -27,11 +20,17 @@ export class Coleccion {
   readonly params: Parametros;
   readonly casos: Caso[];
   readonly hash: string;
+  readonly hashReglas: string;
   readonly salida: ValidateFunction;
   readonly registro: ValidateFunction;
   constructor(root = repoRoot()) {
     this.root = root;
     const base = path.join(root, "evals/pombo");
+    const hashReglas = createHash("sha256");
+    for (const file of ["coleccion/parametros.json", ...readdirSync(path.join(base, "esquemas")).filter(f => f.endsWith(".json")).sort().map(f => `esquemas/${f}`)]) {
+      hashReglas.update(file).update(readFileSync(path.join(base, file)));
+    }
+    this.hashReglas = hashReglas.digest("hex").slice(0, 12);
     this.params = loadJson(path.join(base, "coleccion/parametros.json")) as Parametros;
     const ajv = new Ajv({ strict: true, strictRequired: false, allErrors: true });
     formats(ajv);
