@@ -17,7 +17,7 @@
   const mute = document.getElementById("pombo-mute");
   const status = document.getElementById("pombo-status");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const captions = window.PomboCaptions.create(document.getElementById("pombo-caption"), { reduced });
+  const captions = window.PomboCaptions.create(document.getElementById("pombo-caption"), { reduced, announcement: document.getElementById("pombo-caption-announcement") });
   let latestAnswer = "";
   const poses = { entrada: "saludando", reposo: "base", escucha: "base", pensando: "husmeando",
     responde: "saludando", celebra: "feliz", protege: "protegiendo", triste: "triste", duerme: "durmiendo" };

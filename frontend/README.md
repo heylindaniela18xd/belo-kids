@@ -50,9 +50,12 @@ con Pombo sobre un recuadro blanco fijo, historial de mensajes con desplazamient
 agrega una línea. «Ocultar chat» amplía el recuadro de Pombo y «Ver chat»
 recupera la conversación sin perder mensajes. La barra para escribir permanece
 visible en ambos modos. Con el historial oculto, las respuestas aparecen sobre
-Pombo en Nunito, por fragmentos de hasta 90 caracteres sin cortar palabras,
-con al menos 2,8 segundos de lectura por fragmento y fundido de 400 ms. La
-preferencia de movimiento reducido elimina el fundido. Cambiar de respuesta,
+Pombo en Nunito, en frases de hasta 48 caracteres o siete palabras sin cortar palabras,
+con escritura progresiva de 28 ms por grafema, Nunito de 26–30 px en peso 900,
+al menos 2,8 segundos de lectura tras terminar la escritura y fundido de 400 ms.
+La preferencia de movimiento reducido elimina la escritura progresiva y el fundido.
+El personaje se desplaza ligeramente hacia abajo en este modo. Los lectores de
+pantalla reciben el texto completo una sola vez, sin anunciar letra por letra. Cambiar de respuesta,
 volver al chat o cerrar cancela la secuencia; el texto completo queda en el
 historial de la página. El control de voz es un icono de
 altavoz con estado silenciado y nombre accesible; conserva el permiso del titular.

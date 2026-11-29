@@ -26,7 +26,7 @@ test("Subtítulos Pombo: fragmentos conservan todas las palabras y signos de una
   const text = "Podés guardar una parte de tu mesada. Tu familia puede ayudarte a elegir una cantidad. ".repeat(8);
   const parts = f.api.split(text) as string[];
   assert.ok(parts.length > 2);
-  assert.ok(parts.every(part => part.length <= 90));
+  assert.ok(parts.every(part => part.length <= 48 && part.split(" ").length <= 7));
   assert.equal(parts.join(" "), text.trim());
   const longWord = "a".repeat(120);
   assert.equal(f.api.split(longWord)[0], longWord);
@@ -40,7 +40,9 @@ test("Subtítulos Pombo: tiempo de lectura, desvanecimiento y avance sin perder 
   const seen = [];
   for (const part of parts) {
     assert.equal(f.element.hidden, false);
-    assert.equal(f.element.textContent, part); seen.push(f.element.textContent);
+    assert.equal(f.element.textContent, Array.from(part)[0]);
+    while (f.element.textContent !== part) assert.equal(f.next(), 28);
+    seen.push(f.element.textContent);
     assert.ok(f.next() >= 2800);
     assert.equal(f.element.dataset.fading, "true");
     assert.equal(f.next(), 400);
@@ -62,4 +64,17 @@ test("Subtítulos Pombo: reemplazar respuesta o volver al chat cancela la secuen
   assert.equal(f.jobs.size, 0);
   assert.equal(f.element.textContent, "");
   assert.equal(f.element.hidden, true);
+});
+
+
+test("Subtítulos Pombo: cancelar durante la escritura no deja letras de la respuesta anterior", () => {
+  const f = fixture();
+  f.captions.start("Primera respuesta para leer.");
+  assert.equal(f.element.textContent, "P");
+  f.next(); assert.equal(f.element.textContent, "Pr");
+  f.captions.start("Nueva respuesta.");
+  assert.equal(f.element.textContent, "N");
+  assert.equal(f.jobs.size, 1);
+  f.captions.stop(); assert.equal(f.jobs.size, 0);
+  assert.equal(f.element.textContent, "");
 });
